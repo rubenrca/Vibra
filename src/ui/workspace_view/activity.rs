@@ -253,6 +253,7 @@ impl WorkspaceView {
             .map(|sample| sample.outside.clone())
             .unwrap_or_default();
         let body = div()
+            .flex_none()
             .w_full()
             .max_w(px(CONTENT_MAX_WIDTH))
             .px(px(20.0))
@@ -290,8 +291,12 @@ impl WorkspaceView {
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
+                    // A column, so the body keeps its own height and the
+                    // scroll reaches its end; in a row it was stretched to
+                    // the viewport and what overflowed could not be reached.
                     .flex()
-                    .justify_center()
+                    .flex_col()
+                    .items_center()
                     .child(body),
             )
             .into_any_element()
