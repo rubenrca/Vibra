@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.3.55 — 2026-12-05
+
+- Let Activity scroll to its end, so the sections below Subscriptions can be reached when they do not fit the window.
+
 ## 0.3.54 — 2026-11-16
 
 - Keep subscription quotas readable after a CLI's stored session expires: Vibra now asks the CLI itself (Claude, Codex, or Grok) for its quotas, which renews its own login, instead of showing "The session expired" until that CLI runs again. No prompt is sent and no hooks run.
