@@ -3,22 +3,17 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.54</title>
-            <pubDate>Mon, 16 Nov 2026 15:55:32 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.54</link>
-            <sparkle:version>372</sparkle:version>
-            <sparkle:shortVersionString>0.3.54</sparkle:shortVersionString>
+            <title>0.3.55</title>
+            <pubDate>Sat, 05 Dec 2026 09:36:22 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.55</link>
+            <sparkle:version>375</sparkle:version>
+            <sparkle:shortVersionString>0.3.55</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Keep subscription quotas readable after a CLI's stored session expires: Vibra now asks the CLI itself (Claude, Codex, or Grok) for its quotas, which renews its own login, instead of showing "The session expired" until that CLI runs again. No prompt is sent and no hooks run.</li>
-  <li>Open Activity from the usage chips instead of a modal: it gains a Subscriptions section with a card per provider showing its plan, when it was read, each quota with its bar and reset, its balances, and the refresh control.</li>
-  <li>Keep the usage hover card within the strip that holds the chips, so in a sidebar it takes the sidebar's width.</li>
-  <li>List quotas as session, day, week, and month windows first, then the ones scoped to a model, then spend and balances. Show a failed reading as a tinted note, and color the "Updated" line as a warning instead of an "Outdated" badge.</li>
-  <li>Spin the refresh icon only for a reading someone waits for; the 30-second poll no longer flips every card to "Checking quotas…".</li>
-  <li>Keep a space's name on one line in the Spaces list, in agent cards, and while dragged, ending it with an ellipsis when it does not fit.</li>
+  <li>Let Activity scroll to its end, so the sections below Subscriptions can be reached when they do not fit the window.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.54/Vibra-0.3.54.dmg" length="16675288" type="application/octet-stream" sparkle:edSignature="02o1OasabD8BxBZfNVXAWaZzz4o3lEvdrUUxVWvcXfGl/4Q666MG6RFMbyY/QZH248qzse//Z2IvSKvmA/sKCw=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.55/Vibra-0.3.55.dmg" length="16671561" type="application/octet-stream" sparkle:edSignature="JFcRNr9zqxUOpG8Zpm1Z4ltB31mjyCtKCLes94FnyJxsTuHle+2fR1neNuwRd7cOWEUtE1sM5nnAl4f9o5e8Dg=="/>
         </item>
     </channel>
 </rss>
