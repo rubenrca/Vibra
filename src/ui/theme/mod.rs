@@ -4,7 +4,7 @@
 //! (theme id + light/dark/system) lives in [`resolve`] / [`apply_preference`].
 //! User Warp YAML / Ghostty files load from `~/.vibra/themes`.
 
-use std::sync::atomic::{AtomicBool, AtomicU32};
+use std::sync::atomic::AtomicBool;
 use std::sync::{OnceLock, RwLock};
 
 use gpui::{Hsla, Rgba, WindowAppearance, WindowBackgroundAppearance, rgb, rgba};
@@ -29,9 +29,6 @@ pub const MONO_FONT: &str = "JetBrains Mono";
 
 static TRANSLUCENT: AtomicBool = AtomicBool::new(true);
 static GLASS: AtomicBool = AtomicBool::new(false);
-/// How much of the desktop shows through, as `f32` bits: see
-/// [`set_transparency_level`].
-static TRANSPARENCY_LEVEL: AtomicU32 = AtomicU32::new(0.5f32.to_bits());
 
 /// Whether surfaces let the native backdrop show through. Only dark palettes
 /// do: the desktop washes out light ones. The window setting can turn it off,
@@ -47,24 +44,14 @@ pub fn set_translucent(enabled: bool) {
 }
 
 /// How much of the desktop a translucent window lets through, from 0.0
-/// (every fill solid) to 1.0 (each at its thinnest).
-pub fn set_transparency_level(level: f32) {
-    let level = if level.is_finite() {
-        level.clamp(0.0, 1.0)
-    } else {
-        0.5
-    };
-    TRANSPARENCY_LEVEL.store(level.to_bits(), std::sync::atomic::Ordering::Relaxed);
-}
+/// (every fill solid) to 1.0 (each at its thinnest): a tenth of the way, so
+/// the blurred desktop only warms the surfaces.
+const TRANSPARENCY_LEVEL: f32 = 0.1;
 
-fn transparency_level() -> f32 {
-    f32::from_bits(TRANSPARENCY_LEVEL.load(std::sync::atomic::Ordering::Relaxed))
-}
-
-/// How much a fill covers at the current transparency level: all of it at
-/// 0.0, down to `thinnest` at 1.0.
-fn cover(thinnest: f32) -> f32 {
-    1.0 - (1.0 - thinnest) * transparency_level()
+/// How much a fill covers at [`TRANSPARENCY_LEVEL`]: all of it at 0.0, down
+/// to `thinnest` at 1.0.
+const fn cover(thinnest: f32) -> f32 {
+    1.0 - (1.0 - thinnest) * TRANSPARENCY_LEVEL
 }
 
 /// Whether the Glass style is in effect. It is made of the desktop showing
@@ -92,12 +79,10 @@ pub fn window_background() -> WindowBackgroundAppearance {
     }
 }
 
-// Each fill below is given at full transparency; the transparency level
-// scales it from solid toward that (see `cover`). At the default level,
-// halfway, Classic's window fill covers 0.85 of the blurred desktop, cards
-// included. Glass covers 0.8 of it, a frame of frosted glass, under cards
-// that stay nearly solid (about 3% of the desktop shows through), close to
-// what Rex shows by default.
+// Each fill below is given at full transparency; `TRANSPARENCY_LEVEL` scales
+// it from solid toward that (see `cover`). At that level Classic's window
+// fill covers 0.97 of the blurred desktop, cards included; Glass's frame
+// covers 0.96 under cards that cover 0.97, with lit edges.
 
 /// How much of the window fill covers the blurred desktop in Classic.
 const CLASSIC_WINDOW_ALPHA: f32 = 0.7;
@@ -769,40 +754,6 @@ mod tests {
 
         set_active(palette);
         set_translucent(before);
-    }
-
-    #[test]
-    fn transparency_level_scales_the_window_fill_from_solid() {
-        let _guard = ACTIVE_PALETTE
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let translucent_before = TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed);
-        let glass_before = GLASS.load(std::sync::atomic::Ordering::Relaxed);
-        let level_before = TRANSPARENCY_LEVEL.load(std::sync::atomic::Ordering::Relaxed);
-        let palette = colors();
-        set_active(midnight_dark());
-        set_translucent(true);
-        set_interface_style(InterfaceStyle::Classic);
-        let solid = colors().background.a;
-
-        set_transparency_level(0.0);
-        assert_eq!(window_surface().a, solid);
-        // The default, halfway, keeps Classic's familiar fill.
-        set_transparency_level(0.5);
-        let half = window_surface().a;
-        assert!((half - 0.85 * solid).abs() < 1e-5);
-        set_transparency_level(1.0);
-        assert!(window_surface().a < half);
-        // Out-of-range and broken values never leave the range.
-        set_transparency_level(4.0);
-        assert_eq!(transparency_level(), 1.0);
-        set_transparency_level(f32::NAN);
-        assert_eq!(transparency_level(), 0.5);
-
-        set_active(palette);
-        set_translucent(translucent_before);
-        GLASS.store(glass_before, std::sync::atomic::Ordering::Relaxed);
-        TRANSPARENCY_LEVEL.store(level_before, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]

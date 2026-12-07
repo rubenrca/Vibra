@@ -52,10 +52,6 @@ pub struct AppSettings {
     /// Let the macOS blur show through the window; off paints solid surfaces.
     #[serde(default = "default_true")]
     pub window_transparency: bool,
-    /// How much of the desktop shows through a translucent window, from 0.0
-    /// (solid) to 1.0.
-    #[serde(default = "default_transparency_level")]
-    pub transparency_level: f32,
     /// Glass or Classic materials for the window, its cards, and menus.
     #[serde(default)]
     pub interface_style: InterfaceStyle,
@@ -176,7 +172,6 @@ impl Default for AppSettings {
             appearance_mode: AppearanceMode::System,
             agent_notifications: true,
             window_transparency: true,
-            transparency_level: DEFAULT_TRANSPARENCY_LEVEL,
             interface_style: InterfaceStyle::Classic,
             highlight_active_pane: true,
             dim_inactive_panes: true,
@@ -191,13 +186,6 @@ impl Default for AppSettings {
             preferred_editor: None,
         }
     }
-}
-
-/// How much of the desktop shows through by default: the middle of the range.
-pub const DEFAULT_TRANSPARENCY_LEVEL: f32 = 0.5;
-
-fn default_transparency_level() -> f32 {
-    DEFAULT_TRANSPARENCY_LEVEL
 }
 
 fn clamp_or(value: f32, default: f32, min: f32, max: f32) -> f32 {
@@ -261,12 +249,6 @@ impl AppSettings {
         if self.theme_id.trim().is_empty() {
             self.theme_id = default_theme_id();
         }
-        self.transparency_level = clamp_or(
-            self.transparency_level,
-            DEFAULT_TRANSPARENCY_LEVEL,
-            0.0,
-            1.0,
-        );
         self.schema_version = CURRENT_SETTINGS_SCHEMA_VERSION;
     }
 
@@ -518,8 +500,6 @@ mod tests {
         assert!(settings.highlight_active_pane);
         assert!(settings.dim_inactive_panes);
         assert!(!settings.compact_panes);
-        assert_eq!(settings.transparency_level, DEFAULT_TRANSPARENCY_LEVEL);
-        settings.transparency_level = 0.8;
         settings.interface_style = InterfaceStyle::Glass;
         settings.highlight_active_pane = false;
         settings.dim_inactive_panes = false;
@@ -530,7 +510,6 @@ mod tests {
         assert!(!loaded.highlight_active_pane);
         assert!(!loaded.dim_inactive_panes);
         assert!(loaded.compact_panes);
-        assert_eq!(loaded.transparency_level, 0.8);
 
         // A style this version does not know falls back to Classic.
         fs::write(

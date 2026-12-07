@@ -51,12 +51,12 @@ updates).
   status bar, read from each CLI's current session. Vibra never stores or
   modifies credentials.
 - **Customization.** Command palette (`⇧⌘P`), quick open (`⌘P`), translucency
-  over the macOS blur (set how much, or switch it off, in Settings →
-  Appearance), a **Glass** interface style that frosts the window around your
-  panes and lights the edges of cards, tabs, and menus, an accent outline on the
-  focused pane of a split with the others dimmed, compact splits whose panes
-  share one card, built-in themes plus Warp YAML or Ghostty themes in
-  `~/.vibra/themes`, and **Keep Awake** to prevent sleep.
+  over the macOS blur (switch it off in Settings → Appearance), a **Glass**
+  interface style that frosts the window around your panes and lights the edges
+  of cards, tabs, and menus, an accent outline on the focused pane of a split
+  with the others dimmed, compact splits whose panes share one card, built-in
+  themes plus Warp YAML or Ghostty themes in `~/.vibra/themes`, and **Keep
+  Awake** to prevent sleep.
 
 Vibra does not orchestrate agents from the terminal: it does not create panes or
 launch agents in other sessions. You run whichever CLI you prefer and Vibra keeps

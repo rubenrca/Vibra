@@ -1,49 +1,15 @@
 //! Visual previews use the same palettes that are applied to the workspace.
 
-use std::cell::Cell;
-use std::rc::Rc;
-
 use gpui::{
-    AnyElement, Bounds, Context, Div, DragMoveEvent, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Stateful, Window, canvas, div, linear_color_stop, linear_gradient, prelude::*,
-    px, relative, svg,
+    AnyElement, Context, Div, SharedString, Stateful, Window, div, linear_color_stop,
+    linear_gradient, prelude::*, px, relative, svg,
 };
 
-use super::{
-    FontSizeRow, SettingsToggleRow, WorkspaceView, foreground, settings_card, settings_row_label,
-};
+use super::{FontSizeRow, SettingsToggleRow, WorkspaceView, foreground, settings_card};
 use crate::ui::glass::preview_rim;
 use crate::ui::theme::{
     self, AppearanceMode, InterfaceStyle, Theme, ThemeFamily, ThemeTone, colors,
 };
-
-/// The width of the transparency slider, and the size of its knob.
-const SLIDER_WIDTH: f32 = 160.0;
-const SLIDER_KNOB: f32 = 16.0;
-
-/// Drags the transparency slider's knob.
-#[derive(Clone)]
-struct TransparencyDrag;
-
-/// Nothing follows the pointer while the knob is dragged: the knob moves.
-struct NoDragPreview;
-
-impl gpui::Render for NoDragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        gpui::Empty
-    }
-}
-
-/// The level under `x` on a slider laid out in `bounds`: the knob's center
-/// travels between the ends, inset by half the knob.
-fn slider_level_at(bounds: Bounds<Pixels>, x: Pixels) -> f32 {
-    let inset = px(SLIDER_KNOB / 2.0);
-    let span = bounds.size.width - inset * 2.0;
-    if span <= px(0.0) {
-        return 0.0;
-    }
-    ((x - bounds.left() - inset) / span).clamp(0.0, 1.0)
-}
 
 fn preview_line(width: f32, color: gpui::Rgba) -> Div {
     div()
@@ -194,7 +160,7 @@ fn preview_choice(
 fn interface_preview(style: InterfaceStyle, palette: Theme) -> Div {
     let glass = style == InterfaceStyle::Glass;
     let with_alpha = |color: gpui::Rgba, a: f32| gpui::Rgba { a, ..color };
-    let (frame_alpha, card_alpha) = if glass { (0.5, 0.9) } else { (0.94, 1.0) };
+    let (frame_alpha, card_alpha) = if glass { (0.88, 0.96) } else { (0.97, 1.0) };
     let ink = |alpha: f32| with_alpha(palette.foreground, alpha);
     let sidebar = div()
         .w(relative(0.26))
@@ -365,89 +331,6 @@ impl WorkspaceView {
                 ))
             }),
         )
-    }
-
-    /// A slider for how much of the desktop shows through, with its value.
-    fn transparency_slider(&self, cx: &mut Context<Self>) -> Div {
-        let level = self.settings.transparency_level;
-        // Where the track lies, for a click to find the level under it.
-        let track: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
-        let record = track.clone();
-        let height = SLIDER_KNOB + 4.0;
-        let slider = div()
-            .id("settings-transparency-level")
-            .w(px(SLIDER_WIDTH))
-            .h(px(height))
-            .flex_none()
-            .relative()
-            .cursor_pointer()
-            .child(
-                canvas(
-                    move |bounds, _, _| record.set(Some(bounds)),
-                    |_, _, _, _| {},
-                )
-                .absolute()
-                .size_full(),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(SLIDER_KNOB / 2.0))
-                    .right(px(SLIDER_KNOB / 2.0))
-                    .top(px((height - 4.0) / 2.0))
-                    .h(px(4.0))
-                    .rounded_full()
-                    .bg(foreground(0.18))
-                    .child(
-                        div()
-                            .h_full()
-                            .w(relative(level))
-                            .rounded_full()
-                            .bg(colors().accent),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(2.0))
-                    .left(px((SLIDER_WIDTH - SLIDER_KNOB) * level))
-                    .size(px(SLIDER_KNOB))
-                    .rounded_full()
-                    .bg(gpui::rgb(0xffffff))
-                    .shadow_sm(),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if let Some(bounds) = track.get() {
-                        let level = slider_level_at(bounds, event.position.x);
-                        this.set_transparency_level(level, window, cx);
-                    }
-                    cx.stop_propagation();
-                }),
-            )
-            .on_drag(TransparencyDrag, |_, _, _, cx| cx.new(|_| NoDragPreview))
-            .on_drag_move(cx.listener(
-                |this, event: &DragMoveEvent<TransparencyDrag>, window, cx| {
-                    let level = slider_level_at(event.bounds, event.event.position.x);
-                    this.set_transparency_level(level, window, cx);
-                },
-            ));
-        div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(slider)
-            .child(
-                div()
-                    .w(px(36.0))
-                    .flex()
-                    .justify_end()
-                    .text_size(px(12.0))
-                    .text_color(colors().muted)
-                    .child(format!("{:.0}%", level * 100.0)),
-            )
     }
 
     fn interface_style_cards(&self, cx: &mut Context<Self>) -> Div {
@@ -866,7 +749,7 @@ impl WorkspaceView {
                                             "dark themes. Turn it off for solid backgrounds.",
                                         ),
                                         enabled: self.settings.window_transparency,
-                                        divider: self.settings.window_transparency,
+                                        divider: false,
                                         id: "settings-window-transparency",
                                     },
                                     cx,
@@ -875,45 +758,8 @@ impl WorkspaceView {
                                         this.set_window_transparency(enabled, window, cx);
                                     },
                                 ))
-                                .when(self.settings.window_transparency, |card| {
-                                    card.child(
-                                        div()
-                                            .min_h(px(64.0))
-                                            .px(px(16.0))
-                                            .py(px(12.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(16.0))
-                                            .child(settings_row_label(
-                                                "Amount",
-                                                "How much of the desktop shows through.",
-                                            ))
-                                            .child(self.transparency_slider(cx)),
-                                    )
-                                }),
                         ),
                 )
             })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use gpui::{point, size};
-
-    #[test]
-    fn the_slider_reads_its_level_from_where_the_knob_would_sit() {
-        let bounds = Bounds::new(point(px(100.0), px(0.0)), size(px(SLIDER_WIDTH), px(20.0)));
-        let inset = SLIDER_KNOB / 2.0;
-        assert_eq!(slider_level_at(bounds, px(100.0 + inset)), 0.0);
-        assert_eq!(
-            slider_level_at(bounds, px(100.0 + SLIDER_WIDTH - inset)),
-            1.0
-        );
-        assert_eq!(slider_level_at(bounds, px(100.0 + SLIDER_WIDTH / 2.0)), 0.5);
-        // Past either end the level stays in range.
-        assert_eq!(slider_level_at(bounds, px(0.0)), 0.0);
-        assert_eq!(slider_level_at(bounds, px(1000.0)), 1.0);
     }
 }
