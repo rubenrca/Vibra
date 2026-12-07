@@ -160,7 +160,7 @@ fn preview_choice(
 fn interface_preview(style: InterfaceStyle, palette: Theme) -> Div {
     let glass = style == InterfaceStyle::Glass;
     let with_alpha = |color: gpui::Rgba, a: f32| gpui::Rgba { a, ..color };
-    let (frame_alpha, card_alpha) = if glass { (0.42, 0.74) } else { (0.94, 1.0) };
+    let (frame_alpha, card_alpha) = if glass { (0.66, 0.9) } else { (0.94, 1.0) };
     let ink = |alpha: f32| with_alpha(palette.foreground, alpha);
     let sidebar = div()
         .w(relative(0.26))

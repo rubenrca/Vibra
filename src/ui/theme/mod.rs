@@ -80,15 +80,16 @@ const CLASSIC_WINDOW_ALPHA: f32 = 0.85;
 /// In Glass, over Liquid Glass that is itself tinted with the palette
 /// ([`GLASS_TINT_ALPHA`]): the two cover about as much as Classic's fill,
 /// but the glass keeps the desktop's color and light.
-const GLASS_WINDOW_ALPHA: f32 = 0.45;
+const GLASS_WINDOW_ALPHA: f32 = 0.7;
 /// In Glass before macOS 26, over the plain blur.
-const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.7;
+const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.78;
 /// How strongly Liquid Glass leans toward the palette's window color.
-const GLASS_TINT_ALPHA: f32 = 0.55;
+const GLASS_TINT_ALPHA: f32 = 0.7;
 /// A card's own fill in Glass, painted over the frame. With the frame under
 /// it, a card covers the desktop about as much as in Classic, so terminals
-/// and code read the same.
-const GLASS_CARD_ALPHA: f32 = 0.62;
+/// and code read the same: the desktop shows through the frame, barely
+/// through the cards.
+const GLASS_CARD_ALPHA: f32 = 0.85;
 
 /// The color Liquid Glass leans toward: the palette's window color.
 pub fn glass_tint() -> Rgba {

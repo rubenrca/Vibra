@@ -14,10 +14,10 @@ use crate::ui::theme::{colors, glass};
 /// left toward the bottom right.
 const LIGHT_ANGLE: f32 = 155.0;
 /// The key light at its brightest, and how far along the rim it fades out.
-const KEY_ALPHA: f32 = 0.30;
-const KEY_REACH: f32 = 0.5;
+const KEY_ALPHA: f32 = 0.14;
+const KEY_REACH: f32 = 0.4;
 /// The glint the light leaves on the far corner.
-const GLINT_ALPHA: f32 = 0.10;
+const GLINT_ALPHA: f32 = 0.05;
 const GLINT_REACH: f32 = 0.32;
 const RIM_WIDTH: f32 = 1.0;
 
