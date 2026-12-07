@@ -101,18 +101,20 @@ pub fn window_background() -> WindowBackgroundAppearance {
 
 // Each fill below is given at full transparency; the transparency level
 // scales it from solid toward that (see `cover`). The default level, halfway,
-// gives Classic a window fill of 0.85 and Glass 0.7 with cards at 0.85.
+// gives Classic a window fill of 0.85. In Glass it gives a frame of frosted
+// glass that lets about a quarter of the desktop through, under cards that
+// stay nearly solid, as Rex does by default.
 
 /// How much of the window fill covers the blurred desktop in Classic.
 const CLASSIC_WINDOW_ALPHA: f32 = 0.7;
 /// In Glass, over Liquid Glass that is itself tinted with the palette
 /// ([`GLASS_TINT_ALPHA`]): the two cover about as much as Classic's fill,
 /// but the glass keeps the desktop's color and light.
-const GLASS_WINDOW_ALPHA: f32 = 0.4;
+const GLASS_WINDOW_ALPHA: f32 = 0.0;
 /// In Glass before macOS 26, over the plain blur.
-const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.56;
+const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.4;
 /// How strongly Liquid Glass leans toward the palette's window color.
-const GLASS_TINT_ALPHA: f32 = 0.4;
+const GLASS_TINT_ALPHA: f32 = 0.2;
 /// A card's own fill in Glass, painted over the frame. With the frame under
 /// it, a card covers the desktop about as much as in Classic, so terminals
 /// and code read the same: the desktop shows through the frame, barely
