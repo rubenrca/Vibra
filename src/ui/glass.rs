@@ -1,7 +1,7 @@
 //! The light a glass edge catches. In the Glass style, cards, the selected
 //! tab, menus, and dialogs carry a rim that is brightest where light from
 //! above and to the left meets them, with a fainter glint on the opposite
-//! corner, as Liquid Glass draws its own edges.
+//! corner, as glass catches light at its edges.
 
 use gpui::{
     Bounds, Path, PathBuilder, Pixels, Rgba, Window, canvas, linear_color_stop, linear_gradient,

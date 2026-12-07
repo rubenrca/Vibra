@@ -214,8 +214,6 @@ pub struct WorkspaceView {
     /// The native backdrop last set on the window: blurred glass for dark
     /// palettes, solid for light ones and with transparency off.
     window_backdrop: Option<gpui::WindowBackgroundAppearance>,
-    /// The Liquid Glass last put under the window in the Glass style.
-    window_glass: Option<crate::infrastructure::window::WindowGlass>,
     /// Which pane of the selected tab is in front, to fade the highlight
     /// from one pane to another as focus moves.
     pane_focus: panes::PaneFocus,

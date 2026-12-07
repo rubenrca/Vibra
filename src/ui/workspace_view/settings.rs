@@ -957,30 +957,13 @@ impl WorkspaceView {
             }));
     }
 
-    /// Follows the active palette, the transparency setting, and the
-    /// interface style, which decide whether the window shows the desktop
-    /// and through what: the blur, or Liquid Glass tinted with the palette.
+    /// Follows the active palette and the transparency setting, which decide
+    /// whether the window shows the blurred desktop.
     pub(super) fn sync_window_backdrop(&mut self, window: &mut Window) {
         let backdrop = theme::window_background();
         if self.window_backdrop != Some(backdrop) {
             window.set_background_appearance(backdrop);
             self.window_backdrop = Some(backdrop);
-        }
-        // Liquid Glass is the only reason Vibra asks for a transparent window.
-        let glass = (backdrop == gpui::WindowBackgroundAppearance::Transparent).then(|| {
-            crate::infrastructure::window::WindowGlass {
-                tint: theme::glass_tint(),
-                // A full-screen window has square corners.
-                corner_radius: if window.is_fullscreen() {
-                    0.0
-                } else {
-                    super::WINDOW_CORNER_RADIUS
-                },
-            }
-        });
-        if self.window_glass != glass {
-            crate::infrastructure::window::set_glass(window, glass);
-            self.window_glass = glass;
         }
     }
 

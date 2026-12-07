@@ -50,11 +50,12 @@ updates).
 - **AI usage.** Subscription usage for Claude Code, Codex, and Grok Build in the
   status bar, read from each CLI's current session. Vibra never stores or
   modifies credentials.
-- **Customization.** Command palette (`⇧⌘P`), quick open (`⌘P`), translucency over
-  the macOS blur (set how much, or switch it off, in Settings → Appearance), a **Glass** interface
-  style that sets the window on Liquid Glass (macOS 26) and lights the edges of
-  cards, tabs, and menus, an accent outline on the focused pane of a split with
-  the others dimmed, compact splits whose panes share one card, built-in themes plus Warp YAML or Ghostty themes in
+- **Customization.** Command palette (`⇧⌘P`), quick open (`⌘P`), translucency
+  over the macOS blur (set how much, or switch it off, in Settings →
+  Appearance), a **Glass** interface style that frosts the window around your
+  panes and lights the edges of cards, tabs, and menus, an accent outline on the
+  focused pane of a split with the others dimmed, compact splits whose panes
+  share one card, built-in themes plus Warp YAML or Ghostty themes in
   `~/.vibra/themes`, and **Keep Awake** to prevent sleep.
 
 Vibra does not orchestrate agents from the terminal: it does not create panes or

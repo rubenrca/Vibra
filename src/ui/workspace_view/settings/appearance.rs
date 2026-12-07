@@ -842,8 +842,8 @@ impl WorkspaceView {
                         .child(self.settings_section_heading(
                             "Window",
                             concat!(
-                                "Choose how Vibra blends with your desktop. Glass lets it ",
-                                "through Liquid Glass and lights the edges of cards and menus.",
+                                "Choose how Vibra blends with your desktop. Glass frosts the ",
+                                "window around your panes and lights the edges of cards and menus.",
                             ),
                         ))
                         .child(self.interface_style_cards(cx))

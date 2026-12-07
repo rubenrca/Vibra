@@ -81,18 +81,11 @@ pub fn set_interface_style(style: InterfaceStyle) {
     );
 }
 
-/// Whether Glass sits on the system's Liquid Glass rather than the blur it
-/// falls back to before macOS 26.
-fn native_glass() -> bool {
-    glass() && crate::infrastructure::window::native_glass_available()
-}
-
-/// Native window backdrop that matches [`translucent`] and [`glass`]. Liquid
-/// Glass is a view of Vibra's own under a transparent window.
+/// Native window backdrop that matches [`translucent`]. Both styles frost
+/// the window with the system's blur, which is strong enough that nothing
+/// behind the window reads through it; Glass only lets more of it show.
 pub fn window_background() -> WindowBackgroundAppearance {
-    if native_glass() {
-        WindowBackgroundAppearance::Transparent
-    } else if translucent() {
+    if translucent() {
         WindowBackgroundAppearance::Blurred
     } else {
         WindowBackgroundAppearance::Opaque
@@ -100,41 +93,29 @@ pub fn window_background() -> WindowBackgroundAppearance {
 }
 
 // Each fill below is given at full transparency; the transparency level
-// scales it from solid toward that (see `cover`). The default level, halfway,
-// gives Classic a window fill of 0.85. In Glass it gives a frame of frosted
-// glass that lets about a quarter of the desktop through, under cards that
-// stay nearly solid, as Rex does by default.
+// scales it from solid toward that (see `cover`). At the default level,
+// halfway, Classic's window fill covers 0.85 of the blurred desktop, cards
+// included. Glass covers 0.8 of it, a frame of frosted glass, under cards
+// that stay nearly solid (about 3% of the desktop shows through), close to
+// what Rex shows by default.
 
 /// How much of the window fill covers the blurred desktop in Classic.
 const CLASSIC_WINDOW_ALPHA: f32 = 0.7;
-/// In Glass, over Liquid Glass that is itself tinted with the palette
-/// ([`GLASS_TINT_ALPHA`]): the two cover about as much as Classic's fill,
-/// but the glass keeps the desktop's color and light.
-const GLASS_WINDOW_ALPHA: f32 = 0.0;
-/// In Glass before macOS 26, over the plain blur.
-const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.4;
-/// How strongly Liquid Glass leans toward the palette's window color.
-const GLASS_TINT_ALPHA: f32 = 0.2;
+/// In Glass, a thinner fill over the same blur.
+const GLASS_WINDOW_ALPHA: f32 = 0.6;
 /// A card's own fill in Glass, painted over the frame. With the frame under
 /// it, a card covers the desktop about as much as in Classic, so terminals
 /// and code read the same: the desktop shows through the frame, barely
 /// through the cards.
 const GLASS_CARD_ALPHA: f32 = 0.7;
 
-/// The color Liquid Glass leans toward: the palette's window color.
-pub fn glass_tint() -> Rgba {
-    with_alpha(colors().background, cover(GLASS_TINT_ALPHA))
-}
-
 /// One continuous window fill over the native backdrop: denser in Classic,
 /// thinner over Glass. Keep this separate from floating fills, which need
 /// more opacity for readability.
 pub fn window_surface() -> Hsla {
     let mut color: Hsla = colors().background.into();
-    if native_glass() {
+    if glass() {
         color.a *= cover(GLASS_WINDOW_ALPHA);
-    } else if glass() {
-        color.a *= cover(GLASS_BLUR_WINDOW_ALPHA);
     } else if translucent() {
         color.a *= cover(CLASSIC_WINDOW_ALPHA);
     }
@@ -851,13 +832,7 @@ mod tests {
             });
             assert!(card.a > classic_card.a);
             assert!(card.a < 1.0);
-            assert!(glass_tint().a < 1.0);
-            let expected = if crate::infrastructure::window::native_glass_available() {
-                WindowBackgroundAppearance::Transparent
-            } else {
-                WindowBackgroundAppearance::Blurred
-            };
-            assert_eq!(window_background(), expected);
+            assert_eq!(window_background(), WindowBackgroundAppearance::Blurred);
         }
 
         // Glass needs the translucent window: solid and light ones stay Classic.
