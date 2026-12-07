@@ -3,9 +3,9 @@
 use std::time::{Duration, Instant};
 
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, DragMoveEvent, Focusable, Hsla, MouseButton,
-    MouseDownEvent, MouseUpEvent, SharedString, Window, WindowControlArea, div, prelude::*, px,
-    relative, svg,
+    Animation, AnimationExt, AnyElement, App, Context, Corners, Div, DragMoveEvent, Focusable,
+    Hsla, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Stateful, Window,
+    WindowControlArea, div, prelude::*, px, relative, svg,
 };
 use uuid::Uuid;
 
@@ -16,7 +16,7 @@ use crate::domain::workspace::{
 use crate::ui::agent_marks::{agent_tile_stack, agent_tile_stack_shuffle};
 use crate::ui::tab_style::{self, lifted_tab};
 use crate::ui::terminal::TerminalDragPreview;
-use crate::ui::theme::{self, MONO_FONT, colors, frame, lift, mix, surface_tint};
+use crate::ui::theme::{self, MONO_FONT, colors, frame, frame_hover, lift, mix, surface_tint};
 use crate::{EqualizePanes, TogglePaneZoom};
 
 use super::{
@@ -132,11 +132,97 @@ const INACTIVE_PANE_OPACITY: f32 = 0.7;
 /// How strongly the focused pane's outline takes the accent.
 const ACTIVE_PANE_EDGE_ALPHA: f32 = 0.7;
 
-/// What a pane's grip can do, and the program background it continues.
+/// What a pane's grip can do, the program background it continues, and the
+/// card corners it reaches.
 struct PaneGripState {
     can_drag: bool,
     can_zoom: bool,
     program_surface: Option<Hsla>,
+    corners: Corners<bool>,
+}
+
+/// How wide the area that drags a compact split's hairline is.
+const COMPACT_DIVIDER_GRAB: f32 = 6.0;
+
+/// The card corners each side of a split reaches, of those its parent does.
+fn split_corners(
+    corners: Corners<bool>,
+    axis: WorkspaceSplitAxis,
+) -> (Corners<bool>, Corners<bool>) {
+    let none = Corners::all(false);
+    match axis {
+        WorkspaceSplitAxis::Horizontal => (
+            Corners {
+                top_left: corners.top_left,
+                bottom_left: corners.bottom_left,
+                ..none
+            },
+            Corners {
+                top_right: corners.top_right,
+                bottom_right: corners.bottom_right,
+                ..none
+            },
+        ),
+        WorkspaceSplitAxis::Vertical => (
+            Corners {
+                top_left: corners.top_left,
+                top_right: corners.top_right,
+                ..none
+            },
+            Corners {
+                bottom_left: corners.bottom_left,
+                bottom_right: corners.bottom_right,
+                ..none
+            },
+        ),
+    }
+}
+
+/// The outline a flat pane draws over its content, rounded where it reaches
+/// the shared card's corners. Give it a border color.
+fn pane_outline(corners: Corners<bool>) -> Div {
+    let radius = px(CARD_RADIUS - 1.0);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .bottom_0()
+        .border_1()
+        .when(corners.top_left, |outline| outline.rounded_tl(radius))
+        .when(corners.top_right, |outline| outline.rounded_tr(radius))
+        .when(corners.bottom_right, |outline| outline.rounded_br(radius))
+        .when(corners.bottom_left, |outline| outline.rounded_bl(radius))
+}
+
+/// The area that drags a compact split's hairline: centered on the line,
+/// which sits `fraction` of the way along the split, and wider than it. It is
+/// laid over both panes, so it must be the split's last child.
+fn compact_divider_grab(id: String, axis: WorkspaceSplitAxis, fraction: f32) -> Stateful<Div> {
+    let offset = px(0.5 - COMPACT_DIVIDER_GRAB / 2.0);
+    let grab = div()
+        .id(SharedString::from(id))
+        .absolute()
+        // Clicks here drag the line; they must not reach the panes below,
+        // or a drag would also select text. Scrolling still reaches them.
+        .block_mouse_except_scroll()
+        .hover(|grab| grab.bg(frame_hover()));
+    match axis {
+        WorkspaceSplitAxis::Horizontal => grab
+            .top_0()
+            .bottom_0()
+            .left(relative(fraction))
+            .ml(offset)
+            .w(px(COMPACT_DIVIDER_GRAB))
+            .cursor_ew_resize(),
+        WorkspaceSplitAxis::Vertical => grab
+            .left_0()
+            .right_0()
+            .top(relative(fraction))
+            .mt(offset)
+            .h(px(COMPACT_DIVIDER_GRAB))
+            .cursor_ns_resize(),
+    }
 }
 
 /// The pane in front in the selected tab, and the one it took over from, so
@@ -563,10 +649,12 @@ impl super::WorkspaceView {
             .child(tab_list)
     }
 
+    /// `corners`: which corners of the card holding the layout it reaches.
     pub(super) fn render_pane_layout(
         &mut self,
         layout: &PaneLayoutSnapshot,
         path: Vec<PaneBranch>,
+        corners: Corners<bool>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -583,6 +671,19 @@ impl super::WorkspaceView {
                     .selected_tab()
                     .map_or(1, |tab| tab.sessions.len());
                 let split = self.center_has_splits();
+                // Compact splits share one card, so each pane lies flat on it
+                // and rounds only the card's corners it reaches.
+                let flat = split && self.settings.compact_panes;
+                let corners = if flat { corners } else { Corners::all(true) };
+                if let Some(terminal) = &terminal {
+                    // The grip covers the terminal's top edge.
+                    let surface = Corners {
+                        top_left: false,
+                        top_right: false,
+                        ..corners
+                    };
+                    terminal.update(cx, |terminal, _| terminal.set_surface_corners(surface));
+                }
                 let highlighted = terminal
                     .as_ref()
                     .is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window));
@@ -613,17 +714,19 @@ impl super::WorkspaceView {
                     ..colors().accent
                 };
                 // In Glass the card's rim draws the quiet outline, and a
-                // visible border would clip it, so the border stays clear.
-                // It is the accent's clear version so a fade to the accent
-                // never passes through another color.
-                let quiet_edge = if theme::glass() {
-                    gpui::Rgba { a: 0.0, ..lit_edge }
-                } else {
+                // visible border would clip it, so the border stays clear;
+                // a flat pane has no outline of its own. It is the accent's
+                // clear version so a fade to the accent never passes through
+                // another color.
+                let outlined = !theme::glass() && !flat;
+                let quiet_edge = if outlined {
                     colors().border_subtle
+                } else {
+                    gpui::Rgba { a: 0.0, ..lit_edge }
                 };
                 let edge = if highlight {
                     if active { lit_edge } else { quiet_edge }
-                } else if split && highlighted && !theme::glass() {
+                } else if split && highlighted && outlined {
                     // Without the highlight, the focused outline only brightens.
                     mix(quiet_edge, colors().muted, 0.28)
                 } else {
@@ -646,6 +749,7 @@ impl super::WorkspaceView {
                         can_drag,
                         can_zoom: pane_count > 1,
                         program_surface,
+                        corners,
                     },
                     drag,
                     cx,
@@ -688,14 +792,18 @@ impl super::WorkspaceView {
                         .when(content_opacity < 1.0, |body| body.opacity(content_opacity))
                         .into_any_element(),
                 };
-                let pane = card(colors().terminal)
+                let pane = if flat {
+                    div().relative().overflow_hidden()
+                } else {
+                    card(colors().terminal).border_color(edge)
+                };
+                let pane = pane
                     .id(SharedString::from(format!("pane-{session_id}")))
                     .size_full()
                     .min_w(px(80.0))
                     .min_h(px(48.0))
                     .flex()
                     .flex_col()
-                    .border_color(edge)
                     .when(is_source, |pane| pane.opacity(0.55))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -743,19 +851,44 @@ impl super::WorkspaceView {
                             })),
                     )
                     .child(self.pane_tab_drop_targets(session_id, cx));
-                match fading.filter(|_| highlight) {
-                    Some((generation, gained)) => pane
+                let fade_edge = move |progress: f32, gained: bool| {
+                    let (from, to) = if gained {
+                        (quiet_edge, lit_edge)
+                    } else {
+                        (lit_edge, quiet_edge)
+                    };
+                    mix(from, to, progress)
+                };
+                let edge_animation = fading.filter(|_| highlight).map(|(generation, gained)| {
+                    (
+                        SharedString::from(format!("pane-edge-{session_id}-{generation}")),
+                        gained,
+                    )
+                });
+                if flat {
+                    // A flat pane draws its outline over its content instead:
+                    // the shared card's border is not its own.
+                    let outline = pane_outline(corners).border_color(edge);
+                    let outline = match edge_animation {
+                        Some((id, gained)) => outline
+                            .with_animation(
+                                id,
+                                Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
+                                move |outline, progress| {
+                                    outline.border_color(fade_edge(progress, gained))
+                                },
+                            )
+                            .into_any_element(),
+                        None => outline.into_any_element(),
+                    };
+                    return pane.child(outline).into_any_element();
+                }
+                match edge_animation {
+                    Some((id, gained)) => pane
                         .with_animation(
-                            SharedString::from(format!("pane-edge-{session_id}-{generation}")),
+                            id,
                             Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-                            move |pane, progress| {
-                                let (from, to) = if gained {
-                                    (quiet_edge, lit_edge)
-                                } else {
-                                    (lit_edge, quiet_edge)
-                                };
-                                pane.border_color(mix(from, to, progress))
-                            },
+                            move |pane, progress| pane.border_color(fade_edge(progress, gained)),
                         )
                         .into_any_element(),
                     None => pane.into_any_element(),
@@ -773,8 +906,10 @@ impl super::WorkspaceView {
                 first_path.push(PaneBranch::First);
                 let mut second_path = path.clone();
                 second_path.push(PaneBranch::Second);
-                let first = self.render_pane_layout(first, first_path, window, cx);
-                let second = self.render_pane_layout(second, second_path, window, cx);
+                let (first_corners, second_corners) = split_corners(corners, axis);
+                let first = self.render_pane_layout(first, first_path, first_corners, window, cx);
+                let second =
+                    self.render_pane_layout(second, second_path, second_corners, window, cx);
                 let divider_id = format!(
                     "pane-divider-{}",
                     path.iter()
@@ -788,12 +923,31 @@ impl super::WorkspaceView {
                     path: path.clone(),
                     axis,
                 };
-                let divider = split_gutter(divider_id, axis)
-                    .on_drag(drag, move |drag, _, _, cx| {
-                        cx.new(|_| PaneDividerDragView { axis: drag.axis })
-                    });
+                let on_drag = move |drag: &PaneDividerDrag,
+                                    _: gpui::Point<Pixels>,
+                                    _: &mut Window,
+                                    cx: &mut App| {
+                    cx.new(|_| PaneDividerDragView { axis: drag.axis })
+                };
+                // Compact splits divide their panes with a hairline; a wider
+                // grab area over it, laid on last, keeps it easy to drag.
+                let compact = self.settings.compact_panes;
+                let (divider, grab) = if compact {
+                    let line = div().flex_none().bg(colors().border_subtle);
+                    let line = match axis {
+                        WorkspaceSplitAxis::Horizontal => line.w(px(1.0)).h_full(),
+                        WorkspaceSplitAxis::Vertical => line.h(px(1.0)).w_full(),
+                    };
+                    let grab =
+                        compact_divider_grab(divider_id, axis, fraction).on_drag(drag, on_drag);
+                    (line.into_any_element(), Some(grab))
+                } else {
+                    let gutter = split_gutter(divider_id, axis).on_drag(drag, on_drag);
+                    (gutter.into_any_element(), None)
+                };
                 let listener_path = path;
                 div()
+                    .relative()
                     .size_full()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
@@ -845,6 +999,7 @@ impl super::WorkspaceView {
                     )
                     .child(divider)
                     .child(div().min_w(px(0.0)).min_h(px(0.0)).flex_1().child(second))
+                    .children(grab)
                     .into_any_element()
             }
         }
@@ -864,7 +1019,9 @@ impl super::WorkspaceView {
             can_drag,
             can_zoom,
             program_surface,
+            corners,
         } = state;
+        let radius = px(CARD_RADIUS - 1.0);
         div()
             .id(SharedString::from(format!("pane-grip-{session_id}")))
             .h(px(PANE_GRIP_HEIGHT))
@@ -872,7 +1029,8 @@ impl super::WorkspaceView {
             .flex_none()
             // Over the card's top corners, inside its border.
             .when_some(program_surface, |grip, surface| {
-                grip.rounded_t(px(CARD_RADIUS - 1.0))
+                grip.when(corners.top_left, |grip| grip.rounded_tl(radius))
+                    .when(corners.top_right, |grip| grip.rounded_tr(radius))
                     .bg(surface_tint(surface.into(), colors().terminal))
             })
             .when(can_drag, |grip| {
@@ -970,12 +1128,14 @@ impl super::WorkspaceView {
             tab.zoomed_session_id
                 .map_or_else(|| tab.layout.clone(), PaneLayoutSnapshot::terminal)
         });
-        let panes = layout
-            .as_ref()
-            .map(|layout| self.render_pane_layout(layout, Vec::new(), window, cx));
+        let panes = layout.as_ref().map(|layout| {
+            self.render_pane_layout(layout, Vec::new(), Corners::all(true), window, cx)
+        });
         let is_empty = panes.is_none();
-        // Each pane draws its own card; with none, the canvas is the card.
-        let canvas = if is_empty {
+        // Each pane draws its own card; with none, or with a compact split's
+        // panes lying flat on one, the canvas is the card.
+        let shared = is_empty || self.settings.compact_panes && self.center_has_splits();
+        let canvas = if shared {
             card(colors().terminal)
         } else {
             div().relative().overflow_hidden()
@@ -1133,6 +1293,29 @@ impl super::WorkspaceView {
             self.reveal_terminal(cx);
             self.toggle_pane_zoom_for(session, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod split_corner_tests {
+    use super::*;
+
+    #[test]
+    fn each_side_of_a_split_keeps_the_corners_it_reaches() {
+        let corners = |top_left, top_right, bottom_right, bottom_left| Corners {
+            top_left,
+            top_right,
+            bottom_right,
+            bottom_left,
+        };
+        let (left, right) = split_corners(Corners::all(true), WorkspaceSplitAxis::Horizontal);
+        assert_eq!(left, corners(true, false, false, true));
+        assert_eq!(right, corners(false, true, true, false));
+
+        // The right half split again: only its outer corners stay rounded.
+        let (top, bottom) = split_corners(right, WorkspaceSplitAxis::Vertical);
+        assert_eq!(top, corners(false, true, false, false));
+        assert_eq!(bottom, corners(false, false, true, false));
     }
 }
 

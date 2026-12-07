@@ -218,9 +218,9 @@ pub struct TerminalView {
     render_cache: Arc<Mutex<TerminalRenderCache>>,
     last_requested_size: Arc<Mutex<Option<TerminalSize>>>,
     surface_visible: bool,
-    /// Whether the terminal's top edge runs on into a strip its pane lays
-    /// above it, so a program's background keeps square top corners there.
-    flush_top: bool,
+    /// Which corners of a program's background follow the rounded corners of
+    /// its card; the others meet a strip of the pane or a neighboring pane.
+    surface_corners: gpui::Corners<bool>,
     /// The background a full-screen program paints, when it is not the
     /// theme's, as last painted.
     program_surface: Option<Hsla>,
@@ -341,7 +341,7 @@ impl TerminalView {
             exited: false,
             marked_text: String::new(),
             font_size: TERMINAL_FONT_SIZE,
-            flush_top: false,
+            surface_corners: gpui::Corners::all(true),
             program_surface: None,
             copy_shine: None,
             last_cursor_bounds: None,
@@ -394,10 +394,11 @@ impl TerminalView {
         self.surface_visible = visible;
     }
 
-    /// Tells the terminal its top edge runs on into a strip of its pane, which
-    /// paints the program's background too: see [`Self::program_surface`].
-    pub fn set_flush_top(&mut self, flush_top: bool) {
-        self.flush_top = flush_top;
+    /// Which corners of the terminal round off with its card. Where an edge
+    /// runs on into a strip of its pane or into another pane, a program's
+    /// background stays square: see [`Self::program_surface`].
+    pub fn set_surface_corners(&mut self, corners: gpui::Corners<bool>) {
+        self.surface_corners = corners;
     }
 
     /// The background a full-screen program paints over the theme's, so the

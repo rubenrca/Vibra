@@ -667,7 +667,7 @@ impl WorkspaceView {
                     .gap_3()
                     .child(self.settings_section_heading(
                         "Panes",
-                        "Show which pane of a split tab you are working in.",
+                        "How the panes of a split tab sit together, and which one you are in.",
                     ))
                     .child(
                         settings_card()
@@ -691,13 +691,27 @@ impl WorkspaceView {
                                     label: "Dim inactive panes",
                                     description: "Fade the other panes so the focused one stands out.",
                                     enabled: self.settings.dim_inactive_panes,
-                                    divider: false,
+                                    divider: true,
                                     id: "settings-dim-inactive-panes",
                                 },
                                 cx,
                                 |this, _, cx| {
                                     let enabled = !this.settings.dim_inactive_panes;
                                     this.set_dim_inactive_panes(enabled, cx);
+                                },
+                            ))
+                            .child(self.settings_toggle_row(
+                                SettingsToggleRow {
+                                    label: "Compact splits",
+                                    description: "Keep a split's panes on one card, divided by thin lines.",
+                                    enabled: self.settings.compact_panes,
+                                    divider: false,
+                                    id: "settings-compact-panes",
+                                },
+                                cx,
+                                |this, _, cx| {
+                                    let enabled = !this.settings.compact_panes;
+                                    this.set_compact_panes(enabled, cx);
                                 },
                             )),
                     ),

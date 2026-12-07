@@ -166,8 +166,6 @@ impl WorkspaceView {
             });
             terminal.update(cx, |terminal, cx| {
                 terminal.apply_font_size(self.settings.terminal_font_size, cx);
-                // Every pane lays its grip over the terminal's top edge.
-                terminal.set_flush_top(true);
             });
             let subscription = cx.subscribe(
                 &terminal,

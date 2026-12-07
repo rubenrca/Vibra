@@ -1064,4 +1064,12 @@ impl WorkspaceView {
             self.persist_settings(cx);
         }
     }
+
+    fn set_compact_panes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.compact_panes != enabled {
+            self.settings.compact_panes = enabled;
+            cx.notify();
+            self.persist_settings(cx);
+        }
+    }
 }

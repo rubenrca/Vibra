@@ -109,13 +109,13 @@ impl TerminalPaintState {
         }
     }
 
-    /// `flush_top`: the terminal's top edge runs on into a strip of its pane,
-    /// which paints the same background.
+    /// `corners`: which corners round off with the card; the others meet
+    /// something that paints the same background.
     fn paint_backgrounds(
         &self,
         bounds: Bounds<Pixels>,
         floating: bool,
-        flush_top: bool,
+        corners: gpui::Corners<bool>,
         window: &mut Window,
     ) {
         let grid = self.grid_bounds;
@@ -129,18 +129,23 @@ impl TerminalPaintState {
             // a program's own background (a TUI theme, OSC 11) needs a tint
             // over it. It fills the card to its border: over the terminal's
             // own 1 px border, with corners concentric with the card's.
-            let radius = px(SURFACE_CORNER_RADIUS - 1.0);
-            let top = if flush_top { px(0.0) } else { radius };
+            let radius = |rounded: bool| {
+                if rounded {
+                    px(SURFACE_CORNER_RADIUS - 1.0)
+                } else {
+                    px(0.0)
+                }
+            };
             window.paint_quad(
                 fill(
                     bounds.dilate(px(1.0)),
                     surface_tint(self.surface.into(), colors().terminal),
                 )
                 .corner_radii(gpui::Corners {
-                    top_left: top,
-                    top_right: top,
-                    bottom_right: radius,
-                    bottom_left: radius,
+                    top_left: radius(corners.top_left),
+                    top_right: radius(corners.top_right),
+                    bottom_right: radius(corners.bottom_right),
+                    bottom_left: radius(corners.bottom_left),
                 }),
             );
         }
@@ -439,7 +444,7 @@ impl Render for TerminalView {
         let last_requested_size = self.last_requested_size.clone();
         let font_size = self.font_size;
         let line_height = font_size + (TERMINAL_LINE_HEIGHT - TERMINAL_FONT_SIZE);
-        let flush_top = self.flush_top;
+        let surface_corners = self.surface_corners;
         // How far the light that confirms a copy has swept, while it does.
         let copy_shine = self.copy_shine.and_then(|copied| {
             let progress = copied.elapsed().as_secs_f32() / COPY_SHINE_DURATION.as_secs_f32();
@@ -589,7 +594,7 @@ impl Render for TerminalView {
                         }
                     },
                     move |bounds, mut state, window, cx| {
-                        state.paint_backgrounds(bounds, false, flush_top, window);
+                        state.paint_backgrounds(bounds, false, surface_corners, window);
                         if let Some(progress) = copy_shine {
                             state.paint_copy_shine(progress, window);
                             window.request_animation_frame();
@@ -752,7 +757,7 @@ impl Render for TerminalDragPreview {
                     move |bounds, mut state, window, cx| {
                         // Match the terminal canvas paint order, but keep this copy
                         // read-only so dragging never affects the live pane.
-                        state.paint_backgrounds(bounds, true, false, window);
+                        state.paint_backgrounds(bounds, true, gpui::Corners::all(true), window);
                         state.paint_cells(window, cx);
                     },
                 )

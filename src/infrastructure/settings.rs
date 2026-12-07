@@ -61,6 +61,10 @@ pub struct AppSettings {
     /// Fade what the other panes of a split tab show.
     #[serde(default = "default_true")]
     pub dim_inactive_panes: bool,
+    /// Keep a split tab's panes on one card, divided by thin lines, instead
+    /// of a card for each.
+    #[serde(default)]
+    pub compact_panes: bool,
     /// Snake's high score, kept across launches.
     #[serde(default)]
     pub snake_best: u32,
@@ -171,6 +175,7 @@ impl Default for AppSettings {
             interface_style: InterfaceStyle::Classic,
             highlight_active_pane: true,
             dim_inactive_panes: true,
+            compact_panes: false,
             snake_best: 0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
@@ -494,14 +499,17 @@ mod tests {
         assert_eq!(settings.interface_style, InterfaceStyle::Classic);
         assert!(settings.highlight_active_pane);
         assert!(settings.dim_inactive_panes);
+        assert!(!settings.compact_panes);
         settings.interface_style = InterfaceStyle::Glass;
         settings.highlight_active_pane = false;
         settings.dim_inactive_panes = false;
+        settings.compact_panes = true;
         repository.save(&settings).unwrap();
         let loaded = repository.load().unwrap();
         assert_eq!(loaded.interface_style, InterfaceStyle::Glass);
         assert!(!loaded.highlight_active_pane);
         assert!(!loaded.dim_inactive_panes);
+        assert!(loaded.compact_panes);
 
         // A style this version does not know falls back to Classic.
         fs::write(
