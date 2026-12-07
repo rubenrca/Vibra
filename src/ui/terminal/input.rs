@@ -269,7 +269,7 @@ impl TerminalView {
         cx.notify();
     }
 
-    pub(crate) fn copy_selection(&self, cx: &mut Context<Self>) -> bool {
+    pub(crate) fn copy_selection(&mut self, cx: &mut Context<Self>) -> bool {
         let Some(text) = self
             .handle
             .as_ref()
@@ -279,6 +279,9 @@ impl TerminalView {
             return false;
         };
         cx.write_to_clipboard(ClipboardItem::new_string(text));
+        // Light sweeps across the selection to confirm the copy.
+        self.copy_shine = Some(Instant::now());
+        cx.notify();
         true
     }
 

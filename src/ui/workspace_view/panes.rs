@@ -132,6 +132,13 @@ const INACTIVE_PANE_OPACITY: f32 = 0.7;
 /// How strongly the focused pane's outline takes the accent.
 const ACTIVE_PANE_EDGE_ALPHA: f32 = 0.7;
 
+/// What a pane's grip can do, and the program background it continues.
+struct PaneGripState {
+    can_drag: bool,
+    can_zoom: bool,
+    program_surface: Option<Hsla>,
+}
+
 /// The pane in front in the selected tab, and the one it took over from, so
 /// the highlight can fade from one to the other.
 #[derive(Default)]
@@ -627,39 +634,60 @@ impl super::WorkspaceView {
                 } else {
                     1.0
                 };
-                // Every pane is a bare card; its top edge is the grip.
-                let grip = self.pane_grip(session_id, can_drag, pane_count > 1, drag, cx);
-                let content = terminal.map(|terminal| {
-                    let content = div()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .child(terminal);
-                    match fading.filter(|_| dim) {
-                        Some((generation, gained)) => content
-                            .with_animation(
-                                SharedString::from(format!(
-                                    "pane-content-{session_id}-{generation}"
-                                )),
-                                Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-                                move |content, progress| {
-                                    let (from, to) = if gained {
-                                        (INACTIVE_PANE_OPACITY, 1.0)
-                                    } else {
-                                        (1.0, INACTIVE_PANE_OPACITY)
-                                    };
-                                    content.opacity(from + (to - from) * progress)
-                                },
-                            )
-                            .into_any_element(),
-                        None => content
-                            .when(content_opacity < 1.0, |content| {
-                                content.opacity(content_opacity)
-                            })
-                            .into_any_element(),
-                    }
-                });
+                // Every pane is a bare card; its top edge is the grip. A
+                // full-screen program's background fills the grip too, so
+                // the program reaches the card's edges.
+                let program_surface = terminal
+                    .as_ref()
+                    .and_then(|terminal| terminal.read(cx).program_surface());
+                let grip = self.pane_grip(
+                    session_id,
+                    PaneGripState {
+                        can_drag,
+                        can_zoom: pane_count > 1,
+                        program_surface,
+                    },
+                    drag,
+                    cx,
+                );
+                // The grip fades with the terminal, so a program's background
+                // stays one color across both.
+                let body = div()
+                    .flex_1()
+                    .min_h(px(0.0))
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(grip)
+                    .when_some(terminal, |body, terminal| {
+                        body.child(
+                            div()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .child(terminal),
+                        )
+                    });
+                let body = match fading.filter(|_| dim) {
+                    Some((generation, gained)) => body
+                        .with_animation(
+                            SharedString::from(format!("pane-content-{session_id}-{generation}")),
+                            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
+                            move |body, progress| {
+                                let (from, to) = if gained {
+                                    (INACTIVE_PANE_OPACITY, 1.0)
+                                } else {
+                                    (1.0, INACTIVE_PANE_OPACITY)
+                                };
+                                body.opacity(from + (to - from) * progress)
+                            },
+                        )
+                        .into_any_element(),
+                    None => body
+                        .when(content_opacity < 1.0, |body| body.opacity(content_opacity))
+                        .into_any_element(),
+                };
                 let pane = card(colors().terminal)
                     .id(SharedString::from(format!("pane-{session_id}")))
                     .size_full()
@@ -686,8 +714,7 @@ impl super::WorkspaceView {
                             cx.stop_propagation();
                         }),
                     )
-                    .child(grip)
-                    .children(content)
+                    .child(body)
                     // GPUI registers drop listeners while laying out the element. Keep this
                     // transparent target mounted before a drag begins; mounting it only once a
                     // drag is active means it never receives the drop that started that drag.
@@ -829,16 +856,25 @@ impl super::WorkspaceView {
     fn pane_grip(
         &self,
         session_id: Uuid,
-        can_drag: bool,
-        can_zoom: bool,
+        state: PaneGripState,
         drag: PaneDrag,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let PaneGripState {
+            can_drag,
+            can_zoom,
+            program_surface,
+        } = state;
         div()
             .id(SharedString::from(format!("pane-grip-{session_id}")))
             .h(px(PANE_GRIP_HEIGHT))
             .w_full()
             .flex_none()
+            // Over the card's top corners, inside its border.
+            .when_some(program_surface, |grip, surface| {
+                grip.rounded_t(px(CARD_RADIUS - 1.0))
+                    .bg(surface_tint(surface.into(), colors().terminal))
+            })
             .when(can_drag, |grip| {
                 grip.cursor_move()
                     .on_drag(drag, |drag, offset, _, cx| drag.preview(offset, cx))

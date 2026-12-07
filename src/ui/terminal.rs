@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use gpui::{
-    App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, MouseButton, Pixels,
-    SharedString, StrikethroughStyle, Subscription, Task, Timer, Window, prelude::*, px,
+    App, Bounds, ClipboardItem, Context, EventEmitter, FocusHandle, Focusable, Hsla, MouseButton,
+    Pixels, SharedString, StrikethroughStyle, Subscription, Task, Timer, Window, prelude::*, px,
 };
 use uuid::Uuid;
 
@@ -51,6 +51,8 @@ const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(530);
 /// Poll shell/foreground cwd often enough that `cd` feels live in the chrome.
 const WORKING_DIRECTORY_POLL_INTERVAL: Duration = Duration::from_millis(500);
 const BELL_FLASH_DURATION: Duration = Duration::from_millis(140);
+/// How long light takes to sweep across a selection once it is copied.
+const COPY_SHINE_DURATION: Duration = Duration::from_millis(520);
 const INPUT_ERROR_VISIBLE_DURATION: Duration = Duration::from_secs(4);
 const PROCESS_PROBE_INTERVAL: Duration = Duration::from_millis(250);
 /// How long a heuristic state change must hold before it is reported. A
@@ -216,6 +218,14 @@ pub struct TerminalView {
     render_cache: Arc<Mutex<TerminalRenderCache>>,
     last_requested_size: Arc<Mutex<Option<TerminalSize>>>,
     surface_visible: bool,
+    /// Whether the terminal's top edge runs on into a strip its pane lays
+    /// above it, so a program's background keeps square top corners there.
+    flush_top: bool,
+    /// The background a full-screen program paints, when it is not the
+    /// theme's, as last painted.
+    program_surface: Option<Hsla>,
+    /// When the selection was last copied, while light sweeps across it.
+    copy_shine: Option<Instant>,
     _focus_subscriptions: Vec<Subscription>,
     _event_task: Option<Task<()>>,
     _cursor_task: Task<()>,
@@ -331,6 +341,9 @@ impl TerminalView {
             exited: false,
             marked_text: String::new(),
             font_size: TERMINAL_FONT_SIZE,
+            flush_top: false,
+            program_surface: None,
+            copy_shine: None,
             last_cursor_bounds: None,
             last_terminal_bounds: None,
             last_cell_width: None,
@@ -379,6 +392,18 @@ impl TerminalView {
 
     pub fn set_surface_visible(&mut self, visible: bool) {
         self.surface_visible = visible;
+    }
+
+    /// Tells the terminal its top edge runs on into a strip of its pane, which
+    /// paints the program's background too: see [`Self::program_surface`].
+    pub fn set_flush_top(&mut self, flush_top: bool) {
+        self.flush_top = flush_top;
+    }
+
+    /// The background a full-screen program paints over the theme's, so the
+    /// pane can paint it around the terminal as well.
+    pub(crate) fn program_surface(&self) -> Option<Hsla> {
+        self.program_surface
     }
 
     /// Frozen visual copy used as the drag image for a pane. Rendering this copy

@@ -20,6 +20,7 @@ struct MockTerminalHandle {
     resizes: Mutex<Vec<TerminalSize>>,
     mode: Mutex<TerminalInputMode>,
     foreground: Mutex<Option<u32>>,
+    selection: Mutex<Option<String>>,
 }
 
 impl MockTerminalPort {
@@ -34,6 +35,7 @@ impl MockTerminalPort {
                 resizes: Mutex::new(Vec::new()),
                 mode: Mutex::new(TerminalInputMode::default()),
                 foreground: Mutex::new(None),
+                selection: Mutex::new(None),
             }),
         }
     }
@@ -120,7 +122,7 @@ impl TerminalHandle for MockTerminalHandle {
     fn update_selection(&self, _: TerminalPoint, _: TerminalCellSide) {}
 
     fn selection_text(&self) -> Option<String> {
-        None
+        self.selection.lock().unwrap().clone()
     }
 
     fn search(&self, _: &str, _: TerminalSearchDirection) -> Result<bool> {
@@ -207,6 +209,31 @@ fn terminal_only_resizes_pty_when_grid_metrics_change(cx: &mut TestAppContext) {
     let resizes = handle.resizes.lock().unwrap();
     assert_eq!(resizes.len(), 2);
     assert_ne!(resizes[0], resizes[1]);
+}
+
+#[gpui::test]
+fn copying_a_selection_lights_it_and_its_sweep_ends(cx: &mut TestAppContext) {
+    let (port, handle) = mock_port();
+    let (view, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+
+    // Nothing selected: nothing is copied and nothing lights up.
+    view.update(cx, |view, cx| assert!(!view.copy_selection(cx)));
+    view.update(cx, |view, _| assert!(view.copy_shine.is_none()));
+
+    *handle.selection.lock().unwrap() = Some("cargo test".into());
+    view.update(cx, |view, cx| assert!(view.copy_selection(cx)));
+    assert_eq!(
+        cx.read_from_clipboard().and_then(|item| item.text()),
+        Some("cargo test".into())
+    );
+    view.update(cx, |view, _| assert!(view.copy_shine.is_some()));
+
+    // Once the sweep has run its course, the next frame lets it go.
+    view.update(cx, |view, _| {
+        view.copy_shine = Instant::now().checked_sub(COPY_SHINE_DURATION);
+    });
+    cx.update(|window, cx| window.draw(cx).clear());
+    view.update(cx, |view, _| assert!(view.copy_shine.is_none()));
 }
 
 #[gpui::test]

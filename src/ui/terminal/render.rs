@@ -109,16 +109,41 @@ impl TerminalPaintState {
         }
     }
 
-    fn paint_backgrounds(&self, bounds: Bounds<Pixels>, floating: bool, window: &mut Window) {
+    /// `flush_top`: the terminal's top edge runs on into a strip of its pane,
+    /// which paints the same background.
+    fn paint_backgrounds(
+        &self,
+        bounds: Bounds<Pixels>,
+        floating: bool,
+        flush_top: bool,
+        window: &mut Window,
+    ) {
         let grid = self.grid_bounds;
-        // A pane's card already paints the theme's terminal color, so only a
-        // program's own background (a TUI theme, OSC 11) needs a tint over it.
-        let background: Hsla = if floating {
-            floating_surface(self.surface)
+        if floating {
+            window.paint_quad(
+                fill(bounds, floating_surface(self.surface))
+                    .corner_radii(px(SURFACE_CORNER_RADIUS)),
+            );
         } else {
-            surface_tint(self.surface.into(), colors().terminal).into()
-        };
-        window.paint_quad(fill(bounds, background).corner_radii(px(SURFACE_CORNER_RADIUS)));
+            // A pane's card already paints the theme's terminal color, so only
+            // a program's own background (a TUI theme, OSC 11) needs a tint
+            // over it. It fills the card to its border: over the terminal's
+            // own 1 px border, with corners concentric with the card's.
+            let radius = px(SURFACE_CORNER_RADIUS - 1.0);
+            let top = if flush_top { px(0.0) } else { radius };
+            window.paint_quad(
+                fill(
+                    bounds.dilate(px(1.0)),
+                    surface_tint(self.surface.into(), colors().terminal),
+                )
+                .corner_radii(gpui::Corners {
+                    top_left: top,
+                    top_right: top,
+                    bottom_right: radius,
+                    bottom_left: radius,
+                }),
+            );
+        }
         let scale = window.scale_factor();
         // Shared edges land on the same physical pixel, preventing translucent
         // seams when pane dimensions are not divisible by the terminal grid.
@@ -154,6 +179,67 @@ impl TerminalPaintState {
         }
     }
 }
+
+impl TerminalPaintState {
+    /// A band of light `progress` (0 to 1) of the way across the selection,
+    /// leaning so lower lines trail the ones above them. Each line clips the
+    /// band, which keeps its gradient whole where a line cuts it.
+    fn paint_copy_shine(&self, progress: f32, window: &mut Window) {
+        let selected: Vec<&TerminalBackgroundRun> =
+            self.backgrounds.iter().filter(|run| run.selected).collect();
+        let (Some(first_row), Some(last_row)) = (
+            selected.first().map(|run| run.row),
+            selected.last().map(|run| run.row),
+        ) else {
+            return;
+        };
+        let grid = self.grid_bounds;
+        let band = px(COPY_SHINE_BAND);
+        let lean = self.line_height * COPY_SHINE_LEAN;
+        let rows = (last_row - first_row) as f32;
+        let travel = grid.size.width + band * 2.0 + lean * rows;
+        let lead = grid.left() - band + travel * progress;
+        let light = gpui::Rgba {
+            r: 1.0,
+            g: 1.0,
+            b: 1.0,
+            a: COPY_SHINE_ALPHA,
+        };
+        let clear = gpui::Rgba { a: 0.0, ..light };
+        for run in selected {
+            let top = grid.top() + self.line_height * run.row;
+            let line = Bounds::new(
+                point(grid.left() + self.cell_width * run.columns.start, top),
+                size(self.cell_width * run.columns.len(), self.line_height),
+            );
+            let center = lead - lean * (run.row - first_row) as f32;
+            let half = |left: Pixels, from: gpui::Rgba, to: gpui::Rgba| {
+                fill(
+                    Bounds::new(point(left, top), size(band, self.line_height)),
+                    gpui::linear_gradient(
+                        90.0,
+                        gpui::linear_color_stop(from, 0.0),
+                        gpui::linear_color_stop(to, 1.0),
+                    ),
+                )
+            };
+            let mask = gpui::ContentMask {
+                bounds: line.intersect(&window.content_mask().bounds),
+            };
+            window.with_content_mask(Some(mask), |window| {
+                window.paint_quad(half(center - band, clear, light));
+                window.paint_quad(half(center, light, clear));
+            });
+        }
+    }
+}
+
+/// The width of each half of the band of light that confirms a copy.
+const COPY_SHINE_BAND: f32 = 48.0;
+/// How strong the light is at the band's middle.
+const COPY_SHINE_ALPHA: f32 = 0.35;
+/// How far each line's band trails the line above it, in line heights.
+const COPY_SHINE_LEAN: f32 = 0.8;
 
 fn terminal_grid_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
     let horizontal_padding = px(TERMINAL_HORIZONTAL_PADDING).min(bounds.size.width / 2.0);
@@ -353,6 +439,15 @@ impl Render for TerminalView {
         let last_requested_size = self.last_requested_size.clone();
         let font_size = self.font_size;
         let line_height = font_size + (TERMINAL_LINE_HEIGHT - TERMINAL_FONT_SIZE);
+        let flush_top = self.flush_top;
+        // How far the light that confirms a copy has swept, while it does.
+        let copy_shine = self.copy_shine.and_then(|copied| {
+            let progress = copied.elapsed().as_secs_f32() / COPY_SHINE_DURATION.as_secs_f32();
+            (progress < 1.0).then(|| gpui::ease_out_quint()(progress))
+        });
+        if copy_shine.is_none() {
+            self.copy_shine = None;
+        }
 
         div()
             .id(SharedString::from(format!("terminal-{}", self.session_id)))
@@ -494,7 +589,11 @@ impl Render for TerminalView {
                         }
                     },
                     move |bounds, mut state, window, cx| {
-                        state.paint_backgrounds(bounds, false, window);
+                        state.paint_backgrounds(bounds, false, flush_top, window);
+                        if let Some(progress) = copy_shine {
+                            state.paint_copy_shine(progress, window);
+                            window.request_animation_frame();
+                        }
                         let bounds = state.grid_bounds;
                         window.handle_input(
                             &entity.read(cx).focus_handle,
@@ -518,14 +617,28 @@ impl Render for TerminalView {
                                 cx,
                             );
                         }
-                        entity.update(cx, |this, _| {
+                        // The pane paints a program's background around the
+                        // terminal too. Cells carry 8-bit colors, so compare
+                        // at that depth.
+                        let program_surface = (theme::to_terminal_rgb(state.surface.into())
+                            != theme::to_terminal_rgb(colors().terminal))
+                        .then_some(state.surface);
+                        let surface_changed = entity.update(cx, |this, _| {
+                            let changed = this.program_surface != program_surface;
+                            this.program_surface = program_surface;
                             this.last_cursor_bounds = state.cursor_bounds;
                             this.last_terminal_bounds = Some(bounds);
                             this.last_cell_width = Some(state.cell_width);
                             this.last_line_height = Some(state.line_height);
                             this.last_grid_size = Some(state.grid_size);
                             this.cursor_blinking = state.cursor_blinking;
+                            changed
                         });
+                        // A notify while painting is dropped, so the pane
+                        // repaints its part on the next frame instead.
+                        if surface_changed {
+                            window.request_animation_frame();
+                        }
                     },
                 )
                 .size_full(),
@@ -639,7 +752,7 @@ impl Render for TerminalDragPreview {
                     move |bounds, mut state, window, cx| {
                         // Match the terminal canvas paint order, but keep this copy
                         // read-only so dragging never affects the live pane.
-                        state.paint_backgrounds(bounds, true, window);
+                        state.paint_backgrounds(bounds, true, false, window);
                         state.paint_cells(window, cx);
                     },
                 )
