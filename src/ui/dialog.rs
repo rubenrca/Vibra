@@ -9,6 +9,7 @@ use gpui::{
     SharedString, Stateful, black, div, ease_out_quint, point, prelude::*, px, svg,
 };
 
+use crate::ui::glass::rim;
 use crate::ui::menu::{menu_border, menu_surface};
 use crate::ui::theme::{MONO_FONT, colors};
 
@@ -81,6 +82,7 @@ pub fn rise_in<E: Styled + IntoElement + 'static>(
 /// The lifted surface every dialog sits on.
 pub fn dialog_panel() -> Div {
     div()
+        .relative()
         .max_w_full()
         .mx_4()
         .flex()
@@ -92,6 +94,7 @@ pub fn dialog_panel() -> Div {
         .shadow(dialog_shadow())
         .text_size(px(13.0))
         .text_color(colors().foreground)
+        .child(rim(DIALOG_RADIUS, 1.0))
 }
 
 /// Icon tile, title, and an optional supporting line at the top of a dialog.

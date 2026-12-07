@@ -4,7 +4,7 @@ use std::sync::Arc;
 use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::domain::appearance::AppearanceMode;
+use crate::domain::appearance::{AppearanceMode, InterfaceStyle};
 use crate::infrastructure::paths::{
     RevisionGuard, application_support_directory, atomic_write_if_missing,
     gpui_preview_support_directory, read_file_limited, read_optional_file_limited,
@@ -52,6 +52,15 @@ pub struct AppSettings {
     /// Let the macOS blur show through the window; off paints solid surfaces.
     #[serde(default = "default_true")]
     pub window_transparency: bool,
+    /// Glass or Classic materials for the window, its cards, and menus.
+    #[serde(default)]
+    pub interface_style: InterfaceStyle,
+    /// Outline the focused pane of a split tab in the theme's accent.
+    #[serde(default = "default_true")]
+    pub highlight_active_pane: bool,
+    /// Fade what the other panes of a split tab show.
+    #[serde(default = "default_true")]
+    pub dim_inactive_panes: bool,
     /// Snake's high score, kept across launches.
     #[serde(default)]
     pub snake_best: u32,
@@ -159,6 +168,9 @@ impl Default for AppSettings {
             appearance_mode: AppearanceMode::System,
             agent_notifications: true,
             window_transparency: true,
+            interface_style: InterfaceStyle::Classic,
+            highlight_active_pane: true,
+            dim_inactive_panes: true,
             snake_best: 0,
             window_width: DEFAULT_WINDOW_WIDTH,
             window_height: DEFAULT_WINDOW_HEIGHT,
@@ -469,6 +481,38 @@ mod tests {
         settings.window_transparency = false;
         repository.save(&settings).unwrap();
         assert!(!repository.load().unwrap().window_transparency);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn interface_settings_default_and_persist() {
+        let root = std::env::temp_dir().join(format!("vibra-settings-{}", Uuid::new_v4()));
+        let repository = SettingsRepository::at(root.join("settings.json"));
+        fs::create_dir_all(&root).unwrap();
+        fs::write(root.join("settings.json"), br#"{"showHiddenFiles":true}"#).unwrap();
+        let mut settings = repository.load().unwrap();
+        assert_eq!(settings.interface_style, InterfaceStyle::Classic);
+        assert!(settings.highlight_active_pane);
+        assert!(settings.dim_inactive_panes);
+        settings.interface_style = InterfaceStyle::Glass;
+        settings.highlight_active_pane = false;
+        settings.dim_inactive_panes = false;
+        repository.save(&settings).unwrap();
+        let loaded = repository.load().unwrap();
+        assert_eq!(loaded.interface_style, InterfaceStyle::Glass);
+        assert!(!loaded.highlight_active_pane);
+        assert!(!loaded.dim_inactive_panes);
+
+        // A style this version does not know falls back to Classic.
+        fs::write(
+            root.join("settings.json"),
+            br#"{"interfaceStyle":"frosted"}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            repository.load().unwrap().interface_style,
+            InterfaceStyle::Classic
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

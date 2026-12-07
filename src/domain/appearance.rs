@@ -10,3 +10,16 @@ pub enum AppearanceMode {
     #[serde(other)]
     System,
 }
+
+/// The materials the window and its cards are made of.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum InterfaceStyle {
+    /// Liquid Glass behind the frame, with light along the edges of cards,
+    /// tabs, and menus.
+    Glass,
+    /// The blurred desktop under dense surfaces.
+    #[default]
+    #[serde(other)]
+    Classic,
+}

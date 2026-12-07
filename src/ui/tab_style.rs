@@ -5,6 +5,7 @@
 
 use gpui::{Div, Hsla, Rgba, Stateful, div, prelude::*, px};
 
+use crate::ui::glass::rim;
 use crate::ui::theme::{HOVER_LIFT, colors, floating_surface, lift, mix, surface_tint};
 
 /// Tabs keep squared-off corners whatever their height.
@@ -30,9 +31,12 @@ pub fn lifted_tab(tab: Stateful<Div>, selected: bool, surface: Rgba, height: f32
         .items_center()
         .rounded(px(TAB_RADIUS));
     if selected {
-        tab.bg(selected_fill(surface))
+        tab.relative()
+            .bg(selected_fill(surface))
             .shadow_sm()
             .text_color(colors().foreground)
+            // In Glass the lifted tab's edge catches the light.
+            .child(rim(TAB_RADIUS, 0.0))
     } else {
         let hover = hover_fill(surface);
         tab.text_color(colors().muted)

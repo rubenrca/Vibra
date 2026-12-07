@@ -9,7 +9,7 @@ use std::sync::{OnceLock, RwLock};
 
 use gpui::{Hsla, Rgba, WindowAppearance, WindowBackgroundAppearance, rgb, rgba};
 
-pub use crate::domain::appearance::AppearanceMode;
+pub use crate::domain::appearance::{AppearanceMode, InterfaceStyle};
 
 mod legibility;
 mod palettes;
@@ -28,6 +28,7 @@ use crate::ui::theme_import::ImportedScheme;
 pub const MONO_FONT: &str = "JetBrains Mono";
 
 static TRANSLUCENT: AtomicBool = AtomicBool::new(true);
+static GLASS: AtomicBool = AtomicBool::new(false);
 
 /// Whether surfaces let the native backdrop show through. Only dark palettes
 /// do: the desktop washes out light ones. The window setting can turn it off,
@@ -42,21 +43,69 @@ pub fn set_translucent(enabled: bool) {
     TRANSLUCENT.store(enabled, std::sync::atomic::Ordering::Relaxed);
 }
 
-/// Native window backdrop that matches [`translucent`].
+/// Whether the Glass style is in effect. It is made of the desktop showing
+/// through, so it needs a translucent window: light palettes and a solid
+/// window keep the Classic look whatever the setting says.
+pub fn glass() -> bool {
+    translucent() && GLASS.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+pub fn set_interface_style(style: InterfaceStyle) {
+    GLASS.store(
+        style == InterfaceStyle::Glass,
+        std::sync::atomic::Ordering::Relaxed,
+    );
+}
+
+/// Whether Glass sits on the system's Liquid Glass rather than the blur it
+/// falls back to before macOS 26.
+fn native_glass() -> bool {
+    glass() && crate::infrastructure::window::native_glass_available()
+}
+
+/// Native window backdrop that matches [`translucent`] and [`glass`]. Liquid
+/// Glass is a view of Vibra's own under a transparent window.
 pub fn window_background() -> WindowBackgroundAppearance {
-    if translucent() {
+    if native_glass() {
+        WindowBackgroundAppearance::Transparent
+    } else if translucent() {
         WindowBackgroundAppearance::Blurred
     } else {
         WindowBackgroundAppearance::Opaque
     }
 }
 
-/// Use one continuous window fill with 15% transparency over the native backdrop.
-/// Keep this separate from floating fills, which need more opacity for readability.
+/// How much of the window fill covers the blurred desktop in Classic.
+const CLASSIC_WINDOW_ALPHA: f32 = 0.85;
+/// In Glass, over Liquid Glass that is itself tinted with the palette
+/// ([`GLASS_TINT_ALPHA`]): the two cover about as much as Classic's fill,
+/// but the glass keeps the desktop's color and light.
+const GLASS_WINDOW_ALPHA: f32 = 0.45;
+/// In Glass before macOS 26, over the plain blur.
+const GLASS_BLUR_WINDOW_ALPHA: f32 = 0.7;
+/// How strongly Liquid Glass leans toward the palette's window color.
+const GLASS_TINT_ALPHA: f32 = 0.55;
+/// A card's own fill in Glass, painted over the frame. With the frame under
+/// it, a card covers the desktop about as much as in Classic, so terminals
+/// and code read the same.
+const GLASS_CARD_ALPHA: f32 = 0.62;
+
+/// The color Liquid Glass leans toward: the palette's window color.
+pub fn glass_tint() -> Rgba {
+    with_alpha(colors().background, GLASS_TINT_ALPHA)
+}
+
+/// One continuous window fill over the native backdrop: denser in Classic,
+/// thinner over Glass. Keep this separate from floating fills, which need
+/// more opacity for readability.
 pub fn window_surface() -> Hsla {
     let mut color: Hsla = colors().background.into();
-    if translucent() {
-        color.a *= 0.85;
+    if native_glass() {
+        color.a *= GLASS_WINDOW_ALPHA;
+    } else if glass() {
+        color.a *= GLASS_BLUR_WINDOW_ALPHA;
+    } else if translucent() {
+        color.a *= CLASSIC_WINDOW_ALPHA;
     }
     color
 }
@@ -117,8 +166,19 @@ pub fn frame_surface() -> Hsla {
 
 /// A card's fill over the frame. Content inside a card tints relative to the
 /// card's own color, never to the window base.
+///
+/// In Classic the card is a tint over the dense frame. Glass thins the frame
+/// out, so a card paints its own color, partly see-through, to stay as
+/// legible as in Classic.
 pub fn card_surface(color: Rgba) -> Rgba {
-    surface_tint(color, frame())
+    if glass() {
+        Rgba {
+            a: color.a * GLASS_CARD_ALPHA,
+            ..color
+        }
+    } else {
+        surface_tint(color, frame())
+    }
 }
 
 /// Text or a glyph drawn on a solid `fill`: white, unless near-black reads better.
@@ -697,6 +757,56 @@ mod tests {
 
         set_active(palette);
         set_translucent(before);
+    }
+
+    #[test]
+    fn glass_thins_the_frame_and_keeps_cards_legible() {
+        let _guard = ACTIVE_PALETTE
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let translucent_before = TRANSLUCENT.load(std::sync::atomic::Ordering::Relaxed);
+        let glass_before = GLASS.load(std::sync::atomic::Ordering::Relaxed);
+        let palette = colors();
+        set_active(midnight_dark());
+        set_translucent(true);
+
+        set_interface_style(InterfaceStyle::Classic);
+        assert!(!glass());
+        let classic_window = window_surface().a;
+        let classic_card = card_surface(colors().terminal);
+
+        set_interface_style(InterfaceStyle::Glass);
+        assert_eq!(glass(), cfg!(target_os = "macos"));
+        if glass() {
+            assert!(window_surface().a < classic_window);
+            let card = card_surface(colors().terminal);
+            assert_eq!((card.r, card.g, card.b), {
+                let terminal = colors().terminal;
+                (terminal.r, terminal.g, terminal.b)
+            });
+            assert!(card.a > classic_card.a);
+            assert!(card.a < 1.0);
+            assert!(glass_tint().a < 1.0);
+            let expected = if crate::infrastructure::window::native_glass_available() {
+                WindowBackgroundAppearance::Transparent
+            } else {
+                WindowBackgroundAppearance::Blurred
+            };
+            assert_eq!(window_background(), expected);
+        }
+
+        // Glass needs the translucent window: solid and light ones stay Classic.
+        set_translucent(false);
+        assert!(!glass());
+        assert_eq!(window_background(), WindowBackgroundAppearance::Opaque);
+        set_translucent(true);
+        set_active(midnight_light());
+        assert!(!glass());
+        assert_eq!(window_surface().a, 1.0);
+
+        set_active(palette);
+        set_translucent(translucent_before);
+        GLASS.store(glass_before, std::sync::atomic::Ordering::Relaxed);
     }
 
     #[test]

@@ -6,7 +6,10 @@ use gpui::{
 };
 
 use super::{FontSizeRow, SettingsToggleRow, WorkspaceView, foreground, settings_card};
-use crate::ui::theme::{self, AppearanceMode, Theme, ThemeFamily, ThemeTone, colors};
+use crate::ui::glass::preview_rim;
+use crate::ui::theme::{
+    self, AppearanceMode, InterfaceStyle, Theme, ThemeFamily, ThemeTone, colors,
+};
 
 fn preview_line(width: f32, color: gpui::Rgba) -> Div {
     div()
@@ -91,6 +94,131 @@ fn workspace_preview(palette: Theme) -> Div {
         )
 }
 
+/// A choice shown as a live preview over its label, with the accent ring and
+/// a check while it is the one in use.
+fn preview_choice(
+    id: &'static str,
+    selected: bool,
+    preview: Div,
+    label: &'static str,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_1()
+        .min_w(px(0.0))
+        .p(px(6.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(if selected {
+            colors().accent.into()
+        } else {
+            foreground(0.08)
+        })
+        .bg(foreground(0.025))
+        .cursor_pointer()
+        .when(!selected, |card| {
+            card.hover(|card| card.border_color(foreground(0.22)))
+        })
+        .child(
+            preview
+                .h(px(118.0))
+                .w_full()
+                .rounded(px(7.0))
+                .border_1()
+                .border_color(colors().border_subtle)
+                .overflow_hidden(),
+        )
+        .child(
+            div()
+                .h(px(34.0))
+                .flex()
+                .items_center()
+                .justify_center()
+                .gap(px(6.0))
+                .text_size(px(13.0))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if selected {
+                    colors().foreground
+                } else {
+                    colors().muted
+                })
+                .when(selected, |label| {
+                    label.child(
+                        svg()
+                            .path("chrome-icons/check.svg")
+                            .size(px(13.0))
+                            .text_color(colors().accent),
+                    )
+                })
+                .child(label),
+        )
+}
+
+/// A small window over a stand-in for the desktop, in `palette`. Glass lets
+/// the desktop through its frame and lights its card's edge; Classic covers
+/// the desktop with dense surfaces.
+fn interface_preview(style: InterfaceStyle, palette: Theme) -> Div {
+    let glass = style == InterfaceStyle::Glass;
+    let with_alpha = |color: gpui::Rgba, a: f32| gpui::Rgba { a, ..color };
+    let (frame_alpha, card_alpha) = if glass { (0.42, 0.74) } else { (0.94, 1.0) };
+    let ink = |alpha: f32| with_alpha(palette.foreground, alpha);
+    let sidebar = div()
+        .w(relative(0.26))
+        .h_full()
+        .flex_none()
+        .pt(px(4.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .child(preview_line(0.9, ink(0.32)))
+        .child(preview_line(0.7, ink(0.22)))
+        .child(preview_line(0.8, ink(0.22)));
+    let card = div()
+        .flex_1()
+        .min_w(px(0.0))
+        .h_full()
+        .relative()
+        .p(px(8.0))
+        .rounded(px(7.0))
+        .border_1()
+        .border_color(palette.border_subtle)
+        .bg(with_alpha(palette.terminal, card_alpha))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .when(glass, |card| card.child(preview_rim(7.0, 1.0)))
+        .child(preview_line(0.45, palette.accent))
+        .child(preview_line(0.8, ink(0.38)))
+        .child(preview_line(0.62, ink(0.38)))
+        .child(preview_line(0.7, ink(0.38)));
+    div()
+        .relative()
+        // The window runs off the preview's corner, over the desktop.
+        .bg(linear_gradient(
+            135.0,
+            linear_color_stop(gpui::rgb(0x2f6bd6), 0.0),
+            linear_color_stop(gpui::rgb(0xb04cc4), 1.0),
+        ))
+        .child(
+            div()
+                .absolute()
+                .top(px(16.0))
+                .left(px(16.0))
+                .right(px(-8.0))
+                .bottom(px(-8.0))
+                .p(px(7.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(palette.border_subtle)
+                .bg(with_alpha(palette.sidebar, frame_alpha))
+                .flex()
+                .gap(px(7.0))
+                .when(glass, |window| window.child(preview_rim(10.0, 1.0)))
+                .child(sidebar)
+                .child(card),
+        )
+}
+
 fn theme_orb(family: &ThemeFamily, tone: ThemeTone, selected: bool) -> Div {
     let [sidebar, panel, accent] = family.preview(tone);
     let palette = family.colors(tone);
@@ -172,14 +300,7 @@ impl WorkspaceView {
             .into_iter()
             .map(|(mode, label, id)| {
                 let selected = appearance == mode;
-                let preview = div()
-                    .h(px(118.0))
-                    .w_full()
-                    .rounded(px(7.0))
-                    .border_1()
-                    .border_color(colors().border_subtle)
-                    .overflow_hidden()
-                    .flex();
+                let preview = div().flex();
                 let preview = match mode {
                     AppearanceMode::Light => preview.child(workspace_preview(light)),
                     AppearanceMode::Dark => preview.child(workspace_preview(dark)),
@@ -203,53 +324,54 @@ impl WorkspaceView {
                             ),
                         ),
                 };
-                div()
-                    .id(id)
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .p(px(6.0))
-                    .rounded(px(12.0))
-                    .border_1()
-                    .border_color(if selected {
-                        colors().accent.into()
-                    } else {
-                        foreground(0.08)
-                    })
-                    .bg(foreground(0.025))
-                    .cursor_pointer()
-                    .when(!selected, |card| {
-                        card.hover(|card| card.border_color(foreground(0.22)))
-                    })
-                    .child(preview)
-                    .child(
-                        div()
-                            .h(px(34.0))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .gap(px(6.0))
-                            .text_size(px(13.0))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(if selected {
-                                colors().foreground
-                            } else {
-                                colors().muted
-                            })
-                            .when(selected, |label| {
-                                label.child(
-                                    svg()
-                                        .path("chrome-icons/check.svg")
-                                        .size(px(13.0))
-                                        .text_color(colors().accent),
-                                )
-                            })
-                            .child(label),
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                preview_choice(id, selected, preview, label).on_click(cx.listener(
+                    move |this, _, window, cx| {
                         this.set_appearance_mode(mode, window, cx);
-                    }))
+                    },
+                ))
             }),
         )
+    }
+
+    fn interface_style_cards(&self, cx: &mut Context<Self>) -> Div {
+        // Glass shows in dark palettes only, so both preview the dark one.
+        let palette = theme::resolve(&self.settings.theme_id, AppearanceMode::Dark, true);
+        let style = self.settings.interface_style;
+        div().flex().gap_3().children(
+            [
+                (InterfaceStyle::Glass, "Glass", "settings-interface-glass"),
+                (
+                    InterfaceStyle::Classic,
+                    "Classic",
+                    "settings-interface-classic",
+                ),
+            ]
+            .into_iter()
+            .map(|(choice, label, id)| {
+                preview_choice(
+                    id,
+                    style == choice,
+                    interface_preview(choice, palette),
+                    label,
+                )
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.set_interface_style(choice, window, cx);
+                }))
+            }),
+        )
+    }
+
+    /// Why Glass, chosen, does not show: the window must let the desktop
+    /// through. Says nothing while it shows.
+    fn interface_style_note(&self) -> Option<&'static str> {
+        if self.settings.interface_style != InterfaceStyle::Glass || theme::glass() {
+            return None;
+        }
+        Some(if !self.settings.window_transparency {
+            "Glass shows while Transparency is on."
+        } else {
+            "Glass shows with dark themes. Light ones keep the Classic look."
+        })
     }
 
     fn settings_theme_grid(
@@ -538,6 +660,48 @@ impl WorkspaceView {
                             )),
                     ),
             )
+            .child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap_3()
+                    .child(self.settings_section_heading(
+                        "Panes",
+                        "Show which pane of a split tab you are working in.",
+                    ))
+                    .child(
+                        settings_card()
+                            .overflow_hidden()
+                            .child(self.settings_toggle_row(
+                                SettingsToggleRow {
+                                    label: "Highlight active pane",
+                                    description: "Outline the focused pane in the theme's accent.",
+                                    enabled: self.settings.highlight_active_pane,
+                                    divider: true,
+                                    id: "settings-highlight-active-pane",
+                                },
+                                cx,
+                                |this, _, cx| {
+                                    let enabled = !this.settings.highlight_active_pane;
+                                    this.set_highlight_active_pane(enabled, cx);
+                                },
+                            ))
+                            .child(self.settings_toggle_row(
+                                SettingsToggleRow {
+                                    label: "Dim inactive panes",
+                                    description: "Fade the other panes so the focused one stands out.",
+                                    enabled: self.settings.dim_inactive_panes,
+                                    divider: false,
+                                    id: "settings-dim-inactive-panes",
+                                },
+                                cx,
+                                |this, _, cx| {
+                                    let enabled = !this.settings.dim_inactive_panes;
+                                    this.set_dim_inactive_panes(enabled, cx);
+                                },
+                            )),
+                    ),
+            )
             .when(cfg!(target_os = "macos"), |panel| {
                 panel.child(
                     div()
@@ -546,8 +710,20 @@ impl WorkspaceView {
                         .gap_3()
                         .child(self.settings_section_heading(
                             "Window",
-                            "Choose how Vibra blends with your desktop.",
+                            concat!(
+                                "Choose how Vibra blends with your desktop. Glass lets it ",
+                                "through Liquid Glass and lights the edges of cards and menus.",
+                            ),
                         ))
+                        .child(self.interface_style_cards(cx))
+                        .when_some(self.interface_style_note(), |section, note| {
+                            section.child(
+                                div()
+                                    .text_size(px(12.0))
+                                    .text_color(colors().subtle)
+                                    .child(note),
+                            )
+                        })
                         .child(
                             settings_card()
                                 .overflow_hidden()

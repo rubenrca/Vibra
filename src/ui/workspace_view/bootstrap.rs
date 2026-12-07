@@ -384,6 +384,8 @@ impl WorkspaceView {
             home_directory,
             _appearance_subscription: None,
             window_backdrop: None,
+            window_glass: None,
+            pane_focus: Default::default(),
             _activation_subscription: None,
             _window_bounds_subscription: None,
             _release_subscription: release_subscription,

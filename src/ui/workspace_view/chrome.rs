@@ -3,6 +3,7 @@ use std::path::Path;
 use gpui::{Div, SharedString, Stateful, div, prelude::*, px, svg};
 
 use crate::domain::workspace::WorkspaceSplitAxis;
+use crate::ui::glass::rim;
 use crate::ui::menu::{menu_border, menu_surface};
 use crate::ui::theme::{card_surface, colors, frame_hover};
 
@@ -58,7 +59,7 @@ pub(crate) fn icon_button(
 }
 
 /// A card floating on the frame: rounded, outlined, and filled with `fill`.
-/// Children tint relative to `fill`.
+/// Children tint relative to `fill`. In Glass its edge catches the light.
 pub(crate) fn card(fill: gpui::Rgba) -> Div {
     div()
         .relative()
@@ -67,6 +68,7 @@ pub(crate) fn card(fill: gpui::Rgba) -> Div {
         .border_1()
         .border_color(colors().border_subtle)
         .bg(card_surface(fill))
+        .child(rim(CARD_RADIUS, 1.0))
 }
 
 /// The frame between two cards doubles as their resize target.

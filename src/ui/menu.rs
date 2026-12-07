@@ -3,9 +3,11 @@
 
 use gpui::{Div, Hsla, Rgba, SharedString, Stateful, div, prelude::*, px, svg};
 
+use crate::ui::glass::rim;
 use crate::ui::theme::{colors, translucent};
 
 pub const MENU_WIDTH: f32 = 232.0;
+const MENU_RADIUS: f32 = 10.0;
 const ROW_HEIGHT: f32 = 28.0;
 
 fn foreground_alpha(alpha: f32) -> Rgba {
@@ -35,16 +37,18 @@ pub fn menu_hover() -> Rgba {
 
 pub fn menu_panel() -> Div {
     div()
+        .relative()
         .min_w(px(MENU_WIDTH))
         .p(px(4.0))
         .flex()
         .flex_col()
-        .rounded(px(10.0))
+        .rounded(px(MENU_RADIUS))
         .border_1()
         .border_color(menu_border())
         .bg(menu_surface())
         .shadow_lg()
         .text_size(px(13.0))
+        .child(rim(MENU_RADIUS, 1.0))
 }
 
 pub struct MenuRow {

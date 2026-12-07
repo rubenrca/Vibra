@@ -123,6 +123,60 @@ pub(super) fn tab_shortcut(shortcut: String) -> gpui::Div {
 const TAB_FRONT_SWAP: Duration = Duration::from_millis(320);
 /// How far a tab's title rolls as it changes to another pane's.
 const TITLE_ROLL: f32 = 14.0;
+/// How long the highlight and the dimming take to follow focus to another
+/// pane of the same tab.
+const PANE_FOCUS_FADE: Duration = Duration::from_millis(200);
+/// How much of a pane's content shows while another pane of its tab has
+/// focus.
+const INACTIVE_PANE_OPACITY: f32 = 0.7;
+/// How strongly the focused pane's outline takes the accent.
+const ACTIVE_PANE_EDGE_ALPHA: f32 = 0.7;
+
+/// The pane in front in the selected tab, and the one it took over from, so
+/// the highlight can fade from one to the other.
+#[derive(Default)]
+pub(super) struct PaneFocus {
+    tab_id: Option<Uuid>,
+    active: Option<Uuid>,
+    previous: Option<Uuid>,
+    /// Counts moves within a tab, so each fade is an animation of its own.
+    generation: u64,
+    moved_at: Option<Instant>,
+}
+
+impl PaneFocus {
+    /// Records the pane in front of `tab_id`. Focus moving within the tab
+    /// starts a fade; another tab shows its panes as they already are.
+    fn observe(&mut self, tab_id: Option<Uuid>, active: Option<Uuid>) {
+        if self.tab_id == tab_id && self.active == active {
+            return;
+        }
+        if self.tab_id == tab_id && self.active.is_some() && active.is_some() {
+            self.previous = self.active;
+            self.generation += 1;
+            self.moved_at = Some(Instant::now());
+        } else {
+            self.previous = None;
+            self.moved_at = None;
+        }
+        self.tab_id = tab_id;
+        self.active = active;
+    }
+
+    /// How focus last changed for `session_id`, while that change still
+    /// fades: its generation, and whether the pane gained focus or lost it.
+    fn fading(&self, session_id: Uuid) -> Option<(u64, bool)> {
+        self.moved_at
+            .filter(|moved_at| moved_at.elapsed() < PANE_FOCUS_FADE)?;
+        if self.active == Some(session_id) {
+            Some((self.generation, true))
+        } else if self.previous == Some(session_id) {
+            Some((self.generation, false))
+        } else {
+            None
+        }
+    }
+}
 
 /// What a tab shows in front, to animate the change when another of its
 /// panes takes focus.
@@ -540,19 +594,72 @@ impl super::WorkspaceView {
                         .unwrap_or_else(|| "Terminal".into()),
                     preview: drag_preview,
                 };
+                // Among splits, the pane in front stands out from the others:
+                // its outline takes the accent and theirs fade, as set in
+                // Appearance. Both follow focus with a short fade.
+                let active = self.pane_focus.active == Some(session_id);
+                let highlight = split && self.settings.highlight_active_pane;
+                let dim = split && self.settings.dim_inactive_panes;
+                let fading = self.pane_focus.fading(session_id).filter(|_| split);
+                let quiet_edge = colors().border_subtle;
+                let lit_edge = gpui::Rgba {
+                    a: ACTIVE_PANE_EDGE_ALPHA,
+                    ..colors().accent
+                };
+                let edge = if highlight {
+                    if active { lit_edge } else { quiet_edge }
+                } else if split && highlighted {
+                    // Without the highlight, the focused outline only brightens.
+                    mix(quiet_edge, colors().muted, 0.28)
+                } else {
+                    quiet_edge
+                };
+                let content_opacity = if dim && !active {
+                    INACTIVE_PANE_OPACITY
+                } else {
+                    1.0
+                };
                 // Every pane is a bare card; its top edge is the grip.
                 let grip = self.pane_grip(session_id, can_drag, pane_count > 1, drag, cx);
-                card(colors().terminal)
+                let content = terminal.map(|terminal| {
+                    let content = div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(terminal);
+                    match fading.filter(|_| dim) {
+                        Some((generation, gained)) => content
+                            .with_animation(
+                                SharedString::from(format!(
+                                    "pane-content-{session_id}-{generation}"
+                                )),
+                                Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
+                                move |content, progress| {
+                                    let (from, to) = if gained {
+                                        (INACTIVE_PANE_OPACITY, 1.0)
+                                    } else {
+                                        (1.0, INACTIVE_PANE_OPACITY)
+                                    };
+                                    content.opacity(from + (to - from) * progress)
+                                },
+                            )
+                            .into_any_element(),
+                        None => content
+                            .when(content_opacity < 1.0, |content| {
+                                content.opacity(content_opacity)
+                            })
+                            .into_any_element(),
+                    }
+                });
+                let pane = card(colors().terminal)
                     .id(SharedString::from(format!("pane-{session_id}")))
                     .size_full()
                     .min_w(px(80.0))
                     .min_h(px(48.0))
                     .flex()
                     .flex_col()
-                    // Among splits, the focused card's outline brightens slightly.
-                    .when(split && highlighted, |pane| {
-                        pane.border_color(mix(colors().border_subtle, colors().muted, 0.28))
-                    })
+                    .border_color(edge)
                     .when(is_source, |pane| pane.opacity(0.55))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -572,16 +679,7 @@ impl super::WorkspaceView {
                         }),
                     )
                     .child(grip)
-                    .when_some(terminal, |pane, terminal| {
-                        pane.child(
-                            div()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .child(terminal),
-                        )
-                    })
+                    .children(content)
                     // GPUI registers drop listeners while laying out the element. Keep this
                     // transparent target mounted before a drag begins; mounting it only once a
                     // drag is active means it never receives the drop that started that drag.
@@ -609,8 +707,24 @@ impl super::WorkspaceView {
                                 this.swap_panes(drag.session_id, session_id, window, cx);
                             })),
                     )
-                    .child(self.pane_tab_drop_targets(session_id, cx))
-                    .into_any_element()
+                    .child(self.pane_tab_drop_targets(session_id, cx));
+                match fading.filter(|_| highlight) {
+                    Some((generation, gained)) => pane
+                        .with_animation(
+                            SharedString::from(format!("pane-edge-{session_id}-{generation}")),
+                            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
+                            move |pane, progress| {
+                                let (from, to) = if gained {
+                                    (quiet_edge, lit_edge)
+                                } else {
+                                    (lit_edge, quiet_edge)
+                                };
+                                pane.border_color(mix(from, to, progress))
+                            },
+                        )
+                        .into_any_element(),
+                    None => pane.into_any_element(),
+                }
             }
             PaneLayoutSnapshot::Split {
                 axis,
@@ -802,6 +916,12 @@ impl super::WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let tab = self.snapshot.selected_tab();
+        let (tab_id, active) = (
+            tab.map(|tab| tab.id),
+            tab.and_then(|tab| tab.selected_session_id),
+        );
+        self.pane_focus.observe(tab_id, active);
         let layout = self.snapshot.selected_tab().map(|tab| {
             tab.zoomed_session_id
                 .map_or_else(|| tab.layout.clone(), PaneLayoutSnapshot::terminal)
@@ -969,5 +1089,40 @@ impl super::WorkspaceView {
             self.reveal_terminal(cx);
             self.toggle_pane_zoom_for(session, window, cx);
         }
+    }
+}
+
+#[cfg(test)]
+mod pane_focus_tests {
+    use super::*;
+
+    #[test]
+    fn focus_fades_only_between_panes_of_one_tab() {
+        let (tab, other_tab) = (Uuid::new_v4(), Uuid::new_v4());
+        let (left, right, elsewhere) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        let mut focus = PaneFocus::default();
+
+        // The first pane seen has nothing to fade from.
+        focus.observe(Some(tab), Some(left));
+        assert_eq!(focus.fading(left), None);
+
+        // Moving within the tab fades the new pane in and the old one out.
+        focus.observe(Some(tab), Some(right));
+        assert_eq!(focus.fading(right), Some((1, true)));
+        assert_eq!(focus.fading(left), Some((1, false)));
+        assert_eq!(focus.fading(elsewhere), None);
+
+        // Seeing the same pane again changes nothing.
+        focus.observe(Some(tab), Some(right));
+        assert_eq!(focus.fading(right), Some((1, true)));
+
+        // Another tab shows its panes as they are.
+        focus.observe(Some(other_tab), Some(elsewhere));
+        assert_eq!(focus.fading(elsewhere), None);
+        assert_eq!(focus.fading(right), None);
+
+        // Each move gets an animation of its own.
+        focus.observe(Some(other_tab), Some(left));
+        assert_eq!(focus.fading(left), Some((2, true)));
     }
 }

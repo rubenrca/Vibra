@@ -957,13 +957,30 @@ impl WorkspaceView {
             }));
     }
 
-    /// Follows the active palette and the transparency setting, which both
-    /// decide whether the window shows the desktop.
+    /// Follows the active palette, the transparency setting, and the
+    /// interface style, which decide whether the window shows the desktop
+    /// and through what: the blur, or Liquid Glass tinted with the palette.
     pub(super) fn sync_window_backdrop(&mut self, window: &mut Window) {
         let backdrop = theme::window_background();
         if self.window_backdrop != Some(backdrop) {
             window.set_background_appearance(backdrop);
             self.window_backdrop = Some(backdrop);
+        }
+        // Liquid Glass is the only reason Vibra asks for a transparent window.
+        let glass = (backdrop == gpui::WindowBackgroundAppearance::Transparent).then(|| {
+            crate::infrastructure::window::WindowGlass {
+                tint: theme::glass_tint(),
+                // A full-screen window has square corners.
+                corner_radius: if window.is_fullscreen() {
+                    0.0
+                } else {
+                    super::WINDOW_CORNER_RADIUS
+                },
+            }
+        });
+        if self.window_glass != glass {
+            crate::infrastructure::window::set_glass(window, glass);
+            self.window_glass = glass;
         }
     }
 
@@ -1004,11 +1021,47 @@ impl WorkspaceView {
         }
         self.settings.window_transparency = enabled;
         theme::set_translucent(enabled);
+        self.repaint_materials(window, cx);
+    }
+
+    fn set_interface_style(
+        &mut self,
+        style: theme::InterfaceStyle,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.settings.interface_style == style {
+            return;
+        }
+        self.settings.interface_style = style;
+        theme::set_interface_style(style);
+        self.repaint_materials(window, cx);
+    }
+
+    /// After the window's materials change: the backdrop, then every view
+    /// that paints a surface over it.
+    fn repaint_materials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_window_backdrop(window);
         for terminal in self.terminals.values() {
             terminal.update(cx, |_, cx| cx.notify());
         }
         cx.notify();
         self.persist_settings(cx);
+    }
+
+    fn set_highlight_active_pane(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.highlight_active_pane != enabled {
+            self.settings.highlight_active_pane = enabled;
+            cx.notify();
+            self.persist_settings(cx);
+        }
+    }
+
+    fn set_dim_inactive_panes(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        if self.settings.dim_inactive_panes != enabled {
+            self.settings.dim_inactive_panes = enabled;
+            cx.notify();
+            self.persist_settings(cx);
+        }
     }
 }

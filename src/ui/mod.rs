@@ -6,6 +6,7 @@ pub mod diff_view;
 mod diff_words;
 mod file_view;
 mod git_graph;
+pub(crate) mod glass;
 pub mod idle;
 mod markdown;
 pub mod menu;

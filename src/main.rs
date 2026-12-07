@@ -287,6 +287,7 @@ fn run() -> Result<()> {
             }
             let bounds = Bounds::centered(None, size(px(window_width), px(window_height)), cx);
             ui::theme::set_translucent(initial_settings.window_transparency);
+            ui::theme::set_interface_style(initial_settings.interface_style);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
