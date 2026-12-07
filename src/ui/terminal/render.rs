@@ -16,6 +16,38 @@ pub(crate) struct TerminalBackgroundRun {
     pub(crate) row: usize,
     pub(crate) columns: Range<usize>,
     pub(crate) color: Hsla,
+    /// Part of the text selection, whose outer corners are rounded.
+    pub(crate) selected: bool,
+}
+
+/// How round the outer corners of a text selection are.
+const SELECTION_CORNER_RADIUS: f32 = 3.0;
+
+/// Which corners of a selection `run` are outer ones, where no selected cell
+/// continues the shape above or below: top left, top right, bottom right,
+/// bottom left. Inner corners stay square so lines of a selection join.
+/// `runs` are in row order, as [`collect_background_runs`] makes them.
+pub(super) fn selection_corners(
+    run: &TerminalBackgroundRun,
+    runs: &[TerminalBackgroundRun],
+) -> [bool; 4] {
+    let selected = |row: Option<usize>, column: usize| {
+        row.is_some_and(|row| {
+            let start = runs.partition_point(|other| other.row < row);
+            runs[start..]
+                .iter()
+                .take_while(|other| other.row == row)
+                .any(|other| other.selected && other.columns.contains(&column))
+        })
+    };
+    let (above, below) = (run.row.checked_sub(1), Some(run.row + 1));
+    let (first, last) = (run.columns.start, run.columns.end.saturating_sub(1));
+    [
+        !selected(above, first),
+        !selected(above, last),
+        !selected(below, last),
+        !selected(below, first),
+    ]
 }
 
 struct TerminalPaintState {
@@ -100,10 +132,24 @@ impl TerminalPaintState {
             let width = snap(grid.left() + self.cell_width * run.columns.end) - left;
             let height = snap(grid.top() + self.line_height * (run.row + 1)) - top;
             if width > px(0.0) && height > px(0.0) {
-                window.paint_quad(fill(
+                let mut quad = fill(
                     Bounds::new(point(left, top), size(width, height)),
                     surface_tint(run.color.into(), self.surface.into()),
-                ));
+                );
+                if run.selected {
+                    let radius = px(SELECTION_CORNER_RADIUS)
+                        .min(width / 2.0)
+                        .min(height / 2.0);
+                    let corners = selection_corners(run, &self.backgrounds)
+                        .map(|outer| if outer { radius } else { px(0.0) });
+                    quad = quad.corner_radii(gpui::Corners {
+                        top_left: corners[0],
+                        top_right: corners[1],
+                        bottom_right: corners[2],
+                        bottom_left: corners[3],
+                    });
+                }
+                window.paint_quad(quad);
             }
         }
     }
@@ -737,18 +783,17 @@ pub(crate) fn collect_background_runs(snapshot: &TerminalSnapshot) -> Vec<Termin
     for row in 0..snapshot.rows.max(1) {
         let line = snapshot.lines.get(row);
         for column in 0..columns {
-            let color = line
-                .and_then(|line| line.get(column))
-                .map_or(fallback, |cell| {
-                    if cell.selected {
-                        selection
-                    } else {
-                        to_hsla(cell.background)
-                    }
-                });
+            let cell = line.and_then(|line| line.get(column));
+            let selected = cell.is_some_and(|cell| cell.selected);
+            let color = match cell {
+                _ if selected => selection,
+                Some(cell) => to_hsla(cell.background),
+                None => fallback,
+            };
             if let Some(previous) = backgrounds.last_mut()
                 && previous.row == row
                 && previous.color == color
+                && previous.selected == selected
             {
                 previous.columns.end = column + 1;
             } else {
@@ -756,6 +801,7 @@ pub(crate) fn collect_background_runs(snapshot: &TerminalSnapshot) -> Vec<Termin
                     row,
                     columns: column..column + 1,
                     color,
+                    selected,
                 });
             }
         }

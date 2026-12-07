@@ -1,4 +1,4 @@
-use super::render::{collect_background_runs, to_hsla};
+use super::render::{TerminalBackgroundRun, collect_background_runs, selection_corners, to_hsla};
 use super::*;
 use crate::domain::agents::AgentRuntimeState;
 use crate::ports::terminal::TerminalAgentKindSource;
@@ -1230,4 +1230,36 @@ fn hyperlink_opening_is_limited_to_expected_schemes() {
     assert!(is_safe_hyperlink("https://example.com"));
     assert!(is_safe_hyperlink("mailto:hello@example.com"));
     assert!(!is_safe_hyperlink("javascript:alert(1)"));
+}
+
+#[test]
+fn selections_round_only_their_outer_corners() {
+    let run = |row: usize, columns: std::ops::Range<usize>, selected: bool| TerminalBackgroundRun {
+        row,
+        columns,
+        color: colors().selection.into(),
+        selected,
+    };
+    // A selection from the middle of one line to the start of the third,
+    // between cells that are not selected.
+    let runs = [
+        run(0, 0..4, false),
+        run(0, 4..10, true),
+        run(1, 0..10, true),
+        run(2, 0..3, true),
+        run(2, 3..10, false),
+    ];
+    // Top left, top right, bottom right, bottom left.
+    assert_eq!(
+        selection_corners(&runs[1], &runs),
+        [true, true, false, false]
+    );
+    assert_eq!(
+        selection_corners(&runs[2], &runs),
+        [true, false, true, false]
+    );
+    assert_eq!(
+        selection_corners(&runs[3], &runs),
+        [false, false, true, true]
+    );
 }
