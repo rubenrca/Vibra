@@ -3,7 +3,7 @@ use std::path::Path;
 use gpui::{Div, SharedString, Stateful, div, prelude::*, px, svg};
 
 use crate::domain::workspace::WorkspaceSplitAxis;
-use crate::ui::glass::rim;
+use crate::ui::glass::{rim, rim_border};
 use crate::ui::menu::{menu_border, menu_surface};
 use crate::ui::theme::{card_surface, colors, frame_hover};
 
@@ -66,7 +66,7 @@ pub(crate) fn card(fill: gpui::Rgba) -> Div {
         .overflow_hidden()
         .rounded(px(CARD_RADIUS))
         .border_1()
-        .border_color(colors().border_subtle)
+        .border_color(rim_border(colors().border_subtle))
         .bg(card_surface(fill))
         .child(rim(CARD_RADIUS, 1.0))
 }

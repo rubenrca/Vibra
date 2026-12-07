@@ -8,7 +8,7 @@ use gpui::{
     point, prelude::*, px,
 };
 
-use crate::ui::theme::glass;
+use crate::ui::theme::{colors, glass};
 
 /// Direction light falls on the rim, as a CSS gradient angle: from the top
 /// left toward the bottom right.
@@ -25,8 +25,23 @@ const RIM_WIDTH: f32 = 1.0;
 /// only. Make it the shape's first child: its children then paint over it
 /// only inside the border, and the rim lies on the border itself (`border` is
 /// the shape's border width, 0.0 without one). Nothing is drawn in Classic.
+///
+/// A shape with a border must take its color from [`rim_border`]: GPUI clips
+/// the children of a shape that hides its overflow to the inside of a
+/// visible border, which would hide the rim. In Glass the border is left
+/// clear and the rim draws the outline in its place.
 pub fn rim(radius: f32, border: f32) -> impl IntoElement {
     rim_when(glass(), radius, border)
+}
+
+/// The border color for a shape that carries a [`rim`]: `color` in Classic,
+/// clear in Glass, where the rim draws the outline.
+pub fn rim_border(color: Rgba) -> Rgba {
+    if glass() {
+        Rgba { a: 0.0, ..color }
+    } else {
+        color
+    }
 }
 
 /// The Glass rim whatever the style in effect, for previews of it.
@@ -35,11 +50,13 @@ pub fn preview_rim(radius: f32, border: f32) -> impl IntoElement {
 }
 
 fn rim_when(lit: bool, radius: f32, border: f32) -> impl IntoElement {
+    // The outline the border would have drawn, when there is one.
+    let outline = (border > 0.0).then(|| colors().border_subtle);
     canvas(
         |_, _, _| {},
         move |bounds, _, window, _| {
             if lit {
-                paint_rim(bounds, px(radius), window);
+                paint_rim(bounds, px(radius), outline, window);
             }
         },
     )
@@ -50,13 +67,18 @@ fn rim_when(lit: bool, radius: f32, border: f32) -> impl IntoElement {
     .bottom(px(-border))
 }
 
-fn paint_rim(bounds: Bounds<Pixels>, radius: Pixels, window: &mut Window) {
+fn paint_rim(bounds: Bounds<Pixels>, radius: Pixels, outline: Option<Rgba>, window: &mut Window) {
     let white = |alpha: f32| Rgba {
         r: 1.0,
         g: 1.0,
         b: 1.0,
         a: alpha,
     };
+    if let Some(outline) = outline
+        && let Some(path) = rounded_outline(bounds, radius, px(RIM_WIDTH))
+    {
+        window.paint_path(path, outline);
+    }
     if let Some(key) = rounded_outline(bounds, radius, px(RIM_WIDTH)) {
         window.paint_path(
             key,

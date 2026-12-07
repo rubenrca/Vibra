@@ -3,7 +3,7 @@
 
 use gpui::{Div, Hsla, Rgba, SharedString, Stateful, div, prelude::*, px, svg};
 
-use crate::ui::glass::rim;
+use crate::ui::glass::{rim, rim_border};
 use crate::ui::theme::{colors, translucent};
 
 pub const MENU_WIDTH: f32 = 232.0;
@@ -44,7 +44,7 @@ pub fn menu_panel() -> Div {
         .flex_col()
         .rounded(px(MENU_RADIUS))
         .border_1()
-        .border_color(menu_border())
+        .border_color(rim_border(menu_border()))
         .bg(menu_surface())
         .shadow_lg()
         .text_size(px(13.0))

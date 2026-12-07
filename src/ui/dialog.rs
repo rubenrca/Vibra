@@ -9,7 +9,7 @@ use gpui::{
     SharedString, Stateful, black, div, ease_out_quint, point, prelude::*, px, svg,
 };
 
-use crate::ui::glass::rim;
+use crate::ui::glass::{rim, rim_border};
 use crate::ui::menu::{menu_border, menu_surface};
 use crate::ui::theme::{MONO_FONT, colors};
 
@@ -89,7 +89,7 @@ pub fn dialog_panel() -> Div {
         .flex_col()
         .rounded(px(DIALOG_RADIUS))
         .border_1()
-        .border_color(menu_border())
+        .border_color(rim_border(menu_border()))
         .bg(menu_surface())
         .shadow(dialog_shadow())
         .text_size(px(13.0))

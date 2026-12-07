@@ -16,7 +16,7 @@ use crate::domain::workspace::{
 use crate::ui::agent_marks::{agent_tile_stack, agent_tile_stack_shuffle};
 use crate::ui::tab_style::{self, lifted_tab};
 use crate::ui::terminal::TerminalDragPreview;
-use crate::ui::theme::{MONO_FONT, colors, frame, lift, mix, surface_tint};
+use crate::ui::theme::{self, MONO_FONT, colors, frame, lift, mix, surface_tint};
 use crate::{EqualizePanes, TogglePaneZoom};
 
 use super::{
@@ -601,14 +601,22 @@ impl super::WorkspaceView {
                 let highlight = split && self.settings.highlight_active_pane;
                 let dim = split && self.settings.dim_inactive_panes;
                 let fading = self.pane_focus.fading(session_id).filter(|_| split);
-                let quiet_edge = colors().border_subtle;
                 let lit_edge = gpui::Rgba {
                     a: ACTIVE_PANE_EDGE_ALPHA,
                     ..colors().accent
                 };
+                // In Glass the card's rim draws the quiet outline, and a
+                // visible border would clip it, so the border stays clear.
+                // It is the accent's clear version so a fade to the accent
+                // never passes through another color.
+                let quiet_edge = if theme::glass() {
+                    gpui::Rgba { a: 0.0, ..lit_edge }
+                } else {
+                    colors().border_subtle
+                };
                 let edge = if highlight {
                     if active { lit_edge } else { quiet_edge }
-                } else if split && highlighted {
+                } else if split && highlighted && !theme::glass() {
                     // Without the highlight, the focused outline only brightens.
                     mix(quiet_edge, colors().muted, 0.28)
                 } else {
