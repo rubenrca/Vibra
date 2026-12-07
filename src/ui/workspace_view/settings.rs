@@ -1040,6 +1040,18 @@ impl WorkspaceView {
 
     /// After the window's materials change: the backdrop, then every view
     /// that paints a surface over it.
+    /// Sets how much of the desktop shows through, in whole percent so a drag
+    /// settles on the value it shows.
+    fn set_transparency_level(&mut self, level: f32, window: &mut Window, cx: &mut Context<Self>) {
+        let level = (level.clamp(0.0, 1.0) * 100.0).round() / 100.0;
+        if self.settings.transparency_level == level {
+            return;
+        }
+        self.settings.transparency_level = level;
+        theme::set_transparency_level(level);
+        self.repaint_materials(window, cx);
+    }
+
     fn repaint_materials(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sync_window_backdrop(window);
         for terminal in self.terminals.values() {

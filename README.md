@@ -51,7 +51,7 @@ updates).
   status bar, read from each CLI's current session. Vibra never stores or
   modifies credentials.
 - **Customization.** Command palette (`⇧⌘P`), quick open (`⌘P`), translucency over
-  the macOS blur (switch it off in Settings → Appearance), a **Glass** interface
+  the macOS blur (set how much, or switch it off, in Settings → Appearance), a **Glass** interface
   style that sets the window on Liquid Glass (macOS 26) and lights the edges of
   cards, tabs, and menus, an accent outline on the focused pane of a split with
   the others dimmed, compact splits whose panes share one card, built-in themes plus Warp YAML or Ghostty themes in
