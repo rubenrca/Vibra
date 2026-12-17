@@ -3,17 +3,23 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.55</title>
-            <pubDate>Sat, 05 Dec 2026 09:36:22 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.55</link>
-            <sparkle:version>375</sparkle:version>
-            <sparkle:shortVersionString>0.3.55</sparkle:shortVersionString>
+            <title>0.3.56</title>
+            <pubDate>Thu, 17 Dec 2026 11:59:19 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.56</link>
+            <sparkle:version>388</sparkle:version>
+            <sparkle:shortVersionString>0.3.56</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Let Activity scroll to its end, so the sections below Subscriptions can be reached when they do not fit the window.</li>
+  <li>Press ⌘T to open your usual shell or ⇧⌘T to start a chat with Codex, Claude Code, or Gemini. Choose a model and access level, attach files, and review the changes from each reply.</li>
+  <li>Keep project folders in Spaces and running sessions in Agents. Drag the Agents divider even when the list is empty. Tabs stay above the workspace as you resize or hide either sidebar.</li>
+  <li>Review the last agent turn, local edits, or a branch comparison in Changes. Open commits from the graph or jump to the current pull request. The panel no longer stages, commits, or pushes files.</li>
+  <li>Preview images pasted or dropped into an agent terminal. Click a thumbnail to enlarge it and use the arrow keys to browse recent images. Terminals also support direct Kitty graphics.</li>
+  <li>View Codex Visualize results in chat and in the terminal. Click View visualization to reopen a result from the current conversation even when the CLI hides its link.</li>
+  <li>Browse history, pull requests, and issues in Repository. Use Activity to find agents waiting for input, inspect local servers, and track memory and context. Vibra no longer polls subscription quotas.</li>
+  <li>Choose Glass in Appearance for a frosted window, or use compact splits to share a single frame. The focused pane stands out, and terminal background colors now extend to the pane edges.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.55/Vibra-0.3.55.dmg" length="16671561" type="application/octet-stream" sparkle:edSignature="JFcRNr9zqxUOpG8Zpm1Z4ltB31mjyCtKCLes94FnyJxsTuHle+2fR1neNuwRd7cOWEUtE1sM5nnAl4f9o5e8Dg=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.56/Vibra-0.3.56.dmg" length="18172372" type="application/octet-stream" sparkle:edSignature="eKjN7LCrkH2sLuu3g5GMaFQTOX1+CMtzKCPg0ayboU6dt0QIT2aSuNepPqFPCWCyRzS3co1mjm14u09O3JezDQ=="/>
         </item>
     </channel>
 </rss>
