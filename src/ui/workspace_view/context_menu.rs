@@ -37,6 +37,16 @@ fn menu_placement(
 ) -> (gpui::Point<gpui::Pixels>, Corner) {
     match anchor {
         ContextMenuAnchor::Pointer { x, y } => (point(px(x + 2.0), px(y + 2.0)), Corner::TopLeft),
+        ContextMenuAnchor::Button { left, top, bottom } => {
+            let below = bottom + 5.0;
+            let above = top - 5.0;
+            if below + height + MENU_EDGE_MARGIN <= window_height || window_height - below >= above
+            {
+                (point(px(left), px(below)), Corner::TopLeft)
+            } else {
+                (point(px(left), px(above)), Corner::BottomLeft)
+            }
+        }
         ContextMenuAnchor::Sidebar { left, top, bottom } => {
             if top + height + MENU_EDGE_MARGIN <= window_height {
                 (point(px(left), px(top)), Corner::TopLeft)
@@ -77,7 +87,7 @@ impl WorkspaceView {
         self.left_sidebar_width() * self.left_sidebar_progress + SIDEBAR_MENU_GAP
     }
 
-    fn show_context_menu(
+    pub(super) fn show_context_menu(
         &mut self,
         kind: ContextMenuKind,
         anchor: ContextMenuAnchor,
@@ -204,6 +214,20 @@ impl WorkspaceView {
             return;
         };
         match (menu.kind, action) {
+            (ContextMenuKind::Chat { session_id, .. }, ContextMenuAction::Chat(choice)) => {
+                self.choose_chat(session_id, choice, window, cx)
+            }
+            (
+                ContextMenuKind::SidebarBackground | ContextMenuKind::NewSession { .. },
+                ContextMenuAction::NewTab,
+            ) => self.open_terminal_tab_in_project(window, cx),
+            (
+                ContextMenuKind::SidebarBackground | ContextMenuKind::NewSession { .. },
+                ContextMenuAction::NewChat,
+            ) => self.new_chat(window, cx),
+            (ContextMenuKind::Project { project_id }, ContextMenuAction::NewChat) => {
+                self.open_chat(project_id, window, cx)
+            }
             (ContextMenuKind::SidebarBackground, ContextMenuAction::NewSpace) => {
                 self.new_space(window, cx);
             }
@@ -249,15 +273,14 @@ impl WorkspaceView {
                     self.close_tab(tab_id, window, cx);
                 }
             }
+            (ContextMenuKind::Pane { session_id }, ContextMenuAction::SplitChat) => {
+                self.split_chat_for(session_id, window, cx);
+            }
             (ContextMenuKind::Pane { session_id }, ContextMenuAction::SplitRight) => {
-                if self.snapshot.select_terminal_global(session_id) {
-                    self.split_pane(PaneSplitDirection::Right, window, cx);
-                }
+                self.split_pane_for(session_id, PaneSplitDirection::Right, window, cx);
             }
             (ContextMenuKind::Pane { session_id }, ContextMenuAction::SplitDown) => {
-                if self.snapshot.select_terminal_global(session_id) {
-                    self.split_pane(PaneSplitDirection::Down, window, cx);
-                }
+                self.split_pane_for(session_id, PaneSplitDirection::Down, window, cx);
             }
             (ContextMenuKind::Pane { session_id }, ContextMenuAction::ToggleZoom) => {
                 self.toggle_pane_zoom_for(session_id, window, cx);
@@ -281,6 +304,9 @@ impl WorkspaceView {
         let pane_identity = match &menu.kind {
             ContextMenuKind::Pane { session_id } => self.pane_identity_by_id(*session_id, cx),
             ContextMenuKind::Project { .. }
+            | ContextMenuKind::NewSession { .. }
+            | ContextMenuKind::ChatModels { .. }
+            | ContextMenuKind::Chat { .. }
             | ContextMenuKind::SidebarBackground
             | ContextMenuKind::Review
             | ContextMenuKind::Tool(_) => None,
@@ -289,6 +315,36 @@ impl WorkspaceView {
             Some((MenuRow::new(label).icon(icon), action))
         };
         let entries: Vec<Option<(MenuRow, ContextMenuAction)>> = match &menu.kind {
+            ContextMenuKind::NewSession { .. } => {
+                use crate::domain::chat::NewSessionMode;
+                self.settings
+                    .new_session_mode
+                    .preferred_first()
+                    .into_iter()
+                    .map(|mode| {
+                        Some(match mode {
+                            NewSessionMode::Chat => (
+                                MenuRow::new("Chat")
+                                    .icon("chrome-icons/comment.svg")
+                                    .shortcut("⇧⌘T"),
+                                ContextMenuAction::NewChat,
+                            ),
+                            NewSessionMode::Terminal => (
+                                MenuRow::new("Terminal")
+                                    .icon("chrome-icons/terminal.svg")
+                                    .shortcut("⌘T"),
+                                ContextMenuAction::NewTab,
+                            ),
+                        })
+                    })
+                    .collect()
+            }
+            ContextMenuKind::ChatModels { session_id, picker } => {
+                return self.model_overlay(*session_id, picker, window, cx);
+            }
+            ContextMenuKind::Chat {
+                session_id, menu, ..
+            } => self.chat_choices(*session_id, *menu),
             ContextMenuKind::Project { project_id } => {
                 let pinned = self.settings.pinned_project_ids.contains(project_id);
                 // Only a space with terminals asks before closing.
@@ -298,8 +354,14 @@ impl WorkspaceView {
                     .is_some_and(|project| project.terminal_sessions().next().is_some());
                 vec![
                     row(
-                        "New tab",
-                        "chrome-icons/plus.svg",
+                        "New chat",
+                        "chrome-icons/comment.svg",
+                        ContextMenuAction::NewChat,
+                    )
+                    .map(|(item, action)| (item.shortcut("⇧⌘T"), action)),
+                    row(
+                        "New terminal",
+                        "chrome-icons/terminal.svg",
                         ContextMenuAction::NewTab,
                     )
                     .map(|(item, action)| (item.shortcut("⌘T"), action)),
@@ -366,6 +428,19 @@ impl WorkspaceView {
             ))],
             ContextMenuKind::SidebarBackground => vec![
                 row(
+                    "New chat",
+                    "chrome-icons/comment.svg",
+                    ContextMenuAction::NewChat,
+                )
+                .map(|(item, action)| (item.shortcut("⇧⌘T"), action)),
+                row(
+                    "New terminal",
+                    "chrome-icons/terminal.svg",
+                    ContextMenuAction::NewTab,
+                )
+                .map(|(item, action)| (item.shortcut("⌘T"), action)),
+                None,
+                row(
                     "New space",
                     "chrome-icons/plus.svg",
                     ContextMenuAction::NewSpace,
@@ -398,6 +473,11 @@ impl WorkspaceView {
                         ContextMenuAction::SplitDown,
                     )
                     .map(|(item, action)| (item.shortcut("⇧⌘D"), action)),
+                    row(
+                        "Split with chat",
+                        "chrome-icons/comment.svg",
+                        ContextMenuAction::SplitChat,
+                    ),
                     row(
                         "Zoom or restore",
                         "chrome-icons/maximize.svg",
@@ -438,8 +518,121 @@ impl WorkspaceView {
             } else {
                 0.0
             };
-        let window_height: f32 = window.bounds().size.height.into();
-        let (position, corner) = menu_placement(menu.anchor, height, window_height);
+        let window_height: f32 = window.viewport_size().height.into();
+        let panel = menu_panel()
+            .id("context-menu")
+            .debug_selector(|| "context-menu-panel".to_owned())
+            .map(|panel| {
+                if let ContextMenuKind::Chat { scroll, .. } = &menu.kind {
+                    panel.track_scroll(scroll)
+                } else {
+                    panel
+                }
+            })
+            .on_mouse_down(MouseButton::Left, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .on_mouse_down(MouseButton::Right, |_, _, cx| {
+                cx.stop_propagation();
+            })
+            .when_some(pane_identity, |menu, identity| {
+                menu.child(
+                    div()
+                        .max_w(px(320.0))
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(10.0))
+                        .child(agent_compact_badge(
+                            identity.agent_kind.as_deref(),
+                            identity.agent_state,
+                            identity.agent_attention,
+                            true,
+                        ))
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .flex_1()
+                                .flex()
+                                .flex_col()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(12.5))
+                                        .font_weight(gpui::FontWeight::MEDIUM)
+                                        .text_color(colors().foreground)
+                                        .child(identity.title),
+                                )
+                                .when_some(identity.detail, |column, detail| {
+                                    column.child(
+                                        div()
+                                            .truncate()
+                                            .font_family(MONO_FONT)
+                                            .text_size(px(10.5))
+                                            .text_color(colors().subtle)
+                                            .child(detail),
+                                    )
+                                }),
+                        ),
+                )
+                .child(menu_separator())
+            });
+        let panel = panel.children(entries.into_iter().enumerate().map(|(index, entry)| {
+            let Some((item, action)) = entry else {
+                return menu_separator().into_any_element();
+            };
+            let selected = match menu.kind {
+                ContextMenuKind::Chat {
+                    keyboard: Some(i), ..
+                } => i == index,
+                ContextMenuKind::NewSession {
+                    keyboard: Some(current),
+                } => {
+                    (current == crate::domain::chat::NewSessionMode::Chat)
+                        == (action == ContextMenuAction::NewChat)
+                }
+                _ => false,
+            };
+            item.render(SharedString::from(format!("context-menu-item-{index}")))
+                .debug_selector(move || format!("context-menu-item-{index}"))
+                .when(selected, |row| row.bg(crate::ui::menu::menu_hover()))
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    this.run_context_menu_action(action, window, cx)
+                }))
+                .into_any_element()
+        }));
+        let place = move |anchor: ContextMenuAnchor| {
+            let (position, corner) = menu_placement(anchor, height, window_height);
+            let available = match (anchor, corner) {
+                (ContextMenuAnchor::Button { .. }, Corner::BottomLeft) => f32::from(position.y),
+                (ContextMenuAnchor::Button { .. }, _) => window_height - f32::from(position.y),
+                _ => window_height - MENU_EDGE_MARGIN,
+            } - MENU_EDGE_MARGIN;
+
+            gpui::anchored()
+                .anchor(corner)
+                .position(position)
+                .snap_to_window_with_margin(px(MENU_EDGE_MARGIN))
+                .child(panel.when(height > available, |panel| {
+                    panel.max_h(px(available.max(96.0))).overflow_y_scroll()
+                }))
+        };
+        let popup = if let ContextMenuKind::Chat {
+            session_id, menu, ..
+        } = &menu.kind
+        {
+            let bounds = self.chats.get(session_id)?.menu_anchor(*menu);
+            super::chat::composer_popup(bounds, move |rect| {
+                place(ContextMenuAnchor::Button {
+                    left: rect.left().into(),
+                    top: rect.top().into(),
+                    bottom: rect.bottom().into(),
+                })
+            })
+        } else {
+            place(menu.anchor).into_any_element()
+        };
         Some(
             div()
                 .absolute()
@@ -456,81 +649,7 @@ impl WorkspaceView {
                         this.close_context_menu(cx);
                     }),
                 )
-                .child(
-                    gpui::anchored()
-                        .anchor(corner)
-                        .position(position)
-                        .snap_to_window_with_margin(px(MENU_EDGE_MARGIN))
-                        .child(
-                            menu_panel()
-                                .id("context-menu")
-                                .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .on_mouse_down(MouseButton::Right, |_, _, cx| {
-                                    cx.stop_propagation();
-                                })
-                                .when_some(pane_identity, |menu, identity| {
-                                    menu.child(
-                                        div()
-                                            .max_w(px(320.0))
-                                            .px(px(8.0))
-                                            .py(px(6.0))
-                                            .flex()
-                                            .items_center()
-                                            .gap(px(10.0))
-                                            .child(agent_compact_badge(
-                                                identity.agent_kind.as_deref(),
-                                                identity.agent_state,
-                                                identity.agent_attention,
-                                                true,
-                                            ))
-                                            .child(
-                                                div()
-                                                    .min_w(px(0.0))
-                                                    .flex_1()
-                                                    .flex()
-                                                    .flex_col()
-                                                    .child(
-                                                        div()
-                                                            .truncate()
-                                                            .text_size(px(12.5))
-                                                            .font_weight(gpui::FontWeight::MEDIUM)
-                                                            .text_color(colors().foreground)
-                                                            .child(identity.title),
-                                                    )
-                                                    .when_some(
-                                                        identity.detail,
-                                                        |column, detail| {
-                                                            column.child(
-                                                                div()
-                                                                    .truncate()
-                                                                    .font_family(MONO_FONT)
-                                                                    .text_size(px(10.5))
-                                                                    .text_color(colors().subtle)
-                                                                    .child(detail),
-                                                            )
-                                                        },
-                                                    ),
-                                            ),
-                                    )
-                                    .child(menu_separator())
-                                })
-                                .children(entries.into_iter().enumerate().map(|(index, entry)| {
-                                    match entry {
-                                        Some((item, action)) => item
-                                            .render(SharedString::from(format!(
-                                                "context-menu-item-{index}"
-                                            )))
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.run_context_menu_action(action, window, cx);
-                                            }))
-                                            .into_any_element(),
-                                        None => menu_separator().into_any_element(),
-                                    }
-                                })),
-                        ),
-                )
+                .child(popup)
                 .into_any_element(),
         )
     }

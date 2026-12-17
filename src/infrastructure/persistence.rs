@@ -21,6 +21,7 @@ use uuid::Uuid;
 const WORKSPACE_FILE_NAME: &str = "workspace.json";
 const SWIFT_BACKUP_FILE_NAME: &str = "workspace.swift-v0.2.7.backup.json";
 const PROJECTS_BACKUP_FILE_NAME: &str = "workspace.pre-projects.backup.json";
+const CHAT_BACKUP_FILE_NAME: &str = "workspace.pre-chat.backup.json";
 const MAX_WORKSPACE_BYTES: u64 = 16 * 1024 * 1024;
 
 /// Keep schema presence while decoding the hierarchy once. An explicit zero is
@@ -194,6 +195,10 @@ impl WorkspaceRepository {
         }
         if snapshot.schema_version < 7 {
             self.back_up(&self.path.with_file_name(PROJECTS_BACKUP_FILE_NAME), &data)?;
+        } else if snapshot.schema_version == 7 {
+            // Version 7 understands only terminal panes. Preserve a workspace
+            // it can reopen before the first save with native chat support.
+            self.back_up(&self.path.with_file_name(CHAT_BACKUP_FILE_NAME), &data)?;
         }
         Ok(Some((data, snapshot)))
     }
@@ -345,6 +350,74 @@ mod tests {
         oversized.projects[0].name = "x".repeat(MAX_WORKSPACE_BYTES as usize);
         assert!(repository.save(&oversized).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn chat_upgrade_preserves_the_previous_workspace_and_restores_a_mixed_session() {
+        use crate::domain::chat::{ChatAgent, ChatTurn, ChatWork, Effort, Progress, StepKind};
+        let root = std::env::temp_dir().join(format!("vibra-chat-upgrade-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("workspace.json");
+        let repository = WorkspaceRepository::at(&path);
+        let mut legacy = WorkspaceSnapshot::default();
+        legacy.create_workspace(&root);
+        legacy.schema_version = 7;
+        let original = serde_json::to_vec(&legacy).unwrap();
+        fs::write(&path, &original).unwrap();
+
+        let mut migrated = repository.load().unwrap().unwrap();
+        let backup = root.join(CHAT_BACKUP_FILE_NAME);
+        assert_eq!(fs::read(&backup).unwrap(), original);
+        assert_eq!(migrated.schema_version, CURRENT_WORKSPACE_SCHEMA_VERSION);
+        let shell = migrated.selected_session().unwrap().id;
+        let project = migrated.selected_project_id.unwrap();
+        let chat = migrated
+            .open_chat_in_directory(
+                project,
+                root.to_string_lossy().into_owned(),
+                ChatAgent::Claude,
+            )
+            .unwrap();
+        let session = migrated.chat_mut(chat).unwrap();
+        session.thread_id = Some(Uuid::new_v4());
+        session.model = Some("sonnet".into());
+        session.effort = Some(Effort::Medium);
+        let mut work = ChatWork {
+            plan: Some(Progress {
+                total: 3,
+                completed: 3,
+                failed: 0,
+            }),
+            subagents: Some(Progress {
+                total: 2,
+                completed: 2,
+                failed: 0,
+            }),
+            ..Default::default()
+        };
+        work.record(StepKind::Read, "Reading files");
+        session.turns.push_back(std::sync::Arc::new(ChatTurn {
+            context_reset: true,
+            work: Some(work),
+            model: Some("opus".into()),
+            effort: Some(Effort::High),
+            prompt: "What changed?".into(),
+            reply: "A new test.".into(),
+            timestamp: 1,
+            error: None,
+        }));
+
+        repository.save(&migrated).unwrap();
+        let restored = repository.load().unwrap().unwrap();
+        assert_eq!(restored.selected_session().unwrap().id, chat);
+        assert_eq!(restored.chat(chat), migrated.chat(chat));
+        assert!(
+            restored
+                .terminal_sessions()
+                .any(|s| s.id == shell && s.chat.is_none())
+        );
+        assert_eq!(fs::read(backup).unwrap(), original);
         fs::remove_dir_all(root).unwrap();
     }
 

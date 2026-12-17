@@ -4,8 +4,8 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Corners, Div, DragMoveEvent, Focusable,
-    Hsla, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Stateful, Window,
-    WindowControlArea, div, prelude::*, px, relative, svg,
+    Hsla, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, SharedString, Stateful, Window, div,
+    prelude::*, px, relative, svg,
 };
 use uuid::Uuid;
 
@@ -13,39 +13,39 @@ use crate::domain::workspace::{
     PaneBranch, PaneFocusDirection, PaneLayoutSnapshot, PaneResizeDirection, PaneSplitDirection,
     WorkspaceSplitAxis, WorkspaceTabId,
 };
-use crate::ui::agent_marks::{agent_tile_stack, agent_tile_stack_shuffle};
+use crate::ui::agent_marks::{agent_tile, agent_tile_stack, agent_tile_stack_shuffle};
 use crate::ui::tab_style::{self, lifted_tab};
 use crate::ui::terminal::TerminalDragPreview;
 use crate::ui::theme::{self, MONO_FONT, colors, frame, frame_hover, lift, mix, surface_tint};
 use crate::{EqualizePanes, TogglePaneZoom};
 
+use super::explorer::ExplorerPath;
 use super::{
     CARD_RADIUS, ContextMenuKind, DragGhost, PaneDividerDrag, PaneDividerDragView, PaneDrag,
     ReorderDrag, ReorderSlot, TabDrag, WorkspaceSection, card, split_gutter,
 };
 
-pub(super) const TAB_HEIGHT: f32 = 30.0;
+pub(super) const TAB_HEIGHT: f32 = 32.0;
 pub(super) const TAB_MAX_WIDTH: f32 = 240.0;
-pub(super) use crate::ui::tab_style::TAB_RADIUS;
+pub(super) const TAB_RADIUS: f32 = tab_style::TAB_RADIUS;
 pub(super) const TAB_TEXT_SIZE: f32 = 13.0;
 /// The leading tile sits as far from the tab's top, bottom, and left edge.
-pub(super) const TAB_TILE_SIZE: f32 = 20.0;
+pub(super) const TAB_TILE_SIZE: f32 = 18.0;
 pub(super) const TAB_TILE_INSET: f32 = (TAB_HEIGHT - TAB_TILE_SIZE) / 2.0;
-const TAB_GAP: f32 = 4.0;
-/// Pane headers sit inside their card, so they need no divider of their own.
-pub(super) const PANE_HEADER_HEIGHT: f32 = 30.0;
+pub(super) const TAB_GAP: f32 = 2.0;
+/// Terminal and docked review titles share a baseline and divider.
+pub(super) const PANE_HEADER_HEIGHT: f32 = 36.0;
 /// Room between a terminal card's top edge and its first row, which grips the pane.
 const PANE_GRIP_HEIGHT: f32 = 6.0;
 
-/// A titlebar tab on the frame, its leading tile inset as far from the left
-/// edge as from the top and bottom.
-pub(super) fn titlebar_tab_style(
-    tab: gpui::Stateful<gpui::Div>,
-    selected: bool,
-) -> gpui::Stateful<gpui::Div> {
-    lifted_tab(tab, selected, frame(), TAB_HEIGHT)
+pub(super) fn tab_size(tab: Stateful<Div>, width: f32) -> Stateful<Div> {
+    tab.w(px(width)).flex_none()
+}
+
+pub(super) fn workspace_tab_style(tab: Stateful<Div>, selected: bool, width: f32) -> Stateful<Div> {
+    lifted_tab(tab_size(tab, width), selected, frame(), TAB_HEIGHT)
         .pl(px(TAB_TILE_INSET))
-        .pr(px(6.0))
+        .pr(px(9.0))
         .gap(px(8.0))
 }
 
@@ -86,7 +86,7 @@ pub(super) fn card_header_button(
     div()
         .id(id.into())
         .group("card-action")
-        .size(px(20.0))
+        .size(px(23.0))
         .flex_none()
         .rounded(px(5.0))
         .flex()
@@ -106,7 +106,7 @@ pub(super) fn card_header_button(
         )
 }
 
-/// `⌘N` hint, revealed while the tab is hovered.
+/// Numbered shortcut, revealed while the tab is hovered.
 pub(super) fn tab_shortcut(shortcut: String) -> gpui::Div {
     div()
         .flex_none()
@@ -132,13 +132,45 @@ const INACTIVE_PANE_OPACITY: f32 = 0.7;
 /// How strongly the focused pane's outline takes the accent.
 const ACTIVE_PANE_EDGE_ALPHA: f32 = 0.7;
 
-/// What a pane's grip can do, the program background it continues, and the
-/// card corners it reaches.
-struct PaneGripState {
-    can_drag: bool,
-    can_zoom: bool,
-    program_surface: Option<Hsla>,
-    corners: Corners<bool>,
+/// The space is secondary to the task. An ordinary shell often already
+/// takes its name from the project folder, so never print it twice.
+pub(super) fn pane_title(space: Option<&str>, title: String, active: bool) -> Div {
+    let space = space.filter(|name| !name.is_empty() && *name != title);
+    div()
+        .flex_1()
+        .min_w(px(0.0))
+        .overflow_hidden()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .text_size(px(13.0))
+        .when_some(space, |row, name| {
+            row.child(
+                super::yield_to_space_name(div())
+                    .max_w(relative(0.38))
+                    .text_color(colors().subtle)
+                    .child(name.to_owned()),
+            )
+            .child(
+                svg()
+                    .path("chrome-icons/chevron-right.svg")
+                    .size(px(11.0))
+                    .flex_none()
+                    .text_color(colors().subtle),
+            )
+        })
+        .child(
+            div()
+                .min_w(px(0.0))
+                .truncate()
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .text_color(if active {
+                    colors().foreground
+                } else {
+                    colors().muted
+                })
+                .child(title),
+        )
 }
 
 /// How wide the area that drags a compact split's hairline is.
@@ -383,7 +415,7 @@ impl super::WorkspaceView {
         front.motion.clone()
     }
 
-    fn center_has_splits(&self) -> bool {
+    pub(super) fn center_has_splits(&self) -> bool {
         self.snapshot
             .selected_tab()
             .is_some_and(|tab| tab.sessions.len() > 1 && tab.zoomed_session_id.is_none())
@@ -398,7 +430,7 @@ impl super::WorkspaceView {
         div()
             .id("center-panel")
             .flex_1()
-            .min_w(px(360.0))
+            .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_col()
@@ -407,7 +439,7 @@ impl super::WorkspaceView {
             .child(canvas)
     }
 
-    pub(super) fn tab_bar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
+    pub(super) fn tab_bar(&mut self, available: f32, cx: &mut Context<Self>) -> AnyElement {
         // A docked review belongs to its terminal tab; only standalone reviews
         // occupy a separate position in the strip.
         let terminal_hidden = self.review_covers_terminal(cx);
@@ -416,8 +448,26 @@ impl super::WorkspaceView {
         let tools = self.open_tool_tabs();
         let tab_count = tab_ids.len() + tools.len();
         let slots = self.tab_strip_slots(cx);
-        self.tab_motion
-            .update(&slots, self.tab_width.get() + px(TAB_GAP));
+        let count = slots.len() + tools.len();
+        let selected = self
+            .snapshot
+            .selected_tab()
+            .map(|tab| WorkspaceTabId::Terminal(tab.id));
+        let index = if let Some(tool) = super::ToolTab::of(self.workspace_section) {
+            tools
+                .iter()
+                .position(|t| *t == tool)
+                .map(|i| tab_ids.len() + i)
+        } else if terminal_hidden {
+            tab_ids.iter().position(|id| *id == WorkspaceTabId::Review)
+        } else {
+            tab_ids.iter().position(|id| Some(*id) == selected)
+        };
+        let dragging = self.dragging_tab_or_pane(cx);
+        self.tab_scroll
+            .layout(available, count, index, self.current_location(cx), dragging);
+        let width = self.tab_scroll.width;
+        self.tab_motion.update(&slots, px(width + TAB_GAP));
         let workspace = self.snapshot.selected_workspace();
         let tabs = workspace
             .map(|workspace| workspace.tabs.as_slice())
@@ -427,14 +477,16 @@ impl super::WorkspaceView {
             .get_mut()
             .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
         let tab_list = div()
+            .id("top-tabs")
+            .debug_selector(|| "top-tabs".into())
+            .w(px(self.tab_scroll.visible))
+            .flex_none()
             .h_full()
-            .flex_1()
-            .min_w(px(0.0))
             .flex()
             .items_center()
-            .justify_start()
             .gap(px(TAB_GAP))
-            .overflow_x_hidden()
+            .overflow_x_scroll()
+            .track_scroll(&self.tab_scroll.handle)
             .children(slots.into_iter().map(|slot| {
                 let ReorderSlot::Item(item) = slot else {
                     return self.tab_strip_gap(cx);
@@ -491,6 +543,10 @@ impl super::WorkspaceView {
                     title
                 };
                 let shortcut = super::tabs::tab_shortcut_label(index, tab_count);
+                let tooltip = match &shortcut {
+                    Some(keys) => format!("{title} · {keys}"),
+                    None => title.clone(),
+                };
                 let motion = session_id.and_then(|session_id| {
                     let order: Vec<Uuid> = tab.sessions.iter().map(|session| session.id).collect();
                     self.tab_front_motion(tab_id, session_id, &pane_stack, &title, &order)
@@ -518,17 +574,16 @@ impl super::WorkspaceView {
                 };
                 div()
                     .id(SharedString::from(format!("tab-{tab_id}")))
+                    .debug_selector(move || format!("top-tab-{tab_id}"))
                     .group("title-tab")
-                    .min_w(px(0.0))
-                    .max_w(px(TAB_MAX_WIDTH))
-                    .flex_1()
                     .relative()
                     .flex()
                     .items_center()
                     .justify_start()
                     // Not clipped: the leading tile arcs above the tab as panes swap.
                     .cursor_move()
-                    .map(|tab| titlebar_tab_style(tab, selected))
+                    .map(|tab| workspace_tab_style(tab, selected, width))
+                    .tooltip(move |_, cx| super::sidebar_tooltip(tooltip.clone(), cx))
                     .active(|tab| tab.opacity(0.88))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -561,7 +616,6 @@ impl super::WorkspaceView {
                         )
                     })
                     .child(ghost.measure())
-                    .child(super::measure_width(self.tab_width.clone()))
                     .on_drag(drag, move |_, _, _, cx| ghost.preview(cx))
                     .map(|tab| {
                         let ring: Hsla = if selected {
@@ -630,29 +684,28 @@ impl super::WorkspaceView {
             }))
             .children(tools.into_iter().enumerate().map(|(offset, tool)| {
                 self.tool_strip_tab(tool, tab_ids.len() + offset, tab_count, cx)
-            }))
-            .child(self.tab_strip_end_target(cx));
-        let tab_list = self.tab_strip_drop_area(tab_list, cx);
-
-        div()
+            }));
+        let overflow = self.tab_scroll.overflow();
+        let strip = div()
+            .id("workspace-tab-strip")
+            .debug_selector(|| "workspace-tab-strip".into())
             .h_full()
             .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
-            .px(px(6.0))
-            .window_control_area(WindowControlArea::Drag)
-            .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                crate::infrastructure::window::start_drag();
-                cx.stop_propagation();
-            })
+            .when(overflow, |bar| bar.child(self.tab_scroll_button(false, cx)))
             .child(tab_list)
+            .when(overflow, |bar| bar.child(self.tab_scroll_button(true, cx)))
+            .child(self.tab_strip_end_target(cx));
+        self.tab_strip_drop_area(strip, cx).into_any_element()
     }
 
     /// `corners`: which corners of the card holding the layout it reaches.
     pub(super) fn render_pane_layout(
         &mut self,
         layout: &PaneLayoutSnapshot,
+        available_width: f32,
         path: Vec<PaneBranch>,
         corners: Corners<bool>,
         window: &mut Window,
@@ -674,7 +727,12 @@ impl super::WorkspaceView {
                 // Compact splits share one card, so each pane lies flat on it
                 // and rounds only the card's corners it reaches.
                 let flat = split && self.settings.compact_panes;
-                let corners = if flat { corners } else { Corners::all(true) };
+                let joined = self.joined_inspector(cx);
+                let mut corners = if flat { corners } else { Corners::all(true) };
+                if joined {
+                    corners.top_right = false;
+                    corners.bottom_right = false;
+                }
                 if let Some(terminal) = &terminal {
                     // The grip covers the terminal's top edge.
                     let surface = Corners {
@@ -694,11 +752,12 @@ impl super::WorkspaceView {
                     _ => None,
                 };
                 let is_source = dragging_pane == Some(session_id);
+                let identity = self.pane_identity_by_id(session_id, cx);
                 let drag = PaneDrag {
                     session_id,
-                    title: self
-                        .pane_identity_by_id(session_id, cx)
-                        .map(|identity| identity.title)
+                    title: identity
+                        .as_ref()
+                        .map(|identity| identity.title.clone())
                         .unwrap_or_else(|| "Terminal".into()),
                     preview: drag_preview,
                 };
@@ -737,25 +796,30 @@ impl super::WorkspaceView {
                 } else {
                     1.0
                 };
-                // Every pane is a bare card; its top edge is the grip. A
-                // full-screen program's background fills the grip too, so
-                // the program reaches the card's edges.
-                let program_surface = terminal
-                    .as_ref()
-                    .and_then(|terminal| terminal.read(cx).program_surface());
-                let grip = self.pane_grip(
-                    session_id,
-                    PaneGripState {
-                        can_drag,
-                        can_zoom: pane_count > 1,
-                        program_surface,
-                        corners,
-                    },
-                    drag,
-                    cx,
-                );
-                // The grip fades with the terminal, so a program's background
-                // stays one color across both.
+                // A single terminal under the horizontal strip already
+                // has a title. Continue its program surface to the top edge.
+                let grip = if !can_drag {
+                    let surface = terminal
+                        .as_ref()
+                        .and_then(|terminal| terminal.read(cx).program_surface());
+                    div()
+                        .h(px(PANE_GRIP_HEIGHT))
+                        .flex_none()
+                        .rounded_t(px(CARD_RADIUS - 1.0))
+                        .when_some(surface, |grip, surface| {
+                            grip.bg(surface_tint(surface.into(), colors().terminal))
+                        })
+                        .into_any_element()
+                } else {
+                    self.pane_header(
+                        drag,
+                        identity
+                            .as_ref()
+                            .and_then(|identity| identity.agent_kind.as_deref()),
+                        pane_count > 1,
+                        cx,
+                    )
+                };
                 let body = div()
                     .flex_1()
                     .min_h(px(0.0))
@@ -763,6 +827,9 @@ impl super::WorkspaceView {
                     .flex()
                     .flex_col()
                     .child(grip)
+                    .when(self.chats.contains_key(&session_id), |body| {
+                        body.child(self.chat_view(session_id, available_width, window, cx))
+                    })
                     .when_some(terminal, |body, terminal| {
                         body.child(
                             div()
@@ -795,10 +862,13 @@ impl super::WorkspaceView {
                 let pane = if flat {
                     div().relative().overflow_hidden()
                 } else {
-                    card(colors().terminal).border_color(edge)
+                    card(colors().terminal)
+                        .border_color(edge)
+                        .when(joined, |panel| panel.rounded_r(px(0.0)).border_r(px(0.0)))
                 };
                 let pane = pane
                     .id(SharedString::from(format!("pane-{session_id}")))
+                    .debug_selector(move || format!("pane-{session_id}"))
                     .size_full()
                     .min_w(px(80.0))
                     .min_h(px(48.0))
@@ -836,10 +906,37 @@ impl super::WorkspaceView {
                             .bottom_0()
                             .rounded(px(CARD_RADIUS - 1.0))
                             .can_drop(move |value, _, _| {
-                                value
-                                    .downcast_ref::<PaneDrag>()
-                                    .is_some_and(|drag| drag.session_id != session_id)
+                                value.is::<ExplorerPath>()
+                                    || value.is::<gpui::ExternalPaths>()
+                                    || value
+                                        .downcast_ref::<PaneDrag>()
+                                        .is_some_and(|drag| drag.session_id != session_id)
                             })
+                            .drag_over::<ExplorerPath>(|style, _, _, _| {
+                                style
+                                    .border_2()
+                                    .border_color(colors().accent)
+                                    .bg(colors().selection)
+                            })
+                            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| {
+                                style
+                                    .border_2()
+                                    .border_color(colors().accent)
+                                    .bg(colors().selection)
+                            })
+                            .on_drop(cx.listener(move |this, file: &ExplorerPath, window, cx| {
+                                this.drop_paths_in_pane(
+                                    session_id,
+                                    std::slice::from_ref(&file.0),
+                                    window,
+                                    cx,
+                                );
+                            }))
+                            .on_drop(cx.listener(
+                                move |this, files: &gpui::ExternalPaths, window, cx| {
+                                    this.drop_paths_in_pane(session_id, files.paths(), window, cx);
+                                },
+                            ))
                             .drag_over::<PaneDrag>(|style, _, _, _| {
                                 style
                                     .border_2()
@@ -907,9 +1004,35 @@ impl super::WorkspaceView {
                 let mut second_path = path.clone();
                 second_path.push(PaneBranch::Second);
                 let (first_corners, second_corners) = split_corners(corners, axis);
-                let first = self.render_pane_layout(first, first_path, first_corners, window, cx);
-                let second =
-                    self.render_pane_layout(second, second_path, second_corners, window, cx);
+                // Resolve the chat controls in the same frame as the split.
+                // The first pane owns its fraction and the second absorbs the gutter.
+                let (first_width, second_width) = if axis == WorkspaceSplitAxis::Horizontal {
+                    let first = available_width * fraction;
+                    let gutter = if self.settings.compact_panes {
+                        1.0
+                    } else {
+                        super::PANEL_GAP
+                    };
+                    (first, (available_width - first - gutter).max(0.0))
+                } else {
+                    (available_width, available_width)
+                };
+                let first = self.render_pane_layout(
+                    first,
+                    first_width,
+                    first_path,
+                    first_corners,
+                    window,
+                    cx,
+                );
+                let second = self.render_pane_layout(
+                    second,
+                    second_width,
+                    second_path,
+                    second_corners,
+                    window,
+                    cx,
+                );
                 let divider_id = format!(
                     "pane-divider-{}",
                     path.iter()
@@ -1005,50 +1128,116 @@ impl super::WorkspaceView {
         }
     }
 
-    /// The strip above the terminal: no title or buttons, but it still drags
-    /// the pane (to swap it or make it a tab) and zooms it on a double click.
-    /// Split, zoom, and close live in the right-click menu and their shortcuts.
-    fn pane_grip(
+    /// The title moves a split pane.
+    /// Keep the buttons outside the drag target so a click on an inactive
+    /// pane always acts on that pane and never starts a reorder.
+    fn pane_header(
         &self,
-        session_id: Uuid,
-        state: PaneGripState,
         drag: PaneDrag,
+        kind: Option<&str>,
+        can_zoom: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let PaneGripState {
-            can_drag,
-            can_zoom,
-            program_surface,
-            corners,
-        } = state;
-        let radius = px(CARD_RADIUS - 1.0);
-        div()
+        let session_id = drag.session_id;
+        let active = self.pane_focus.active == Some(session_id);
+        let zoomed = self
+            .snapshot
+            .selected_tab()
+            .is_some_and(|tab| tab.zoomed_session_id == Some(session_id));
+        let space = self
+            .snapshot
+            .selected_project()
+            .map(|project| project.name.as_str());
+        let button = |id: &str, icon, label| {
+            card_header_button(
+                format!("pane-{id}-{session_id}"),
+                icon,
+                label,
+                colors().terminal,
+            )
+        };
+        let grip = div()
             .id(SharedString::from(format!("pane-grip-{session_id}")))
-            .h(px(PANE_GRIP_HEIGHT))
-            .w_full()
-            .flex_none()
-            // Over the card's top corners, inside its border.
-            .when_some(program_surface, |grip, surface| {
-                grip.when(corners.top_left, |grip| grip.rounded_tl(radius))
-                    .when(corners.top_right, |grip| grip.rounded_tr(radius))
-                    .bg(surface_tint(surface.into(), colors().terminal))
-            })
-            .when(can_drag, |grip| {
+            .debug_selector(move || format!("pane-grip-{session_id}"))
+            .h_full()
+            .flex_1()
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(agent_tile(kind, TAB_TILE_SIZE))
+            .child(pane_title(space, drag.title.clone(), active))
+            .map(|grip| {
                 grip.cursor_move()
                     .on_drag(drag, |drag, offset, _, cx| drag.preview(offset, cx))
-            })
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                    if can_drag {
-                        this.reorder_drag = Some(ReorderDrag::Pane(session_id));
-                    }
-                    if can_zoom && event.click_count == 2 {
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                            this.reorder_drag = Some(ReorderDrag::Pane(session_id));
+                            if can_zoom && event.click_count == 2 {
+                                this.toggle_pane_zoom_for(session_id, window, cx);
+                            }
+                        }),
+                    )
+            });
+        div()
+            .w_full()
+            .h(px(PANE_HEADER_HEIGHT))
+            .flex_none()
+            .flex()
+            .items_center()
+            .pl(px(8.0))
+            .pr(px(6.0))
+            .gap(px(3.0))
+            .border_b_1()
+            .border_color(colors().border_subtle)
+            .child(grip)
+            .child(
+                button("options", "chrome-icons/ellipsis.svg", "Pane actions").on_click(
+                    cx.listener(move |this, event: &gpui::ClickEvent, _, cx| {
+                        let point = event.position();
+                        this.open_context_menu(
+                            ContextMenuKind::Pane { session_id },
+                            point.x.into(),
+                            point.y.into(),
+                            cx,
+                        );
+                    }),
+                ),
+            )
+            .when(can_zoom, |header| {
+                let (icon, label) = if zoomed {
+                    ("chrome-icons/minimize.svg", "Restore panes · ⇧⌘↵")
+                } else {
+                    ("chrome-icons/maximize.svg", "Zoom pane · ⇧⌘↵")
+                };
+                header.child(button("zoom", icon, label).on_click(cx.listener(
+                    move |this, _, window, cx| {
                         this.toggle_pane_zoom_for(session_id, window, cx);
-                    }
-                }),
+                    },
+                )))
+            })
+            .child(
+                button("close", "chrome-icons/close.svg", "Close pane · ⌘W").on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        this.close_pane(session_id, window, cx);
+                    },
+                )),
             )
             .into_any_element()
+    }
+
+    pub(super) fn split_pane_for(
+        &mut self,
+        session_id: Uuid,
+        direction: PaneSplitDirection,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.snapshot.select_terminal_global(session_id) {
+            self.split_pane(direction, window, cx);
+        }
     }
 
     /// Enlarges a pane to fill its tab, or restores the split.
@@ -1129,14 +1318,26 @@ impl super::WorkspaceView {
                 .map_or_else(|| tab.layout.clone(), PaneLayoutSnapshot::terminal)
         });
         let panes = layout.as_ref().map(|layout| {
-            self.render_pane_layout(layout, Vec::new(), Corners::all(true), window, cx)
+            let mut width = self.center_content_width();
+            if self.review_visible(cx) && !self.review_covers_terminal(cx) {
+                width = match self.review_split_direction {
+                    PaneSplitDirection::Left => {
+                        width * (1.0 - self.settings.review_split) - super::PANEL_GAP
+                    }
+                    PaneSplitDirection::Right => width * self.settings.review_split,
+                    _ => width,
+                };
+            }
+            self.render_pane_layout(layout, width, Vec::new(), Corners::all(true), window, cx)
         });
         let is_empty = panes.is_none();
         // Each pane draws its own card; with none, or with a compact split's
         // panes lying flat on one, the canvas is the card.
         let shared = is_empty || self.settings.compact_panes && self.center_has_splits();
         let canvas = if shared {
-            card(colors().terminal)
+            card(colors().terminal).when(self.joined_inspector(cx), |panel| {
+                panel.rounded_r(px(0.0)).border_r(px(0.0))
+            })
         } else {
             div().relative().overflow_hidden()
         };

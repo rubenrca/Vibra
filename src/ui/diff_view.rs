@@ -95,22 +95,17 @@ enum GitPanelMode {
     Worktree,
     Branch,
     LatestTurn,
+    ChatTurn,
     History,
 }
 
 impl GitPanelMode {
-    const ALL: [Self; 4] = [
-        Self::Worktree,
-        Self::Branch,
-        Self::LatestTurn,
-        Self::History,
-    ];
-
     fn label(self) -> &'static str {
         match self {
             Self::Worktree => "Working tree",
             Self::Branch => "Branch changes",
-            Self::LatestTurn => "Latest turn",
+            Self::LatestTurn => "Last turn",
+            Self::ChatTurn => "Chat changes",
             Self::History => "History",
         }
     }
@@ -120,8 +115,16 @@ impl GitPanelMode {
 #[derive(Debug, Clone)]
 struct TurnBaseline {
     tree: String,
+    end: TurnEnd,
     started: Instant,
     agent: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum TurnEnd {
+    Live,
+    Frozen(String),
+    Unavailable,
 }
 
 struct FileFold {
@@ -203,7 +206,6 @@ pub struct DiffView {
     host_toolbar: bool,
     context_root: PathBuf,
     mode: GitPanelMode,
-    mode_menu_open: bool,
     snapshot: Option<GitRepositorySnapshot>,
     branch_changes: Option<GitBranchChanges>,
     branches: Vec<GitBranchRef>,
@@ -229,7 +231,8 @@ pub struct DiffView {
     turn_settled: bool,
     turn_request_id: u64,
     _turn_task: Option<Task<()>>,
-    _baseline_tasks: Vec<Task<()>>,
+    /// Closing a pane or returning to idle seals that turn's comparison.
+    turn_stops: HashMap<Uuid, async_channel::Sender<()>>,
     /// Paths currently expanded; multiple files may stay open.
     expanded: HashSet<String>,
     expanded_order: VecDeque<String>,
@@ -288,9 +291,10 @@ pub struct DiffView {
     /// The review fills its tab (the default); off, it shares the center
     /// with the terminal.
     review_focused: bool,
+    toolbar_layout: rendering::ToolbarLayout,
     /// Set when a commit was opened from the Changes graph; closing its
-    /// review returns the panel to the working tree.
-    return_to_worktree: bool,
+    /// review returns to the scope the user was reading.
+    return_to_scope: Option<GitPanelMode>,
     changes: changes_panel::ChangesPanelState,
 }
 
@@ -378,8 +382,6 @@ pub enum DiffViewEvent {
     SendReview { prompt: String, delivery_id: Uuid },
     /// A file or commit was opened for review; show its tab.
     ReviewOpened,
-    /// Open a terminal session that runs this command in the repository.
-    RunInTerminal { title: String, command: String },
     /// The user checked or cleared a file's "Viewed" mark.
     ToggleViewed { path: String, viewed: bool },
 }
@@ -414,7 +416,6 @@ impl DiffView {
             host_toolbar: false,
             context_root,
             mode: GitPanelMode::Worktree,
-            mode_menu_open: false,
             snapshot: None,
             branch_changes: None,
             branches: Vec::new(),
@@ -438,7 +439,7 @@ impl DiffView {
             turn_settled: false,
             turn_request_id: 0,
             _turn_task: None,
-            _baseline_tasks: Vec::new(),
+            turn_stops: HashMap::new(),
             expanded: HashSet::new(),
             expanded_order: VecDeque::new(),
             documents: HashMap::new(),
@@ -484,8 +485,9 @@ impl DiffView {
             next_comment_id: 1,
             draft: None,
             review_focused: true,
-            return_to_worktree: false,
-            changes: changes_panel::ChangesPanelState::new(cx),
+            toolbar_layout: Default::default(),
+            return_to_scope: None,
+            changes: changes_panel::ChangesPanelState::new(),
         }
     }
 
@@ -563,6 +565,11 @@ impl DiffView {
 
     pub(crate) fn set_split(&mut self, split: bool, cx: &mut Context<Self>) {
         self.set_layout(DiffLayout::from_split(split), cx);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn scope_for_test(&self) -> String {
+        format!("git-scope-{:?}", self.mode)
     }
 
     /// Files, added lines, and deleted lines of what the review shows.
@@ -683,7 +690,7 @@ impl DiffView {
         if self.mode != GitPanelMode::History {
             self.set_mode(GitPanelMode::History, cx);
         }
-        self.return_to_worktree = false;
+        self.return_to_scope = None;
         self.select_commit(commit, cx);
     }
 
@@ -780,14 +787,13 @@ impl DiffView {
             return;
         }
         self.review_expanded = expanded;
-        self.mode_menu_open = false;
         if expanded {
             cx.emit(DiffViewEvent::ReviewOpened);
         } else {
             self.review_focused = true;
             self.file_preview = None;
-            if std::mem::take(&mut self.return_to_worktree) {
-                self.set_mode(GitPanelMode::Worktree, cx);
+            if let Some(scope) = self.return_to_scope.take() {
+                self.set_mode(scope, cx);
             }
         }
         cx.emit(DiffViewEvent::Changed);
@@ -1111,7 +1117,9 @@ impl Render for DiffView {
         }
         let error = match self.mode {
             GitPanelMode::Branch => self.branch_error.clone().or_else(|| self.error.clone()),
-            GitPanelMode::LatestTurn => self.turn_error.clone().or_else(|| self.error.clone()),
+            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => {
+                self.turn_error.clone().or_else(|| self.error.clone())
+            }
             GitPanelMode::History => self.commit_error.clone().or_else(|| self.error.clone()),
             GitPanelMode::Worktree => self.error.clone(),
         };

@@ -21,7 +21,7 @@ impl WorkspaceView {
         self.open_terminal_tab_in_project(window, cx);
     }
 
-    /// `⌘T`: a new tab in the selected space, or a new space when there is none.
+    /// A shell in the selected space, or a new space when there is none.
     pub(super) fn open_terminal_tab_in_project(
         &mut self,
         window: &mut Window,
@@ -136,6 +136,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> gpui::Stateful<Div> {
         body.on_action(cx.listener(Self::add_project))
+            .on_action(
+                cx.listener(|this, _: &crate::NewChat, window, cx| this.new_chat(window, cx)),
+            )
             .on_action(cx.listener(Self::new_terminal_tab))
             .on_action(cx.listener(Self::new_space_action))
             .on_action(cx.listener(Self::close_terminal))

@@ -397,7 +397,7 @@ impl super::WorkspaceSnapshot {
         })
     }
 
-    fn session_mut(&mut self, session_id: Uuid) -> Option<&mut SessionSnapshot> {
+    pub(crate) fn session_mut(&mut self, session_id: Uuid) -> Option<&mut SessionSnapshot> {
         self.projects
             .iter_mut()
             .flat_map(|project| project.workspaces.iter_mut().flatten())
@@ -502,6 +502,7 @@ impl SessionSnapshot {
             title: super::DEFAULT_CONTAINER_NAME.to_owned(),
             agent_task_title: None,
             working_directory,
+            chat: None,
         }
     }
 }

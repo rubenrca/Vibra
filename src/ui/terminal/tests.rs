@@ -20,6 +20,8 @@ struct MockTerminalHandle {
     resizes: Mutex<Vec<TerminalSize>>,
     mode: Mutex<TerminalInputMode>,
     foreground: Mutex<Option<u32>>,
+    program: Mutex<Option<String>>,
+    frame: Mutex<Option<Arc<TerminalSnapshot>>>,
     selection: Mutex<Option<String>>,
 }
 
@@ -35,6 +37,8 @@ impl MockTerminalPort {
                 resizes: Mutex::new(Vec::new()),
                 mode: Mutex::new(TerminalInputMode::default()),
                 foreground: Mutex::new(None),
+                program: Mutex::new(None),
+                frame: Mutex::new(None),
                 selection: Mutex::new(None),
             }),
         }
@@ -83,6 +87,9 @@ impl TerminalHandle for MockTerminalHandle {
     fn clear_scrollback(&self) {}
 
     fn snapshot(&self) -> Arc<TerminalSnapshot> {
+        if let Some(frame) = self.frame.lock().unwrap().as_ref() {
+            return frame.clone();
+        }
         Arc::new(TerminalSnapshot {
             columns: 80,
             rows: 24,
@@ -104,6 +111,7 @@ impl TerminalHandle for MockTerminalHandle {
             cursor: None,
             display_offset: 0,
             history_size: 0,
+            images: Vec::new(),
         })
     }
 
@@ -113,6 +121,10 @@ impl TerminalHandle for MockTerminalHandle {
 
     fn foreground_process_id(&self) -> Option<u32> {
         *self.foreground.lock().unwrap()
+    }
+
+    fn foreground_process_name(&self) -> Option<String> {
+        self.program.lock().unwrap().clone()
     }
 
     fn clear_selection(&self) {}
@@ -129,8 +141,17 @@ impl TerminalHandle for MockTerminalHandle {
         Ok(true)
     }
 
-    fn hyperlink_at(&self, _: TerminalPoint) -> Option<String> {
-        None
+    fn hyperlink_at(&self, at: TerminalPoint) -> Option<String> {
+        self.frame
+            .lock()
+            .unwrap()
+            .as_ref()?
+            .lines
+            .get(at.row)?
+            .get(at.column)?
+            .hyperlink
+            .as_deref()
+            .map(str::to_owned)
     }
 
     fn acknowledge_wakeup(&self) {}
@@ -209,6 +230,34 @@ fn terminal_only_resizes_pty_when_grid_metrics_change(cx: &mut TestAppContext) {
     let resizes = handle.resizes.lock().unwrap();
     assert_eq!(resizes.len(), 2);
     assert_ne!(resizes[0], resizes[1]);
+}
+
+#[gpui::test]
+fn a_pending_resize_never_squeezes_or_stretches_terminal_text(cx: &mut TestAppContext) {
+    let (port, handle) = mock_port();
+    let (view, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    // The mock keeps its initial snapshot while the target grid changes.
+    for (width, height) in [(1100., 660.), (190., 210.), (920., 520.)] {
+        cx.simulate_resize(gpui::size(gpui::px(width), gpui::px(height)));
+        cx.update(|window, cx| window.draw(cx).clear());
+        cx.run_until_parked();
+        let requested = *handle.resizes.lock().unwrap().last().unwrap();
+        view.update(cx, |view, _| {
+            let bounds = view.last_terminal_bounds.unwrap();
+            let cell_width = f32::from(view.last_cell_width.unwrap());
+            let line_height = f32::from(view.last_line_height.unwrap());
+            assert!(cell_width >= requested.cell_width - 0.01);
+            assert!(line_height >= requested.cell_height - 0.01);
+            assert!(
+                (cell_width * f32::from(requested.columns) - f32::from(bounds.size.width)).abs()
+                    < 0.1
+            );
+            assert!(
+                (line_height * f32::from(requested.rows) - f32::from(bounds.size.height)).abs()
+                    < 0.1
+            );
+        });
+    }
 }
 
 #[gpui::test]
@@ -673,6 +722,7 @@ fn background_runs_preserve_tui_colors_and_selection_during_resize() {
         cursor: None,
         display_offset: 0,
         history_size: 0,
+        images: Vec::new(),
     };
     let mut coverage = [0; 6];
     let mut backgrounds = [to_hsla(black); 6];
@@ -713,6 +763,7 @@ fn screen_fallback_detects_supported_agents_and_waiting_state() {
         cursor: None,
         display_offset: 0,
         history_size: 0,
+        images: Vec::new(),
     };
 
     let presence = detect_agent_presence("Terminal", &snapshot, None, None, None, None).unwrap();
@@ -1038,6 +1089,7 @@ fn blank_agent_snapshot() -> TerminalSnapshot {
         cursor: None,
         display_offset: 0,
         history_size: 0,
+        images: Vec::new(),
     }
 }
 
@@ -1056,6 +1108,7 @@ fn process_name_detects_codex_before_screen_banner() {
         cursor: None,
         display_offset: 0,
         history_size: 0,
+        images: Vec::new(),
     };
 
     let presence = detect_agent_presence(
@@ -1165,6 +1218,20 @@ fn multiline_and_control_pastes_require_confirmation() {
 fn clipboard_image_detection_ignores_text_only_items() {
     let text = ClipboardItem::new_string("hola".into());
     assert!(!clipboard_has_image(&text));
+    for (text, image) in [
+        ("https://example.com/diagram.png", true),
+        ("", true),
+        ("some rich text", false),
+        ("https://example.com/ change this", false),
+        ("https://example.com/\nrm file", false),
+        ("table\tdata", false),
+        ("file:///tmp/not-an-image", false),
+    ] {
+        assert_eq!(
+            input::clipboard_may_pair_with_image(&ClipboardItem::new_string(text.into())),
+            image
+        );
+    }
 }
 
 #[test]
@@ -1289,4 +1356,333 @@ fn selections_round_only_their_outer_corners() {
         selection_corners(&runs[3], &runs),
         [false, false, true, true]
     );
+}
+
+fn clipboard_picture() -> gpui::Image {
+    let mut data = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(16, 12, image::Rgba([4, 5, 6, 200]))
+        .write_to(&mut data, image::ImageFormat::Png)
+        .unwrap();
+    gpui::Image::from_bytes(gpui::ImageFormat::Png, data.into_inner())
+}
+
+fn settle_thumbnails(cx: &mut gpui::VisualTestContext) {
+    cx.run_until_parked();
+    cx.executor().advance_clock(Duration::from_millis(210));
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn clipboard_images_preview_once_per_paste_without_sending_extra_input(cx: &mut TestAppContext) {
+    let (port, handle) = mock_port();
+    *handle.program.lock().unwrap() = Some("codex".into());
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    cx.write_to_clipboard(ClipboardItem::from(clipboard_picture()));
+    assert!(cx.update(|_, cx| cx.read_image_from_clipboard(1)).is_none());
+    assert!(
+        cx.update(|_, cx| cx.read_image_from_clipboard(1024))
+            .is_some()
+    );
+    cx.simulate_keystrokes("cmd-v");
+    settle_thumbnails(cx);
+    assert_eq!(handle.inputs.lock().unwrap().as_slice(), [vec![0x16]]);
+    terminal.update(cx, |terminal, _| assert_eq!(terminal.previews.loaded(), 1));
+    let bounds = cx.debug_bounds("terminal-image-previews").unwrap();
+    cx.simulate_click(
+        bounds.center() - gpui::point(px(10.), px(0.)),
+        Modifiers::none(),
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("terminal-image-expanded").is_some());
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("terminal-image-expanded").is_none());
+    assert_eq!(handle.inputs.lock().unwrap().as_slice(), [vec![0x16]]);
+    cx.simulate_keystrokes("ctrl-v");
+    settle_thumbnails(cx);
+    terminal.update(cx, |terminal, _| assert_eq!(terminal.previews.loaded(), 2));
+    assert_eq!(
+        handle.inputs.lock().unwrap().as_slice(),
+        [vec![0x16], vec![0x16]]
+    );
+    cx.simulate_keystrokes("enter");
+    cx.run_until_parked();
+    terminal.update(cx, |terminal, _| assert!(terminal.previews.is_empty()));
+    assert_eq!(
+        handle.inputs.lock().unwrap().as_slice(),
+        [vec![0x16], vec![0x16], vec![b'\r']]
+    );
+    assert_eq!(handle.resizes.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn no_image_is_shown_for_plain_shell_rejected_input_or_a_cancelled_paste(cx: &mut TestAppContext) {
+    let (port, handle) = mock_port();
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    cx.write_to_clipboard(ClipboardItem::from(clipboard_picture()));
+    *handle.program.lock().unwrap() = Some("zsh".into());
+    cx.simulate_keystrokes("cmd-v");
+    *handle.program.lock().unwrap() = Some("claude".into());
+    *handle.reject_input.lock().unwrap() = true;
+    cx.simulate_keystrokes("cmd-v");
+    settle_thumbnails(cx);
+    assert!(handle.inputs.lock().unwrap().is_empty());
+    terminal.update(cx, |terminal, _| assert!(terminal.previews.is_empty()));
+    *handle.reject_input.lock().unwrap() = false;
+    cx.simulate_keystrokes("cmd-v ctrl-u");
+    settle_thumbnails(cx);
+    terminal.update(cx, |terminal, _| assert!(terminal.previews.is_empty()));
+    assert!(cx.debug_bounds("terminal-image-previews").is_none());
+    cx.write_to_clipboard(ClipboardItem::new_string("ordinary text".into()));
+    cx.simulate_keystrokes("cmd-v");
+    assert_eq!(
+        handle.inputs.lock().unwrap().last().unwrap(),
+        b"ordinary text"
+    );
+}
+
+#[gpui::test]
+fn dropping_images_leaves_the_bracketed_payload_unchanged_and_cli_images_take_priority(
+    cx: &mut TestAppContext,
+) {
+    let (port, handle) = mock_port();
+    *handle.program.lock().unwrap() = Some("claude".into());
+    handle.mode.lock().unwrap().bracketed_paste = true;
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    let root = std::env::temp_dir().join(format!("vibra-test-images-{}", Uuid::new_v4()));
+    std::fs::create_dir(&root).unwrap();
+    let file = root.join("my 'photo'.png");
+    std::fs::write(&file, clipboard_picture().bytes).unwrap();
+    let copy = root.join("second.png");
+    std::fs::copy(&file, &copy).unwrap();
+    let text = format!(
+        "{} {} ",
+        crate::domain::work_items::shell_argument(file.to_str().unwrap()),
+        crate::domain::work_items::shell_argument(copy.to_str().unwrap())
+    );
+    terminal.update(cx, |view, cx| {
+        view.paste_drop(text.clone(), &[file, copy], cx)
+    });
+    settle_thumbnails(cx);
+    assert_eq!(
+        handle.inputs.lock().unwrap().as_slice(),
+        [paste_bytes(&text, true)]
+    );
+    terminal.update(cx, |view, _| assert_eq!(view.previews.loaded(), 2));
+    let mut frame = handle.snapshot().as_ref().clone();
+    frame.images.push(crate::ports::terminal::TerminalImage {
+        bitmap: Arc::new(crate::ports::terminal::TerminalBitmap {
+            generation: 4,
+            width: 1,
+            height: 1,
+            pixels: vec![1, 2, 3, 255],
+        }),
+        layer: 1,
+        z: 0,
+        column: 1,
+        row: 1,
+        cell: [8, 18],
+        offset: [0, 0],
+        size: [32, 32],
+        source: [0, 0, 1, 1],
+    });
+    *handle.frame.lock().unwrap() = Some(Arc::new(frame));
+    cx.update(|window, cx| window.draw(cx).clear());
+    cx.run_until_parked();
+    terminal.update(cx, |view, _| assert!(view.previews.is_empty()));
+    assert!(cx.debug_bounds("terminal-image-previews").is_none());
+    let at = terminal.update(cx, |view, _| view.last_terminal_bounds.unwrap().origin)
+        + gpui::point(px(15.), px(26.));
+    handle.mode.lock().unwrap().mouse_report_click = true;
+    cx.simulate_click(
+        at,
+        Modifiers {
+            platform: true,
+            ..Modifiers::none()
+        },
+    );
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("terminal-image-expanded").is_some());
+    cx.simulate_keystrokes("left right enter escape");
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("terminal-image-expanded").is_none());
+    assert_eq!(
+        handle.inputs.lock().unwrap().as_slice(),
+        [paste_bytes(&text, true)]
+    );
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn codex_viewer_links_preview_in_their_own_terminal_without_pty_or_browser_input(
+    cx: &mut TestAppContext,
+) {
+    let (port, handle) = mock_port();
+    let mut frame = handle.snapshot().as_ref().clone();
+    let home = crate::infrastructure::chat::visualize::home().unwrap();
+    let uuid = "019b5750-7c72-7777-8050-07645fda4e5b";
+    let uri = format!(
+        "file://{}/visualization-viewers/{uuid}/{uuid}/.codex-viewers/test-vibra-absent.html",
+        home.display()
+    );
+    Arc::make_mut(&mut frame.lines[0])[0].set_hyperlink(Some(&uri));
+    *handle.frame.lock().unwrap() = Some(Arc::new(frame));
+    *handle.program.lock().unwrap() = Some("claude".into());
+    *handle.foreground.lock().unwrap() = Some(40);
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    let id = terminal.update(cx, |view, cx| {
+        view.refresh_agent_presence(cx);
+        assert!(!view.open_visual_link(&uri, cx));
+        view.session_id
+    });
+    cx.run_until_parked();
+    let open: &'static str = Box::leak(format!("open-terminal-visual-{id}").into_boxed_str());
+    assert!(cx.debug_bounds(open).is_none());
+    *handle.program.lock().unwrap() = Some("codex".into());
+    *handle.foreground.lock().unwrap() = Some(41);
+    terminal.update(cx, |view, cx| view.refresh_agent_presence(cx));
+    cx.run_until_parked();
+    let trigger = cx.debug_bounds(open).unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    cx.run_until_parked();
+    terminal.update(cx, |view, _| assert!(view.viewer.open()));
+    cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+    let question = "Explain the January figure.";
+    let review_id = terminal.update(cx, |view, cx| {
+        view.viewer.memory.simulate_follow_up(question, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "unchanged"
+    );
+    let use_id = Box::leak(format!("{review_id}-use").into_boxed_str());
+    let use_button = cx.debug_bounds(use_id).unwrap().center();
+    cx.simulate_click(use_button, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        question
+    );
+    cx.simulate_input("do not send");
+    cx.simulate_keystrokes("enter escape");
+    cx.run_until_parked();
+    terminal.update(cx, |view, cx| {
+        assert!(!view.viewer.open());
+        assert!(!view.open_visual_link("file:///tmp/other.html", cx));
+        assert!(view.open_visual_link(&uri, cx));
+        assert!(view.viewer.open());
+        *handle.program.lock().unwrap() = Some("zsh".into());
+        view.refresh_agent_presence(cx);
+        assert!(!view.viewer.open());
+    });
+    assert!(handle.inputs.lock().unwrap().is_empty());
+    assert_eq!(handle.resizes.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn completed_codex_artifact_needs_no_visible_url_and_expires_at_the_next_turn(
+    cx: &mut TestAppContext,
+) {
+    use crate::infrastructure::chat::visualize::CodexArtifact;
+
+    let (port, handle) = mock_port();
+    *handle.foreground.lock().unwrap() = Some(41);
+    *handle.program.lock().unwrap() = Some("codex".into());
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    let thread = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5b").unwrap();
+    let target = || {
+        CodexArtifact::from_reply(thread, "::codex-inline-vis{file=\"demo.html\"}", None)
+            .unwrap()
+            .in_pane(thread, Path::new("/"))
+    };
+    let id = terminal.update(cx, |view, cx| {
+        view.refresh_agent_presence(cx);
+        view.session_id
+    });
+    let open: &'static str = Box::leak(format!("open-terminal-visual-{id}").into_boxed_str());
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(open).is_none());
+    terminal.update(cx, |view, cx| {
+        view.set_codex_result(Some(thread), target(), cx)
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(open).is_some());
+    terminal.update(cx, |view, cx| {
+        assert!(!view.viewer.open());
+        view.set_codex_result(Some(thread), None, cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(open).is_none());
+    terminal.update(cx, |view, cx| {
+        view.set_codex_result(Some(thread), target(), cx);
+        *handle.program.lock().unwrap() = Some("zsh".into());
+        *handle.foreground.lock().unwrap() = Some(42);
+        view.refresh_agent_presence(cx);
+        view.set_codex_result(Some(thread), target(), cx);
+    });
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(open).is_none());
+    *handle.program.lock().unwrap() = Some("codex".into());
+    *handle.foreground.lock().unwrap() = Some(43);
+    terminal.update(cx, |view, cx| view.refresh_agent_presence(cx));
+    cx.run_until_parked();
+    assert!(cx.debug_bounds(open).is_none());
+    assert!(handle.inputs.lock().unwrap().is_empty());
+    assert_eq!(handle.resizes.lock().unwrap().len(), 1);
+}
+
+#[gpui::test]
+fn withheld_codex_link_recovers_before_file_selection_and_accepts_a_late_completion(
+    cx: &mut TestAppContext,
+) {
+    use crate::infrastructure::chat::visualize::CodexArtifact;
+    let (port, handle) = mock_port();
+    let mut frame = handle.snapshot().as_ref().clone();
+    for (col, ch) in "• Visualization unavailable on this device."
+        .chars()
+        .enumerate()
+    {
+        Arc::make_mut(&mut frame.lines[1])[col] = TerminalCell::with_text(
+            1,
+            col,
+            &ch.to_string(),
+            TerminalRgb::new(230, 230, 230),
+            TerminalRgb::new(24, 24, 24),
+        );
+    }
+    *handle.frame.lock().unwrap() = Some(Arc::new(frame));
+    *handle.program.lock().unwrap() = Some("codex".into());
+    *handle.foreground.lock().unwrap() = Some(254321);
+    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    let id = terminal.update(cx, |view, cx| {
+        view.working_directory = "/tmp/fixture".into();
+        view.refresh_agent_presence(cx);
+        view.session_id
+    });
+    cx.run_until_parked();
+    let open: &'static str = Box::leak(format!("open-terminal-visual-{id}").into_boxed_str());
+    let trigger = cx.debug_bounds(open).unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    cx.run_until_parked();
+    terminal.update(cx, |view, cx| {
+        assert!(!view.viewer.open());
+        assert!(view.viewer.lookup_failed());
+        let thread = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5b").unwrap();
+        let path = view.current_working_directory();
+        let reply = "\u{e200}visualize\u{e202}{\"path\":\"/tmp/fixture/.build/visualize/day-night.html\"}\u{e201}";
+        let target = CodexArtifact::from_reply(thread, reply, Some(&path)).unwrap().in_pane(thread,&path).unwrap();
+        view.set_codex_result(Some(thread), Some(target), cx);
+        assert!(!view.viewer.lookup_failed());
+    });
+    cx.run_until_parked();
+    let trigger = cx.debug_bounds(open).unwrap();
+    cx.simulate_click(trigger.center(), Modifiers::none());
+    cx.run_until_parked();
+    terminal.update(cx, |view, _| assert!(view.viewer.open()));
+    assert!(handle.inputs.lock().unwrap().is_empty());
 }

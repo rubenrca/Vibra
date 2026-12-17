@@ -266,6 +266,7 @@ impl WorkspaceView {
         let target_project = item.project_id.or(self.snapshot.selected_project_id);
         let changed = self.work_inbox.selected.as_deref() != Some(url);
         if changed {
+            self.work_inbox.show_item_actions = false;
             // Popovers and the review being written belong to the task they
             // were opened on; its text stays for when the user comes back.
             self.dismiss_inbox_menu();

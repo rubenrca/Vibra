@@ -1,4 +1,5 @@
 mod cli;
+mod codex_host;
 mod hooks;
 mod server;
 mod types;
@@ -83,6 +84,7 @@ mod tests {
                 model: Some(model),
                 session_id: Some(session_id),
                 task_title: None,
+                visualization: None,
             } if session_id == "session-1" && model == "gpt-5.4"
         ));
         assert!(matches!(
@@ -398,6 +400,7 @@ mod tests {
                 model: None,
                 session_id: Some(session_id),
                 task_title: None,
+                visualization: None,
             } if session_id == "session-1"
         ));
         assert!(matches!(

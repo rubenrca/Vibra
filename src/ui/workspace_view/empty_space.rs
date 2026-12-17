@@ -1,4 +1,4 @@
-//! A space with no terminal open: a way to open one, over a quiet field of
+//! An empty space offers a chat or a terminal over a quiet field of
 //! twinkling tiles where a faint snake plays by itself. Clicking the field
 //! opens it over the whole card and the faint snake becomes the player's;
 //! leaving closes it again and hands the snake back. The resting field runs
@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{
     AnyElement, Context, Div, MouseButton, MouseDownEvent, Timer, Window, canvas, div, prelude::*,
-    px, svg,
+    px,
 };
 
 use crate::ui::retro::snake::{Heading, SnakePhase};
@@ -26,7 +26,7 @@ use super::{WorkspaceSection, WorkspaceView};
 const REST_FRAME: Duration = Duration::from_millis(100);
 /// The resting snake moves every other frame: five cells a second.
 const ATTRACT_EVERY: u32 = 2;
-/// The button sits a little below the middle, where the field has faded.
+/// The session picker sits just below the middle, where the field has faded.
 const BUTTON_DROP: f32 = 56.0;
 /// How long the field takes to open into a game, or close back.
 const STAGE_DURATION: Duration = Duration::from_millis(420);
@@ -240,70 +240,72 @@ impl WorkspaceView {
                 .absolute()
                 .inset_0(),
             )
-            // A game takes the whole card; at rest the way to a terminal
+            // A game takes the whole card. At rest the session picker
             // sits where the field fades out, and it fades with the field.
             .when(stage < 0.999, |field| {
-                field.child(self.new_terminal_button(cx).opacity(1.0 - stage))
+                field.child(self.new_session_buttons(cx).opacity(1.0 - stage))
             })
             .into_any_element()
     }
 
-    /// The way to open a terminal, over the faded part of the field.
-    fn new_terminal_button(&self, cx: &mut Context<Self>) -> Div {
-        let (label, shortcut) = if self.snapshot.selected_project().is_some() {
-            ("New terminal", "⌘T")
-        } else {
-            ("New space", "⌘N")
-        };
+    fn new_session_buttons(&self, cx: &mut Context<Self>) -> Div {
+        use super::navigation::{keycap, sidebar_action};
+        use crate::domain::chat::NewSessionMode;
+
+        let choices = self
+            .settings
+            .new_session_mode
+            .preferred_first()
+            .map(|mode| {
+                let (id, icon, label, shortcut) = match mode {
+                    NewSessionMode::Chat => (
+                        "empty-project-new-chat",
+                        "chrome-icons/comment.svg",
+                        "New chat",
+                        "⇧⌘T",
+                    ),
+                    NewSessionMode::Terminal => (
+                        "empty-project-new-tab",
+                        "chrome-icons/terminal.svg",
+                        "New terminal",
+                        "⌘T",
+                    ),
+                };
+                sidebar_action(id, icon, label, "")
+                    .debug_selector(move || id.into())
+                    .h(px(36.0))
+                    .text_size(px(13.0))
+                    .text_color(colors().foreground)
+                    .child(keycap(shortcut))
+                    .on_click(cx.listener(move |this, _, window, cx| match mode {
+                        NewSessionMode::Chat => this.new_chat(window, cx),
+                        NewSessionMode::Terminal => this.open_terminal_tab_in_project(window, cx),
+                    }))
+            });
         div()
             .absolute()
             .inset_0()
+            .px(px(8.0))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 div()
-                    .id("empty-project-new-tab")
                     .mt(px(BUTTON_DROP))
-                    .h(px(36.0))
-                    .pl(px(12.0))
-                    .pr(px(8.0))
+                    .w(px(218.0))
+                    .min_w(px(0.0))
+                    .p(px(4.0))
                     .flex()
-                    .items_center()
-                    .gap(px(8.0))
-                    .rounded(px(8.0))
+                    .flex_col()
+                    .gap(px(2.0))
+                    .rounded(px(10.0))
                     .border_1()
                     .border_color(colors().border_subtle)
                     .bg(colors().elevated)
-                    .cursor_pointer()
-                    .text_size(px(12.5))
-                    .text_color(colors().foreground)
-                    .hover(|button| button.bg(colors().hover))
-                    // The button is not part of the field.
+                    .cursor_default()
+                    // Even a press in the gutter belongs to the picker.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_terminal_tab_in_project(window, cx)
-                    }))
-                    .child(
-                        svg()
-                            .path("chrome-icons/terminal.svg")
-                            .size(px(15.0))
-                            .flex_none()
-                            .text_color(colors().muted),
-                    )
-                    .child(label)
-                    .child(
-                        div()
-                            .h(px(20.0))
-                            .px(px(6.0))
-                            .flex()
-                            .items_center()
-                            .rounded(px(5.0))
-                            .bg(colors().hover)
-                            .text_size(px(11.0))
-                            .text_color(colors().muted)
-                            .child(shortcut),
-                    ),
+                    .children(choices),
             )
     }
 }

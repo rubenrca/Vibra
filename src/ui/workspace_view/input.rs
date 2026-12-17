@@ -33,6 +33,38 @@ impl super::WorkspaceView {
             cx.stop_propagation();
             return;
         }
+        if self.handle_model_key(event, window, cx) || self.handle_chat_menu_key(&key, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
+        if let Some(super::ContextMenuState {
+            kind: super::ContextMenuKind::NewSession { keyboard },
+            ..
+        }) = &mut self.context_menu
+        {
+            use crate::domain::chat::NewSessionMode;
+            let [default, alternate] = self.settings.new_session_mode.preferred_first();
+            match key.as_str() {
+                "up" | "down" => {
+                    *keyboard = Some(match *keyboard {
+                        None if key == "up" => alternate,
+                        Some(mode) if mode == default => alternate,
+                        _ => default,
+                    });
+                    cx.notify();
+                }
+                "enter" | "return" => {
+                    let action = match keyboard.unwrap_or(default) {
+                        NewSessionMode::Chat => super::ContextMenuAction::NewChat,
+                        NewSessionMode::Terminal => super::ContextMenuAction::NewTab,
+                    };
+                    self.run_context_menu_action(action, window, cx);
+                    cx.stop_propagation();
+                    return;
+                }
+                _ => {}
+            }
+        }
         if self.context_menu.is_some() {
             if matches!(key.as_str(), "escape" | "esc") {
                 self.close_context_menu(cx);
@@ -104,6 +136,10 @@ impl super::WorkspaceView {
             cx.stop_propagation();
             return;
         }
+        if self.handle_suggestion_key(event, window, cx) {
+            cx.stop_propagation();
+            return;
+        }
         if self.workspace_section == super::WorkspaceSection::Settings {
             if matches!(key.as_str(), "escape" | "esc") {
                 if self.settings_page == super::SettingsPage::Appearance
@@ -133,7 +169,7 @@ impl super::WorkspaceView {
             return;
         }
         // The empty space's game, only while nothing else holds the keyboard,
-        // so typing elsewhere (a commit message, a filter) never steers it.
+        // so typing elsewhere (a chat draft, a filter) never steers it.
         if allows_text_input
             && self.focus_handle.is_focused(window)
             && self.arcade_shown(cx)

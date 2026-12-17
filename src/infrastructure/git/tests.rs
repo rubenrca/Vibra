@@ -1,8 +1,6 @@
 use super::parsing::parse_history;
 use super::*;
-use crate::ports::git::{
-    GitCommitOptions, GitDiffSources, GitFileStatus, GitPort, GitSyncOperation,
-};
+use crate::ports::git::{GitDiffSources, GitFileStatus, GitPort, GitSyncOperation};
 use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::process::Command;
@@ -66,14 +64,14 @@ fn repository() -> TempRepo {
 }
 
 #[test]
-fn staging_and_unstaging_treat_selected_paths_literally() {
+fn snapshot_distinguishes_literal_paths_with_glob_and_pathspec_syntax() {
     let root = repository();
     let port = GitCliPort::default();
     for path in ["literal*.txt", ":(glob)*.txt", "other.txt"] {
         fs::write(root.join(path), "new file\n").unwrap();
     }
     for selected in ["literal*.txt", ":(glob)*.txt"] {
-        port.stage(&root, &[selected.into()]).unwrap();
+        git(&root, &["--literal-pathspecs", "add", "--", selected]);
         let snapshot = port.snapshot(&root).unwrap().unwrap();
         let staged: Vec<_> = snapshot
             .changes
@@ -82,12 +80,13 @@ fn staging_and_unstaging_treat_selected_paths_literally() {
             .map(|change| change.path.as_str())
             .collect();
         assert_eq!(staged, [selected]);
-        port.unstage(&root, &[selected.into()]).unwrap();
+        git(
+            &root,
+            &["--literal-pathspecs", "reset", "-q", "--", selected],
+        );
     }
 
-    port.stage(&root, &["literal*.txt".into(), "other.txt".into()])
-        .unwrap();
-    port.unstage(&root, &["literal*.txt".into()]).unwrap();
+    git(&root, &["--literal-pathspecs", "add", "--", "other.txt"]);
     let snapshot = port.snapshot(&root).unwrap().unwrap();
     assert!(
         snapshot
@@ -104,17 +103,18 @@ fn staging_and_unstaging_treat_selected_paths_literally() {
 }
 
 #[test]
-fn unstaging_an_unborn_repository_preserves_later_worktree_edits() {
+fn snapshot_of_an_unborn_repository_preserves_later_worktree_edits() {
     let root = repository();
     git(&root, &["checkout", "--orphan", "unborn"]);
     git(&root, &["rm", "--cached", "-q", "tracked.txt"]);
     let port = GitCliPort::default();
     fs::write(root.join("literal*.txt"), "staged version\n").unwrap();
     fs::write(root.join("literal-other.txt"), "other version\n").unwrap();
-    port.stage(&root, &["literal*.txt".into(), "literal-other.txt".into()])
-        .unwrap();
+    git(
+        &root,
+        &["--literal-pathspecs", "add", "--", "literal-other.txt"],
+    );
     fs::write(root.join("literal*.txt"), "later edit\n").unwrap();
-    port.unstage(&root, &["literal*.txt".into()]).unwrap();
 
     assert_eq!(
         fs::read_to_string(root.join("literal*.txt")).unwrap(),
@@ -621,6 +621,8 @@ fn history_lists_commits_newest_first_with_parents() {
     assert_eq!(history.total, 2);
     assert_eq!(history.commits.len(), 2);
     assert_eq!(history.commits[0].subject, "second");
+    assert_eq!(history.commits[0].date.len(), 10);
+    assert_eq!(history.commits[0].date.as_bytes()[4], b'-');
     assert_eq!(history.commits[1].subject, "initial");
     assert_eq!(
         history.commits[0].parents,
@@ -1423,7 +1425,6 @@ fn local_diff_does_not_execute_textconv() {
         .find(|change| change.path == "tracked.txt")
         .unwrap();
     let _ = port.diff(&root, change).unwrap();
-    let _ = port.commit_message_context(&root).unwrap();
     assert!(!marker.exists());
     fs::remove_dir_all(root).unwrap();
 }
@@ -1463,87 +1464,6 @@ fn oversized_diffs_are_truncated_while_reading_git_output() {
 }
 
 #[test]
-fn commit_message_context_uses_staged_changes_when_present_and_worktree_otherwise() {
-    let root = repository();
-    let port = GitCliPort::default();
-    fs::write(root.join("tracked.txt"), "working-only\n").unwrap();
-    assert!(
-        port.commit_message_context(&root)
-            .unwrap()
-            .contains("+working-only")
-    );
-
-    fs::write(root.join("staged.txt"), "staged-only\n").unwrap();
-    git(&root, &["add", "staged.txt"]);
-    let context = port.commit_message_context(&root).unwrap();
-    assert!(context.contains("+staged-only"));
-    assert!(!context.contains("working-only"));
-
-    // An unborn repository has no HEAD to compare, but its index is still usable.
-    git(&root, &["update-ref", "-d", "HEAD"]);
-    let context = port.commit_message_context(&root).unwrap();
-    assert!(context.contains("+staged-only"));
-    assert!(!context.contains("Recent commit subjects:"));
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
-fn commit_message_context_truncates_large_patches_instead_of_rejecting_them() {
-    let root = repository();
-    fs::write(
-        root.join("tracked.txt"),
-        vec![b'x'; MAX_GIT_OUTPUT_BYTES + 1024],
-    )
-    .unwrap();
-    let context = GitCliPort::default().commit_message_context(&root).unwrap();
-    assert!(context.contains("tracked.txt"));
-    assert!(context.ends_with("\n[patch truncated]\n"));
-    assert!(context.len() < 50 * 1024);
-}
-
-#[test]
-fn commit_stages_everything_only_when_nothing_is_staged() {
-    let root = repository();
-    let port = GitCliPort::default();
-    fs::write(root.join("tracked.txt"), "one\nchanged\n").unwrap();
-    fs::write(root.join("new.txt"), "new\n").unwrap();
-    assert!(
-        port.commit(&root, "  ", GitCommitOptions::default())
-            .is_err()
-    );
-    let sha = port
-        .commit(&root, "Smart commit", GitCommitOptions::default())
-        .unwrap();
-    assert!(!sha.is_empty());
-    assert!(port.snapshot(&root).unwrap().unwrap().changes.is_empty());
-
-    // With something staged, the rest stays in the working tree.
-    fs::write(root.join("tracked.txt"), "staged\n").unwrap();
-    git(&root, &["add", "tracked.txt"]);
-    fs::write(root.join("new.txt"), "unstaged\n").unwrap();
-    port.commit(&root, "Only staged", GitCommitOptions::default())
-        .unwrap();
-    let remaining = port.snapshot(&root).unwrap().unwrap();
-    assert_eq!(remaining.changes.len(), 1);
-    assert_eq!(remaining.changes[0].path, "new.txt");
-
-    port.commit(&root, "", GitCommitOptions { amend: true })
-        .unwrap();
-    let history = port.history(&root, 10).unwrap().unwrap();
-    assert_eq!(history.commits.len(), 3, "amend rewrites the last commit");
-    assert_eq!(history.commits[0].subject, "Only staged");
-    assert!(
-        port.commit(&root, "Nothing", GitCommitOptions::default())
-            .is_ok()
-    );
-    assert!(
-        port.commit(&root, "Nothing left", GitCommitOptions::default())
-            .is_err()
-    );
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn push_sets_the_upstream_on_first_push_and_reports_missing_remotes() {
     let root = repository();
     let port = GitCliPort::default();
@@ -1559,7 +1479,6 @@ fn push_sets_the_upstream_on_first_push_and_reports_missing_remotes() {
     );
     port.sync(&root, GitSyncOperation::Push).unwrap();
     assert!(has_upstream(&root));
-    port.sync(&root, GitSyncOperation::Fetch).unwrap();
     port.sync(&root, GitSyncOperation::Pull).unwrap();
     let history = port.history(&root, 10).unwrap().unwrap();
     assert!(
@@ -1573,13 +1492,12 @@ fn push_sets_the_upstream_on_first_push_and_reports_missing_remotes() {
 }
 
 #[test]
-fn stage_and_unstage_move_whole_files_between_groups() {
+fn snapshot_tracks_changes_to_the_index() {
     let root = repository();
     let port = GitCliPort::default();
     fs::write(root.join("tracked.txt"), "changed\n").unwrap();
     fs::write(root.join("new.txt"), "new\n").unwrap();
-    port.stage(&root, &["new.txt".into(), "tracked.txt".into()])
-        .unwrap();
+    git(&root, &["add", "--", "new.txt", "tracked.txt"]);
     let snapshot = port.snapshot(&root).unwrap().unwrap();
     assert!(
         snapshot
@@ -1587,11 +1505,7 @@ fn stage_and_unstage_move_whole_files_between_groups() {
             .iter()
             .all(|change| change.staged && !change.unstaged)
     );
-    let context = port.commit_message_context(&root).unwrap();
-    assert!(context.contains("initial"), "{context}");
-    assert!(context.contains("+new"), "{context}");
-
-    port.unstage(&root, &["tracked.txt".into()]).unwrap();
+    git(&root, &["reset", "-q", "--", "tracked.txt"]);
     let snapshot = port.snapshot(&root).unwrap().unwrap();
     let tracked = snapshot
         .changes
@@ -1599,7 +1513,6 @@ fn stage_and_unstage_move_whole_files_between_groups() {
         .find(|change| change.path == "tracked.txt")
         .unwrap();
     assert!(!tracked.staged && tracked.unstaged);
-    assert!(port.stage(&root, &["../outside".into()]).is_err());
     fs::remove_dir_all(root).unwrap();
 }
 

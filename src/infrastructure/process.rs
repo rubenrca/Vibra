@@ -39,87 +39,126 @@ pub(super) fn command_output_until_limit(
     capture_command(command, None, limits, true)
 }
 
-/// One exchange with a line-oriented server. `input` is written and stdin then
-/// stays open, because these servers stop at end of input. Each stdout line goes
-/// to `accept` until it returns a reply, the server exits (`None`), or a limit
-/// is reached. The process group is stopped on every path.
-pub(super) fn command_reply<T>(
+/// Stream newline-delimited events while writing a prompt and draining
+/// diagnostics independently. Closing a chat or cancelling a turn stops
+/// its entire private process group, even if the agent is silent.
+pub(super) fn stream_command(
     command: &mut Command,
     input: &[u8],
     limits: CommandLimits,
-    mut accept: impl FnMut(&[u8]) -> Option<T>,
-) -> Result<Option<T>> {
+    cancelled: &AtomicBool,
+    mut on_line: impl FnMut(&[u8]) -> Result<()>,
+) -> Result<(std::process::ExitStatus, Vec<u8>)> {
     let child = command
         .process_group(0)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
+        .stderr(Stdio::piped())
         .spawn()
-        .context("Could not start the command.")?;
-    let mut process = ProcessGroup {
+        .context("Could not start the chat agent.")?;
+    let mut group = ProcessGroup {
         child,
         stopped: false,
     };
-    let mut stdout = process
-        .child
-        .stdout
-        .take()
-        .context("Command stdout unavailable.")?;
-    let mut stdin = process
+    let stdin = group
         .child
         .stdin
         .take()
-        .context("Command stdin unavailable.")?;
-    make_nonblocking(&stdout)?;
+        .context("Chat input unavailable.")?;
+    let mut stdout = group
+        .child
+        .stdout
+        .take()
+        .context("Chat output unavailable.")?;
+    let stderr = group
+        .child
+        .stderr
+        .take()
+        .context("Chat diagnostics unavailable.")?;
     make_nonblocking(&stdin)?;
-    let started = Instant::now();
-    let mut pending = input;
-    let mut line = Vec::new();
-    let mut received = 0_usize;
-    let mut buffer = [0; 8192];
-    loop {
-        if started.elapsed() >= limits.timeout {
-            anyhow::bail!(
-                "The command timed out after {} seconds.",
-                limits.timeout.as_secs()
-            );
-        }
-        while !pending.is_empty() {
-            match stdin.write(pending) {
-                Ok(0) => return Err(io::Error::from(io::ErrorKind::WriteZero).into()),
-                Ok(count) => pending = &pending[count..],
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                // The server left; whatever it wrote first is still read below.
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => pending = &[],
-                Err(error) => return Err(error).context("Could not write the command input."),
-            }
-        }
-        match stdout.read(&mut buffer) {
-            Ok(0) => return Ok(None),
-            Ok(count) => {
-                received = received.saturating_add(count);
-                if received > limits.stdout {
-                    anyhow::bail!("The command reply exceeds its size limit.");
+    make_nonblocking(&stdout)?;
+    make_nonblocking(&stderr)?;
+    let done = AtomicBool::new(false);
+    thread::scope(|scope| {
+        let writer = scope.spawn(|| write_pipe(stdin, input, &done));
+        let reader = scope.spawn(|| capture_pipe(stderr, limits.stderr, false, &done));
+        let status = (|| -> Result<_> {
+            let start = Instant::now();
+            let mut status = None;
+            let mut bytes = 0;
+            let mut line = Vec::new();
+            let mut chunk = [0; 8192];
+            let mut eof = false;
+            loop {
+                if cancelled.load(Ordering::Acquire) {
+                    anyhow::bail!("Stopped.");
                 }
-                let mut rest = &buffer[..count];
-                while let Some(end) = rest.iter().position(|byte| *byte == b'\n') {
-                    line.extend_from_slice(&rest[..end]);
-                    if let Some(reply) = accept(&line) {
-                        return Ok(Some(reply));
+                if start.elapsed() >= limits.timeout {
+                    anyhow::bail!("The chat agent timed out.");
+                }
+                if status.is_none() {
+                    status = group.child.try_wait()?;
+                }
+                if eof {
+                    if let Some(exit) = status {
+                        return Ok(exit);
                     }
-                    line.clear();
-                    rest = &rest[end + 1..];
+                    thread::sleep(Duration::from_millis(20));
+                    continue;
                 }
-                line.extend_from_slice(rest);
+                let count = match stdout.read(&mut chunk) {
+                    Ok(0) => {
+                        if !line.is_empty() {
+                            on_line(&line)?;
+                        }
+                        eof = true;
+                        continue;
+                    }
+                    Ok(count) => count,
+                    Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                    Err(e) if e.kind() == io::ErrorKind::WouldBlock => {
+                        if let Some(exit) = status {
+                            // A child retained the pipe after the CLI exited.
+                            if !line.is_empty() {
+                                on_line(&line)?;
+                            }
+                            return Ok(exit);
+                        }
+                        poll_pipe(&stdout, libc::POLLIN);
+                        continue;
+                    }
+                    Err(e) => return Err(e.into()),
+                };
+                bytes += count;
+                if bytes > limits.stdout {
+                    anyhow::bail!("The chat agent exceeded the output limit.");
+                }
+                for part in chunk[..count].split_inclusive(|byte| *byte == b'\n') {
+                    line.extend_from_slice(part);
+                    if line.len() > 4 * 1024 * 1024 {
+                        anyhow::bail!("A chat event was too large.");
+                    }
+                    if line.ends_with(b"\n") {
+                        on_line(&line)?;
+                        line.clear();
+                    }
+                }
             }
-            Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                poll_pipe(&stdout, libc::POLLIN);
-            }
-            Err(error) => return Err(error).context("Could not read the command reply."),
+        })();
+        group.stop();
+        done.store(true, Ordering::Release);
+        let diagnostics = reader
+            .join()
+            .map_err(|_| anyhow::anyhow!("Chat diagnostics failed."))??;
+        let result = writer
+            .join()
+            .map_err(|_| anyhow::anyhow!("Chat input failed."))?;
+        let status = status?;
+        if status.success() {
+            result.context("Could not send the full message.")?;
         }
-    }
+        Ok((status, diagnostics))
+    })
 }
 
 fn capture_command(
@@ -472,37 +511,5 @@ mod tests {
         let output = command_output(&mut command, Some(vec![b'x'; 128 * 1024]), limits()).unwrap();
         assert_eq!(output.status.code(), Some(7));
         assert_eq!(output.stderr, b"failed");
-    }
-
-    #[test]
-    fn reply_stops_a_server_that_keeps_running_and_reports_exit_and_timeout() {
-        let accept = |line: &[u8]| line.strip_prefix(b"got:").map(<[u8]>::to_vec);
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "read line; echo noise; echo \"got:$line\"; sleep 30"]);
-        let started = Instant::now();
-        let reply = command_reply(&mut command, b"ping\n", limits(), accept).unwrap();
-        assert_eq!(reply.as_deref(), Some(b"ping".as_slice()));
-        assert!(started.elapsed() < Duration::from_secs(2));
-
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "echo noise"]);
-        assert_eq!(
-            command_reply(&mut command, b"ping\n", limits(), accept).unwrap(),
-            None
-        );
-
-        let mut command = Command::new("/bin/sh");
-        command.args(["-c", "sleep 30 & wait"]);
-        let error = command_reply(
-            &mut command,
-            b"ping\n",
-            CommandLimits {
-                timeout: Duration::from_millis(100),
-                ..limits()
-            },
-            accept,
-        )
-        .unwrap_err();
-        assert!(error.to_string().contains("timed out"));
     }
 }

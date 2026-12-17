@@ -91,6 +91,7 @@ impl super::WorkspaceView {
         };
         let mut items: Vec<_> = match mode {
             PaletteMode::Commands => [
+                ("Chat: New conversation", "⇧⌘T", PaletteAction::NewChat),
                 ("Terminal: New tab", "⌘T", PaletteAction::NewTerminalTab),
                 (
                     "Pane: Split right",
@@ -217,6 +218,7 @@ impl super::WorkspaceView {
             PaletteAction::NewSpace => self.new_space(window, cx),
             PaletteAction::AddProject => self.open_folder_space(window, cx),
             PaletteAction::SelectProject(id) => self.select_project(id, window, cx),
+            PaletteAction::NewChat => self.new_chat(window, cx),
             PaletteAction::NewTerminalTab => {
                 self.open_terminal_tab_in_project(window, cx);
             }
@@ -430,6 +432,7 @@ fn palette_icon(action: &PaletteAction) -> &'static str {
         PaletteAction::NewSpace => "chrome-icons/plus.svg",
         PaletteAction::AddProject => "chrome-icons/folder-open.svg",
         PaletteAction::SelectProject(_) => "chrome-icons/folder.svg",
+        PaletteAction::NewChat => "chrome-icons/comment.svg",
         PaletteAction::NewTerminalTab => "chrome-icons/terminal.svg",
         PaletteAction::OpenIde => "chrome-icons/open-external.svg",
         PaletteAction::Split(_) => "chrome-icons/split-view.svg",

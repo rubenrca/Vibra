@@ -1,4 +1,4 @@
-//! Titlebar chrome, utility tabs, and the IDE launcher.
+//! Stable window controls, workspace tabs and the editor command menu.
 
 use std::sync::Arc;
 
@@ -10,31 +10,17 @@ use gpui::{
 use crate::OpenIde;
 use crate::infrastructure::editor::InstalledEditor;
 use crate::ui::menu::{menu_heading, menu_hover, menu_panel};
-use crate::ui::tab_style::lifted_tab;
-use crate::ui::theme::{colors, frame, frame_hover, frame_surface};
+use crate::ui::theme::{colors, frame_hover, frame_surface};
 
-use super::{
-    RightSidebarMode, TITLEBAR_CHROME_COLLAPSED, TITLEBAR_HEIGHT, TITLEBAR_RIGHT_CHROME_COLLAPSED,
-    WorkspaceSection, sidebar_tooltip,
-};
+use super::{RightSidebarMode, TITLEBAR_HEIGHT, WorkspaceSection, sidebar_tooltip};
 
 /// Room for the traffic lights: 14 px inset, three 14 px buttons, 20 px pitch.
-const TRAFFIC_LIGHTS_INSET: f32 = 80.0;
-pub(super) const TITLEBAR_BUTTON_SIZE: f32 = 28.0;
-pub(super) const TITLEBAR_BUTTON_GAP: f32 = 2.0;
-const TITLEBAR_ICON_SIZE: f32 = 17.0;
-/// The IDE split button: the remembered IDE's icon, which opens it, and a
-/// chevron that lists the installed ones.
-const IDE_LABEL_WIDTH: f32 = 34.0;
-const IDE_ICON_SIZE: f32 = 16.0;
-const IDE_CHEVRON_WIDTH: f32 = 22.0;
-const IDE_BUTTON_HEIGHT: f32 = 24.0;
-/// Both segments, the divider between them, and the outline on either side.
-const IDE_BUTTON_WIDTH: f32 = IDE_LABEL_WIDTH + 1.0 + IDE_CHEVRON_WIDTH + 2.0;
-/// Breathing room so the outlined button does not crowd the icon buttons.
-const IDE_BUTTON_MARGIN: f32 = 4.0;
-/// Titlebar width the IDE button takes beside the right panel toggle.
-const IDE_BUTTON_ROOM: f32 = IDE_BUTTON_WIDTH + 2.0 * IDE_BUTTON_MARGIN + TITLEBAR_BUTTON_GAP;
+const TRAFFIC_LIGHTS_INSET: f32 = 76.0;
+pub(super) const TITLEBAR_BUTTON_SIZE: f32 = 24.0;
+const TITLEBAR_ICON_SIZE: f32 = 16.0;
+/// Leave the native traffic lights and a fixed gap on both sides of the strip.
+const LEFT_GUTTER: f32 = TRAFFIC_LIGHTS_INSET + 10.0 + TITLEBAR_BUTTON_SIZE + 10.0;
+const RIGHT_GUTTER: f32 = TITLEBAR_BUTTON_SIZE + 18.0;
 
 /// Square icon button shared by every titlebar control so they line up.
 pub(super) fn titlebar_button(id: &'static str, enabled: bool) -> Stateful<Div> {
@@ -70,146 +56,62 @@ pub(super) fn titlebar_icon(path: &'static str) -> gpui::Svg {
 }
 
 impl super::WorkspaceView {
-    /// Width of the titlebar chrome above the left sidebar.
-    pub(super) fn titlebar_left_width(&self) -> f32 {
-        let progress = self.left_sidebar_progress;
-        let expanded = self.left_sidebar_width();
-        if progress > 0.99 {
-            expanded
-        } else {
-            TITLEBAR_CHROME_COLLAPSED + (expanded - TITLEBAR_CHROME_COLLAPSED) * progress
-        }
+    pub(super) fn left_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.sidebar_button("toggle-left-sidebar", true, cx, |this, _, cx| {
+            this.set_left_sidebar_visible(!this.settings.left_sidebar_visible, true, cx);
+        })
+    }
+
+    pub(super) fn right_toggle(&self, cx: &mut Context<Self>) -> Stateful<Div> {
+        self.sidebar_button("toggle-right-sidebar", false, cx, |this, window, cx| {
+            this.toggle_workspace_panel(window, cx);
+        })
     }
 
     pub(super) fn titlebar(&mut self, cx: &mut Context<Self>) -> AnyElement {
         if self.workspace_section == WorkspaceSection::Settings {
             return self.settings_titlebar();
         }
-        let right_progress = if self.right_sidebar_allowed() {
-            self.right_sidebar_progress
-        } else {
-            0.0
-        };
-        let right_expanded_width = self.right_sidebar_width();
-        let left_chrome_width = self.titlebar_left_width();
-        // The IDE button stays beside the panel toggle whether or not the
-        // panel is open, so the collapsed chrome makes room for it.
-        let show_ide = self.workspace_section == WorkspaceSection::Workspace;
-        let right_collapsed_width =
-            TITLEBAR_RIGHT_CHROME_COLLAPSED + if show_ide { IDE_BUTTON_ROOM } else { 0.0 };
-        let right_chrome_width = if right_progress > 0.99 {
-            right_expanded_width
-        } else {
-            right_collapsed_width + (right_expanded_width - right_collapsed_width) * right_progress
-        };
-        let right_open = right_progress > 0.5;
-        let show_tab_selector = self.workspace_section != WorkspaceSection::Settings
-            && (!self.visible_tab_order(cx).is_empty() || !self.open_tool_tabs().is_empty());
-        // A space without tabs leaves the bar blank: the sidebar already names
-        // it. Repository and Activity need no name: their tabs sit where a
-        // space's tabs would.
-        let section_label = match self.workspace_section {
-            WorkspaceSection::Workspace | WorkspaceSection::Inbox | WorkspaceSection::Activity => {
-                None
-            }
-            WorkspaceSection::Settings => Some("Settings"),
-        };
-        let mut center_chrome = div().h_full().flex_1().min_w(px(0.0)).flex().items_center();
-        if show_tab_selector {
-            center_chrome = center_chrome.child(self.tab_bar(cx));
-        } else {
-            center_chrome = center_chrome
-                .px_4()
-                .text_size(px(13.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .window_control_area(WindowControlArea::Drag)
-                .on_mouse_down(MouseButton::Left, |_, _, _| {
-                    crate::infrastructure::window::start_drag();
-                })
-                .children(section_label);
-        }
-        // The titlebar is part of the frame: one tone from the traffic lights
-        // to the right panel, with no seams above the sidebars.
-        div()
+        // Keep the controls pinned to the window, but reserve the same
+        // column widths used by the workspace throughout each animation.
+        let (sidebar, inspector) = self.sidebar_widths();
+        let left = LEFT_GUTTER.max(sidebar * self.left_sidebar_progress);
+        let right = RIGHT_GUTTER.max(inspector * self.right_sidebar_progress);
+        let bar = div()
             .h(px(TITLEBAR_HEIGHT))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
             .bg(frame_surface())
+            .window_control_area(WindowControlArea::Drag)
+            .on_mouse_down(MouseButton::Left, |_, _, _| {
+                crate::infrastructure::window::start_drag()
+            })
             .child(
                 div()
-                    .w(px(left_chrome_width))
+                    .w(px(left))
+                    .h_full()
+                    .flex_none()
+                    .pl(px(TRAFFIC_LIGHTS_INSET + 10.0))
+                    .flex()
+                    .items_center()
+                    .child(self.left_toggle(cx)),
+            )
+            .child(self.tab_bar(self.viewport_width - left - right, cx))
+            .child(
+                div()
+                    .w(px(right))
                     .h_full()
                     .flex_none()
                     .flex()
                     .items_center()
-                    .pl(px(TRAFFIC_LIGHTS_INSET))
-                    .pr_2()
-                    .gap(px(TITLEBAR_BUTTON_GAP))
-                    // Anchored beside the traffic lights so they stay put
-                    // while the sidebar animates.
-                    .child(
-                        self.sidebar_button("toggle-left-sidebar", true, cx, |this, _, cx| {
-                            this.set_left_sidebar_visible(
-                                !this.settings.left_sidebar_visible,
-                                true,
-                                cx,
-                            );
-                        }),
-                    )
-                    .child(
-                        div()
-                            .h_full()
-                            .flex_1()
-                            .window_control_area(WindowControlArea::Drag)
-                            .on_mouse_down(MouseButton::Left, |_, _, _| {
-                                crate::infrastructure::window::start_drag();
-                            }),
-                    ),
-            )
-            .child(center_chrome)
-            .child(
-                div()
-                    .w(px(right_chrome_width))
-                    .h_full()
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .pr_2()
-                    .gap(px(TITLEBAR_BUTTON_GAP))
-                    .overflow_hidden()
-                    .when(right_open, |chrome| {
-                        chrome.child(
-                            div()
-                                .h_full()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .pl_3()
-                                .flex()
-                                .items_center()
-                                .text_size(px(13.0))
-                                .text_color(colors().muted)
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .window_control_area(WindowControlArea::Drag)
-                                .on_mouse_down(MouseButton::Left, |_, _, _| {
-                                    crate::infrastructure::window::start_drag();
-                                })
-                                .child("Workspace"),
-                        )
-                    })
-                    .when(!right_open, |chrome| chrome.child(div().flex_1()))
-                    .when(show_ide, |chrome| chrome.child(self.ide_button(cx)))
-                    .child(self.sidebar_button(
-                        "toggle-right-sidebar",
-                        false,
-                        cx,
-                        |this, window, cx| {
-                            this.toggle_workspace_panel(window, cx);
-                        },
-                    )),
-            )
-            .into_any_element()
+                    .pl(px(8.0))
+                    .pr(px(10.0))
+                    .child(div().flex_1().min_w(px(0.0)))
+                    .child(self.right_toggle(cx)),
+            );
+        bar.into_any_element()
     }
 
     /// Settings has no tabs or panels to toggle: the bar is all frame, and
@@ -227,41 +129,68 @@ impl super::WorkspaceView {
             .into_any_element()
     }
 
-    pub(super) fn utility_mode_tabs(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let mode = self.right_sidebar_mode;
-        let modes = [
-            (RightSidebarMode::Files, "Explorer"),
-            (RightSidebarMode::Diff, "Changes"),
+    /// Local navigation belongs to the inspector, below the window bar.
+    pub(super) fn inspector_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let count = self.diff_view.read(cx).change_summary().0;
+        let items = [
+            (RightSidebarMode::Files, "Files", "chrome-icons/files.svg"),
+            (
+                RightSidebarMode::Diff,
+                "Changes",
+                "chrome-icons/git-branch.svg",
+            ),
         ];
-
         div()
-            .h(px(38.0))
+            .debug_selector(|| "inspector-modes".into())
             .w_full()
+            .h(px(crate::ui::theme::TOOL_HEADER_HEIGHT))
             .flex_none()
             .flex()
             .items_center()
-            .px_2()
-            .gap(px(4.0))
-            .children(modes.into_iter().map(|(item_mode, label)| {
-                let selected = item_mode == mode;
-                lifted_tab(
-                    div().id(SharedString::from(format!("utility-mode-{label}"))),
-                    selected,
-                    frame(),
-                    28.0,
-                )
-                .min_w(px(0.0))
-                .flex_1()
-                .justify_center()
-                .cursor_pointer()
-                .text_size(px(12.0))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.set_right_sidebar_mode(item_mode, cx);
-                    this.focus_selected_terminal(window, cx);
-                }))
-                .child(label)
+            .gap(px(8.0))
+            .px(px(12.0))
+            .border_b_1()
+            .border_color(colors().border_subtle)
+            .children(items.into_iter().map(|(mode, label, icon)| {
+                let selected = self.right_sidebar_mode == mode;
+                let id = match mode {
+                    RightSidebarMode::Files => "utility-mode-Files",
+                    RightSidebarMode::Diff => "utility-mode-Changes",
+                };
+                super::chrome::navigation_tab(id, label, Some(icon), selected)
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.set_right_sidebar_mode(mode, cx);
+                        this.focus_selected_terminal(window, cx);
+                    }))
+                    .when(mode == RightSidebarMode::Diff && count > 0, |tab| {
+                        tab.child(
+                            div()
+                                .h(px(16.0))
+                                .px(px(5.0))
+                                .flex()
+                                .items_center()
+                                .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
+                                .text_size(px(10.5))
+                                .text_color(colors().muted)
+                                .bg(frame_hover())
+                                .child(count.to_string()),
+                        )
+                    })
             }))
+            .when(
+                self.right_sidebar_mode == RightSidebarMode::Diff && self.has_project_context(),
+                |row| {
+                    row.child(div().flex_1()).child(
+                        titlebar_button("inspector-refresh", true)
+                            .debug_selector(|| "inspector-refresh".into())
+                            .tooltip(|_, cx| sidebar_tooltip("Refresh changes and history", cx))
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.diff_view.update(cx, |view, cx| view.refresh_now(cx));
+                            }))
+                            .child(titlebar_icon("chrome-icons/refresh.svg").size(px(14.0))),
+                    )
+                },
+            )
             .into_any_element()
     }
 
@@ -289,6 +218,7 @@ impl super::WorkspaceView {
             (false, false) => "Show right panel · ⌥⌘B",
         };
         titlebar_button(id, true)
+            .debug_selector(move || id.into())
             .text_color(if open {
                 colors().muted
             } else {
@@ -297,14 +227,14 @@ impl super::WorkspaceView {
             .tooltip(move |_, cx| sidebar_tooltip(label, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| on_click(this, window, cx)))
-            .child(titlebar_icon(icon).size(px(18.0)).text_color(if open {
+            .child(titlebar_icon(icon).size(px(16.0)).text_color(if open {
                 colors().muted
             } else {
                 colors().subtle
             }))
     }
 
-    /// The IDE remembered from the menu, which the label opens directly.
+    /// The command menu marks the last chosen editor.
     fn preferred_editor(&self) -> Option<InstalledEditor> {
         self.settings
             .preferred_editor
@@ -312,7 +242,7 @@ impl super::WorkspaceView {
             .and_then(crate::infrastructure::editor::supported_editor)
     }
 
-    /// Caches an IDE's app icon so the button and the menu can show it.
+    /// Load editor icons only when the command menu is opened.
     pub(super) fn load_editor_icon(&mut self, bundle_identifier: &'static str) {
         if self.ide_icons.contains_key(bundle_identifier) {
             return;
@@ -325,97 +255,11 @@ impl super::WorkspaceView {
         }
     }
 
-    /// Split button: the remembered IDE's icon opens it, the chevron picks one.
-    pub(super) fn ide_button(&self, cx: &mut Context<Self>) -> Div {
-        let menu_open = self.ide_menu_open;
-        let preferred = self.preferred_editor();
-        let label_tooltip: SharedString = match &preferred {
-            Some(editor) => format!("Open in {}", editor.name).into(),
-            None => "Open in IDE".into(),
-        };
-        // Until an IDE is picked, or when its icon cannot be read, say "IDE".
-        let label = match preferred
-            .and_then(|editor| self.ide_icons.get(editor.bundle_identifier).cloned())
-        {
-            Some(icon) => gpui::img(icon)
-                .size(px(IDE_ICON_SIZE))
-                .flex_none()
-                .into_any_element(),
-            None => "IDE".into_any_element(),
-        };
-        let hover_bg = frame_hover();
-        let segment = |id: &'static str, width: f32| {
-            div()
-                .id(id)
-                .w(px(width))
-                .h_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .hover(move |segment| segment.bg(hover_bg).text_color(colors().foreground))
-                .active(|segment| segment.opacity(0.8))
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
-        div()
-            .flex_none()
-            .mx(px(IDE_BUTTON_MARGIN))
-            .h(px(IDE_BUTTON_HEIGHT))
-            .flex()
-            .items_center()
-            .rounded(px(IDE_BUTTON_HEIGHT / 2.0))
-            .border_1()
-            .border_color(colors().border_subtle)
-            .text_size(px(12.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(colors().muted)
-            .child(
-                segment("open-ide", IDE_LABEL_WIDTH)
-                    .rounded_l(px(IDE_BUTTON_HEIGHT / 2.0))
-                    .pl(px(2.0))
-                    .tooltip(move |_, cx| sidebar_tooltip(label_tooltip.clone(), cx))
-                    .on_click(
-                        cx.listener(|this, _, window, cx| match this.preferred_editor() {
-                            Some(editor) => this.open_with_editor(editor, cx),
-                            None => this.open_ide(&OpenIde, window, cx),
-                        }),
-                    )
-                    .child(label),
-            )
-            .child(div().w(px(1.0)).h_full().bg(colors().border_subtle))
-            .child(
-                segment("choose-ide", IDE_CHEVRON_WIDTH)
-                    .group("ide-chevron")
-                    .rounded_r(px(IDE_BUTTON_HEIGHT / 2.0))
-                    .pr(px(2.0))
-                    .when(menu_open, |segment| segment.bg(hover_bg))
-                    .tooltip(|_, cx| sidebar_tooltip("Choose IDE · ⇧⌘E", cx))
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        this.open_ide(&OpenIde, window, cx);
-                    }))
-                    .child(
-                        svg()
-                            .path("chrome-icons/chevron-down.svg")
-                            .size(px(12.0))
-                            .flex_none()
-                            .text_color(if menu_open {
-                                colors().foreground
-                            } else {
-                                colors().muted
-                            })
-                            .group_hover("ide-chevron", |icon| {
-                                icon.text_color(colors().foreground)
-                            }),
-                    ),
-            )
-    }
-
     pub(super) fn ide_menu_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.ide_menu_open.then(|| {
-            // Hang the menu from the IDE button, right edges aligned.
-            let right = 8.0 + TITLEBAR_BUTTON_SIZE + TITLEBAR_BUTTON_GAP + IDE_BUTTON_MARGIN;
-            let top = (TITLEBAR_HEIGHT + IDE_BUTTON_HEIGHT) / 2.0 + 4.0;
-            let preferred = self.settings.preferred_editor.clone();
+            let preferred = self
+                .preferred_editor()
+                .map(|editor| editor.bundle_identifier);
             div()
                 .absolute()
                 .inset_0()
@@ -430,8 +274,8 @@ impl super::WorkspaceView {
                     menu_panel()
                         .id("ide-menu")
                         .absolute()
-                        .top(px(top))
-                        .right(px(right))
+                        .top(px(TITLEBAR_HEIGHT + 2.0))
+                        .right(px(10.0))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .child(menu_heading("Open folder in"))
                         .when(self.ide_discovering, |menu| {
@@ -448,8 +292,7 @@ impl super::WorkspaceView {
                         .children(self.installed_editors.clone().into_iter().enumerate().map(
                             |(index, editor)| {
                                 let label = editor.name;
-                                let remembered =
-                                    preferred.as_deref() == Some(editor.bundle_identifier);
+                                let remembered = preferred == Some(editor.bundle_identifier);
                                 let icon = self.ide_icons.get(editor.bundle_identifier).cloned();
                                 let icon = match icon {
                                     Some(icon) => gpui::img(icon).size(px(18.0)).into_any_element(),
@@ -540,7 +383,7 @@ impl super::WorkspaceView {
         cx.notify();
     }
 
-    /// The IDE picked from the menu becomes the one the IDE button opens.
+    /// Keep the last selection checked in the menu.
     fn remember_editor(&mut self, editor: &InstalledEditor, cx: &mut Context<Self>) {
         if self.settings.preferred_editor.as_deref() == Some(editor.bundle_identifier) {
             return;

@@ -1,4 +1,5 @@
 pub mod agent_marks;
+mod chat_input;
 pub mod dialog;
 mod diff_document;
 mod diff_rows;
@@ -18,4 +19,5 @@ pub mod terminal;
 mod text_edit;
 pub mod theme;
 mod theme_import;
+mod visualization;
 pub mod workspace_view;

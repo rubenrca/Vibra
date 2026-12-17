@@ -27,6 +27,7 @@ actions!(
     [
         AddProject,
         NewSpace,
+        NewChat,
         NewTerminalTab,
         CloseTerminal,
         ToggleLeftSidebar,
@@ -142,10 +143,10 @@ fn run() -> Result<()> {
                 ])
                 .expect("could not load JetBrains Mono");
 
+            cx.bind_keys(session_keys());
             cx.bind_keys([
                 KeyBinding::new("shift-cmd-o", AddProject, None),
                 KeyBinding::new("cmd-n", NewSpace, None),
-                KeyBinding::new("cmd-t", NewTerminalTab, None),
                 KeyBinding::new("cmd-w", CloseTerminal, None),
                 KeyBinding::new("cmd-b", ToggleLeftSidebar, None),
                 KeyBinding::new("alt-cmd-b", ToggleRightSidebar, None),
@@ -153,6 +154,8 @@ fn run() -> Result<()> {
                 KeyBinding::new("ctrl-cmd-]", NextProject, None),
                 KeyBinding::new("ctrl-cmd-left", NavigateBack, None),
                 KeyBinding::new("ctrl-cmd-right", NavigateForward, None),
+                KeyBinding::new("cmd-c", CopyTerminal, Some("ChatComposer")),
+                KeyBinding::new("cmd-v", PasteTerminal, Some("ChatComposer")),
                 KeyBinding::new("cmd-c", CopyTerminal, Some("Terminal")),
                 KeyBinding::new("cmd-v", PasteTerminal, Some("Terminal")),
                 KeyBinding::new("cmd-f", SearchTerminal, Some("Terminal")),
@@ -215,12 +218,13 @@ fn run() -> Result<()> {
                     name: "File".into(),
                     items: vec![
                         MenuItem::action("New Space", NewSpace),
-                        MenuItem::action("New Terminal Tab", NewTerminalTab),
+                        MenuItem::action("New Terminal", NewTerminalTab),
+                        MenuItem::action("New Chat", NewChat),
                         MenuItem::action("Open Folder…", AddProject),
                         MenuItem::separator(),
                         MenuItem::action("Open Current Folder in…", OpenIde),
                         MenuItem::separator(),
-                        MenuItem::action("Close Terminal", CloseTerminal),
+                        MenuItem::action("Close Pane", CloseTerminal),
                     ],
                 },
                 Menu {
@@ -337,6 +341,13 @@ fn run() -> Result<()> {
         });
 
     Ok(())
+}
+
+fn session_keys() -> [KeyBinding; 2] {
+    [
+        KeyBinding::new("cmd-t", NewTerminalTab, None),
+        KeyBinding::new("shift-cmd-t", NewChat, None),
+    ]
 }
 
 fn main() {

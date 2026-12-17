@@ -23,55 +23,62 @@ impl WorkspaceView {
             .and_then(|url| self.inbox_since_base(url));
         let pending = self.pending_review_comments(cx).len();
         div()
-            .h(px(48.0))
             .flex_none()
-            .px(px(16.0))
+            .px(px(12.0))
+            .py(px(8.0))
             .flex()
+            .flex_wrap()
             .items_center()
             .gap(px(8.0))
             .border_b_1()
             .border_color(colors().border_subtle)
-            .child(
-                segmented_control().children(
-                    [
-                        (CodeScope::All, "All changes".to_owned()),
-                        (
-                            CodeScope::SinceReview,
-                            match &since {
-                                Some(oid) => {
-                                    format!("Since {}", oid.chars().take(7).collect::<String>())
-                                }
-                                None => "Since last review".to_owned(),
-                            },
-                        ),
-                    ]
-                    .into_iter()
-                    .map(|(value, label)| {
-                        let enabled = value == CodeScope::All || since.is_some();
-                        segment(
-                            SharedString::from(format!("inbox-code-scope-{value:?}")),
-                            label,
-                            scope == value,
-                        )
-                        .when(!enabled, |segment| segment.opacity(0.45))
-                        .tooltip(move |_, cx| {
-                            sidebar_tooltip(
-                                match (value, enabled) {
-                                    (CodeScope::All, _) => "Every change in the pull request",
-                                    (_, true) => "Only what changed after your last review",
-                                    (_, false) => "Available after your first review or a new push",
+            .when(since.is_some(), |bar| {
+                bar.child(
+                    segmented_control().children(
+                        [
+                            (CodeScope::All, "All changes".to_owned()),
+                            (
+                                CodeScope::SinceReview,
+                                match &since {
+                                    Some(oid) => {
+                                        format!("Since {}", oid.chars().take(7).collect::<String>())
+                                    }
+                                    None => "Since last review".to_owned(),
                                 },
-                                cx,
+                            ),
+                        ]
+                        .into_iter()
+                        .map(|(value, label)| {
+                            let enabled = value == CodeScope::All || since.is_some();
+                            segment(
+                                SharedString::from(format!("inbox-code-scope-{value:?}")),
+                                label,
+                                scope == value,
                             )
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if enabled {
-                                this.set_inbox_code_scope(value, cx)
-                            }
-                        }))
-                    }),
-                ),
-            )
+                            .when(!enabled, |segment| segment.opacity(0.45))
+                            .tooltip(move |_, cx| {
+                                sidebar_tooltip(
+                                    match (value, enabled) {
+                                        (CodeScope::All, _) => "Every change in the pull request",
+                                        (_, true) => "Only what changed after your last review",
+                                        (_, false) => {
+                                            "Available after your first review or a new push"
+                                        }
+                                    },
+                                    cx,
+                                )
+                            })
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
+                                    if enabled {
+                                        this.set_inbox_code_scope(value, cx)
+                                    }
+                                },
+                            ))
+                        }),
+                    ),
+                )
+            })
             .child(
                 segmented_control().children(
                     [
@@ -102,40 +109,42 @@ impl WorkspaceView {
                         .bg(colors().border_subtle),
                 )
             })
-            .child(
-                super::item_detail::header_button(
-                    "inbox-review-toggle",
-                    Some("chrome-icons/github.svg"),
-                    if pending > 0 {
-                        format!("Review · {pending}")
-                    } else {
-                        "Review".to_owned()
-                    },
-                    false,
+            .when(self.work_inbox.show_item_actions || pending > 0, |bar| {
+                bar.child(
+                    super::item_detail::header_button(
+                        "inbox-review-toggle",
+                        Some("chrome-icons/github.svg"),
+                        if pending > 0 {
+                            format!("Review · {pending}")
+                        } else {
+                            "Review".to_owned()
+                        },
+                        false,
+                    )
+                    .tooltip(|_, cx| {
+                        sidebar_tooltip("Comment, approve, or request changes on GitHub", cx)
+                    })
+                    .child(
+                        svg()
+                            .path("chrome-icons/chevron-down.svg")
+                            .size(px(12.0))
+                            .text_color(colors().subtle),
+                    )
+                    .on_click(cx.listener(|this, event, window, cx| {
+                        this.open_inbox_menu(InboxMenu::Review, event, cx);
+                        if this.work_inbox.menu == Some(InboxMenu::Review)
+                            && let Some(url) = this.work_inbox.selected.clone()
+                        {
+                            let draft =
+                                &mut this.work_inbox.details.entry(url).or_default().review_draft;
+                            draft.open = true;
+                            draft.editing = true;
+                            this.focus_handle.focus(window);
+                        }
+                        cx.notify();
+                    })),
                 )
-                .tooltip(|_, cx| {
-                    sidebar_tooltip("Comment, approve, or request changes on GitHub", cx)
-                })
-                .child(
-                    svg()
-                        .path("chrome-icons/chevron-down.svg")
-                        .size(px(12.0))
-                        .text_color(colors().subtle),
-                )
-                .on_click(cx.listener(|this, event, window, cx| {
-                    this.open_inbox_menu(InboxMenu::Review, event, cx);
-                    if this.work_inbox.menu == Some(InboxMenu::Review)
-                        && let Some(url) = this.work_inbox.selected.clone()
-                    {
-                        let draft =
-                            &mut this.work_inbox.details.entry(url).or_default().review_draft;
-                        draft.open = true;
-                        draft.editing = true;
-                        this.focus_handle.focus(window);
-                    }
-                    cx.notify();
-                })),
-            )
+            })
             .into_any_element()
     }
 
@@ -183,7 +192,9 @@ impl WorkspaceView {
                         .flex_1()
                         .min_h(px(0.0))
                         .flex()
-                        .child(self.inbox_file_list(state, diff, &view, cx))
+                        .when(self.center_content_width() >= 660.0, |body| {
+                            body.child(self.inbox_file_list(state, diff, &view, cx))
+                        })
                         .child(div().flex_1().min_w(px(0.0)).h_full().child(view)),
                 );
             }

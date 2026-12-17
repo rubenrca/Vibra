@@ -97,7 +97,7 @@
     <div class="fallback" aria-hidden="true"></div>
     <div class="hero-copy">
       <h1 id="hero-title">The terminal you need<br>for vibe coding.</h1>
-      <p class="lede">A native macOS app. Terminals, spaces and agents, all in one place.</p>
+      <p class="lede">A native macOS app. Terminals, chats and agents in one workspace.</p>
       <div class="hero-actions">
         <a class="button button-large" id="download" data-download href="https://github.com/rubenrca/Vibra/releases/latest">
           <span data-download-label>Download for macOS</span>
@@ -112,7 +112,7 @@
   <section class="product" id="product" aria-label="Vibra in action">
     <div class="mock-stage" data-mock-stage>
       <div class="mock-viewport">
-        <div class="win" data-mock role="img" aria-label="The Vibra window: spaces and every agent in the sidebar, Claude, Codex and a shell as cards in one tab, the Changes panel filling up as files change, and subscription usage in the status bar.">
+        <div class="win" data-mock role="img" aria-label="The Vibra window: spaces and every agent in the sidebar, Claude, Codex and a shell as cards in one tab, and the Changes panel filling up as files change.">
           <div class="m-cols m-titlebar">
             <div class="m-tleft">
               <div class="m-lights"><i></i><i></i><i></i></div>
@@ -139,8 +139,7 @@
               <span class="m-tab-end"><span class="m-ibtn"><svg><use href="#i-plus"/></svg></span></span>
             </div>
             <div class="m-tright">
-              <span class="m-wtitle">Workspace</span>
-              <span class="m-ide"><span class="m-ide-open"><span class="m-ide-icon"><svg><use href="#m-cursor"/></svg></span></span><i></i><span class="m-ide-pick"><svg><use href="#i-chevron-down"/></svg></span></span>
+              <span class="m-spacer"></span>
               <span class="m-ibtn m-ibtn-panel"><svg><use href="#i-panel-right"/></svg></span>
             </div>
           </div>
@@ -150,51 +149,48 @@
               <div class="m-nav">
                 <div class="m-search"><svg><use href="#i-search"/></svg><span>Search</span><span class="m-keys"><b>⇧</b><b>⌘</b><b>P</b></span></div>
                 <div class="m-row"><svg><use href="#i-inbox"/></svg>Repository</div>
+                <div class="m-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M1 12h5l3-9 6 18 3-9h5"/></svg>Activity</div>
               </div>
               <div class="m-spaces">
                 <div class="m-label">Spaces<span class="m-lbtn"><svg><use href="#i-plus"/></svg></span></div>
-                <div class="m-space is-selected" data-space="Vibra">
-                  <span class="m-tile tile-letter" style="--c:#58b87a;--top:#73c38f">V</span><span class="m-sname">Vibra</span><span class="m-sbranch">main</span>
-                  <span class="m-slot"><span class="m-activity" data-activity></span><span class="m-counts"><span class="m-add" data-sum-add>+90</span><span class="m-del" data-sum-del>−9</span></span></span>
-                </div>
-                <div class="m-space" data-space="web">
-                  <span class="m-tile tile-letter" style="--c:#528bff;--top:#6e9eff">W</span><span class="m-sname">web</span><span class="m-sbranch">redesign</span>
-                  <span class="m-slot"><span class="m-activity" data-activity></span><span class="m-counts"><span class="m-add">+12</span><span class="m-del">−3</span></span></span>
-                </div>
-                <div class="m-space" data-space="design">
-                  <span class="m-tile tile-letter" style="--c:#e06c75;--top:#e5848b">D</span><span class="m-sname">design</span><span class="m-sbranch">main</span>
-                  <span class="m-slot"><span class="m-activity" data-activity></span></span>
+                <div class="m-space is-selected">
+                  <span class="m-tile tile-space" style="--c:#58b87a;--top:#73c38f"></span><span class="m-sname">Vibra</span>
                 </div>
                 <div class="m-space">
-                  <span class="m-tile tile-letter" style="--c:#d7ad61;--top:#ddba7a">~</span><span class="m-sname">~</span>
-                  <span class="m-slot"></span>
+                  <span class="m-tile tile-space" style="--c:#528bff;--top:#6e9eff"></span><span class="m-sname">web</span>
+                </div>
+                <div class="m-space">
+                  <span class="m-tile tile-space" style="--c:#e06c75;--top:#e5848b"></span><span class="m-sname">design</span>
+                </div>
+                <div class="m-space">
+                  <span class="m-tile tile-space" style="--c:#d7ad61;--top:#ddba7a"></span><span class="m-sname">~</span>
                 </div>
               </div>
               <div class="m-agents-panel">
                 <div class="m-label">Agents</div>
                 <div class="m-agent-list" data-agent-list>
-                  <div class="m-card" data-agent="gemini" data-space="web" data-state="waiting">
+                  <div class="m-card" data-agent="gemini" data-state="waiting">
                     <span class="m-stack"><span class="m-tile tile-gemini"><svg><use href="#m-gemini"/></svg></span><i class="m-sdot"></i></span>
                     <span class="m-card-text">
                       <span class="m-card-top"><span class="m-card-title">Explain this diff</span><span class="m-ago" data-ago>4m</span></span>
                       <span class="m-card-meta"><span class="m-state">Waiting</span><span>·</span><span class="m-cspace">web</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">redesign</span></span>
                     </span>
                   </div>
-                  <div class="m-card" data-agent="codex" data-space="Vibra" data-state="working">
+                  <div class="m-card" data-agent="codex" data-state="working">
                     <span class="m-stack"><span class="m-tile tile-codex"><svg><use href="#m-codex"/></svg></span><i class="m-sdot"></i></span>
                     <span class="m-card-text">
                       <span class="m-card-top"><span class="m-card-title">Dark mode toggle</span><span class="m-ago" data-ago>&lt;1m</span></span>
                       <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
                     </span>
                   </div>
-                  <div class="m-card is-selected" data-agent="claude" data-space="Vibra" data-state="working">
+                  <div class="m-card is-selected" data-agent="claude" data-state="working">
                     <span class="m-stack"><span class="m-tile tile-claude"><svg><use href="#m-claude"/></svg></span><i class="m-sdot"></i></span>
                     <span class="m-card-text">
                       <span class="m-card-top"><span class="m-card-title">Fix flaky auth test</span><span class="m-ago" data-ago>1m</span></span>
                       <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
                     </span>
                   </div>
-                  <div class="m-card" data-agent="grok" data-space="design" data-state="idle">
+                  <div class="m-card" data-agent="grok" data-state="idle">
                     <span class="m-stack"><span class="m-tile tile-grok"><svg><use href="#m-grok"/></svg></span><i class="m-sdot"></i></span>
                     <span class="m-card-text">
                       <span class="m-card-top"><span class="m-card-title">Release checklist</span><span class="m-ago" data-ago>1h</span></span>
@@ -235,27 +231,22 @@
             </div>
 
             <div class="m-right">
-              <div class="m-modes"><span>Explorer</span><span class="is-on">Changes</span></div>
-              <div class="m-changes-head"><b>Changes</b><span class="m-branch"><svg><use href="#i-git-branch"/></svg>main</span><span class="m-more"><svg><use href="#i-ellipsis"/></svg></span></div>
-              <div class="m-commit-box">
-                <div class="m-input" data-commit-input><span class="placeholder">Message (⌘↩ to commit)</span><span data-commit-message></span><span class="m-spark"><svg><use href="#i-sparkles"/></svg></span></div>
-                <div class="m-commit-btn" data-commit-button><span class="m-cmain"><svg><use href="#i-check"/></svg>Commit</span><span class="m-cmenu"><svg><use href="#i-chevron-down"/></svg></span></div>
-                <div class="m-pr-btn"><svg><use href="#i-git-pull-request"/></svg>Create PR</div>
-              </div>
-              <div class="m-group"><span>Changes</span><span class="m-count" data-file-total>2</span></div>
+              <div class="m-modes"><span>Files</span><span class="is-on">Changes</span></div>
+              <div class="m-scopes"><span>Last turn</span><span class="is-on">Local</span><span>Branch</span></div>
+              <div class="m-group"><span>Local changes</span><span class="m-count" data-file-total>2</span></div>
               <div class="m-files" data-files>
                 <div class="m-file"><span class="m-ficon">Rs</span><span class="m-fname">token.rs</span><span class="m-dir">src/auth</span><span class="m-add">+29</span><span class="m-del">−9</span><span class="m-letter">M</span></div>
                 <div class="m-file"><span class="m-ficon">Rs</span><span class="m-fname">auth_clock.rs</span><span class="m-dir">tests</span><span class="m-add">+61</span><span class="m-letter a">A</span></div>
               </div>
               <div class="m-graph">
-                <div class="m-graph-head"><span>Graph</span><svg><use href="#i-chevron-down"/></svg></div>
+                <div class="m-graph-head"><span>Commit graph</span><svg><use href="#i-chevron-down"/></svg></div>
                 <div class="m-grow is-head"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 13V26"/><circle cx="6" cy="13" r="4.5"/></svg><span class="m-subj">fix(auth): retry token refresh once</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>main</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(ui): float panes as cards on one frame</span><span class="m-author">rubenrca</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): publish v0.3.46 appcast</span><span class="m-author">rubenrca</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): prepare v0.3.46</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>v0.3.46</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">fix(theme): keep text legible on hovered rows</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(usage): refine the quota hover card</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(titlebar): turn the IDE button into a split button</span><span class="m-author">rubenrca</span></div>
+                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(chat): add project conversations</span><span class="m-author">rubenrca</span></div>
+                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(titlebar): keep tabs above the workspace</span><span class="m-author">rubenrca</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): prepare v0.3.45</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>v0.3.45</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(diff): show changes as cards</span><span class="m-author">rubenrca</span></div>
                 <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(ui): give dialogs a shared look</span><span class="m-author">rubenrca</span></div>
@@ -264,13 +255,11 @@
           </div>
 
           <div class="m-status">
-            <span class="m-usage">
-              <span class="m-chip" data-usage="claude"><svg><use href="#m-claude"/></svg><b>61%</b></span>
-              <span class="m-chip is-alert"><svg><use href="#m-codex"/></svg><b>84%</b></span>
-              <span class="m-chip"><svg><use href="#m-grok"/></svg><b>12%</b></span>
-            </span>
+            <span class="m-sitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">  <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>  <circle cx="12" cy="12" r="3"/></svg></span>
+            <span class="m-sitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>Vibra</span>
             <span class="m-spacer"></span>
-            <span class="m-sitem"><svg><use href="#i-git-branch"/></svg>main<i style="background:var(--m-warning)"></i>↑2</span>
+            <span class="m-sitem"><svg><use href="#i-git-branch"/></svg>main</span>
+            <span class="m-counts"><span class="m-add" data-sum-add>+90</span><span class="m-del" data-sum-del>−9</span></span>
             <span class="m-divider"></span>
             <span class="m-sitem m-awake"><svg><use href="#i-coffee"/></svg></span>
           </div>
@@ -280,7 +269,7 @@
     <ol class="mock-caption">
       <li data-reveal><b><span>01</span>Sidebar</b>Spaces that follow their terminal, and every agent with what it’s up to: working, waiting on you or asking for permission.</li>
       <li data-reveal style="--delay:.08s"><b><span>02</span>Panes</b>Claude, Codex and your shell side by side in one tab, each on a card of its own you can split, zoom or close.</li>
-      <li data-reveal style="--delay:.16s"><b><span>03</span>Changes</b>Whatever your agents touch shows up right away, ready to review, commit and push. ✨ drafts the message.</li>
+      <li data-reveal style="--delay:.16s"><b><span>03</span>Changes</b>Review the files changed in a turn, inspect a diff or follow a branch through its commits.</li>
     </ol>
   </section>
 
@@ -404,7 +393,7 @@
         <article class="card" data-reveal data-card style="--delay:.08s">
           <div class="card-viz" aria-hidden="true">
             <div class="mini mini-diff">
-              <div class="m-commit"><span data-commit-text><span class="placeholder">Message</span></span><svg><use href="#i-sparkles"/></svg></div>
+              <div class="m-scopes"><span class="is-on">Last turn</span><span>Local</span><span>Branch</span></div>
               <div class="d-card">
                 <div class="d-head"><svg><use href="#i-chevron-down"/></svg><span class="m-ficon">Rs</span><span class="d-path"><span>src/auth/</span>token.rs</span><span class="d-counts"><span class="m-add">+29</span><span class="m-del">−9</span></span><span class="d-stat"><i class="a"></i><i class="a"></i><i class="a"></i><i class="a"></i><i class="d"></i></span></div>
                 <div class="dl"><span>41</span><span></span><span>  <span class="s-kw">pub fn</span> <span class="s-fn">is_fresh</span>(&amp;self) -&gt; <span class="s-ty">bool</span> {</span></div>
@@ -416,40 +405,30 @@
             </div>
           </div>
           <p class="card-tag">Changes</p>
-          <h3>Git without leaving the window</h3>
-          <p>Stage, commit and push, branch changes, the agent’s latest turn and history with a graph. ✨ drafts the commit message.</p>
+          <h3>Review each turn</h3>
+          <p>Compare the last turn, all local changes or two branches. Open a commit or pull request directly from the graph and review the patch.</p>
         </article>
 
         <article class="card" data-reveal data-card style="--delay:.16s">
           <div class="card-viz" aria-hidden="true">
-            <div class="usage-demo" data-usage-demo>
-              <div class="u-card">
-                <div class="u-head">
-                  <span class="m-tile tile-claude" data-u-tile><svg><use href="#m-claude"/></svg></span>
-                  <div><div class="u-name" data-u-name>Claude</div><div class="u-detail" data-u-detail>Max · Updated just now</div></div>
-                </div>
-                <div class="u-quotas">
-                  <div class="u-row"><div class="u-line"><span class="u-label">5 hours</span><span class="u-value">42%</span></div><div class="u-bar"><i style="width:42%"></i></div><div class="u-reset">Resets 3:40 PM</div></div>
-                  <div class="u-row"><div class="u-line"><span class="u-label">Week</span><span class="u-value">61%</span></div><div class="u-bar"><i style="width:61%"></i></div><div class="u-reset">Resets Friday</div></div>
-                </div>
-              </div>
-              <div class="u-strip">
-                <span class="m-chip is-hover"><svg><use href="#m-claude"/></svg><b>61%</b></span>
-                <span class="m-chip is-alert"><svg><use href="#m-codex"/></svg><b>84%</b></span>
-                <span class="m-chip"><svg><use href="#m-grok"/></svg><b>12%</b></span>
-              </div>
+            <div class="chat-demo">
+              <div class="chat-demo-prompt">Find out why customers get two receipts.</div>
+              <div class="chat-demo-agent"><span class="m-tile tile-codex"><svg><use href="#m-codex"/></svg></span> Codex</div>
+              <div>The retry runs before the first request finishes. Both send the same receipt.</div>
+              <div class="chat-demo-composer">Add a test for simultaneous requests.</div>
             </div>
           </div>
-          <p class="card-tag">Quotas</p>
-          <h3>Your subscriptions, at a glance</h3>
-          <p>The status bar shows how much of Claude, Codex and Grok you’ve used. Hover one for its five-hour and weekly quotas and when they reset.</p>
+          <p class="card-tag">Chat</p>
+          <h3>Chat or terminal, in the same space</h3>
+          <p>Ask Codex, Claude or Gemini about your project in a chat, or run a CLI in a terminal. Split the two to follow along as you work.</p>
         </article>
 
         <article class="card half" data-reveal data-card>
           <div class="card-viz" aria-hidden="true">
             <dl class="keys" data-keys>
               <div><dt><span class="cap">⌘</span><span class="cap">N</span></dt><dd>New space</dd></div>
-              <div><dt><span class="cap">⌘</span><span class="cap">T</span></dt><dd>New tab</dd></div>
+              <div><dt><span class="cap">⌘</span><span class="cap">T</span></dt><dd>New terminal</dd></div>
+              <div><dt><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">T</span></dt><dd>New chat</dd></div>
               <div><dt><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">P</span></dt><dd>Commands</dd></div>
               <div><dt><span class="cap">⌘</span><span class="cap">P</span></dt><dd>Open file</dd></div>
               <div><dt><span class="cap">⌥</span><span class="cap">1–9</span></dt><dd>Switch space</dd></div>

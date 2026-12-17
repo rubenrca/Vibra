@@ -179,7 +179,26 @@ impl WorkspaceView {
                 attention,
                 model,
                 session_id,
+                visualization,
             } => {
+                if kind == AgentKind::Codex
+                    && let Some(terminal) = self.terminals.get(&pane_id)
+                {
+                    // Even a prompt containing only an attachment starts a
+                    // new turn, so clearing a previous offer cannot rely on a title.
+                    let thread = session_id
+                        .as_deref()
+                        .and_then(|id| Uuid::parse_str(id).ok());
+                    let result = visualization
+                        .filter(|_| state == AgentRuntimeState::Idle)
+                        .and_then(|artifact| {
+                            artifact
+                                .in_pane(thread?, &terminal.read(cx).current_working_directory())
+                        });
+                    terminal.update(cx, |terminal, cx| {
+                        terminal.set_codex_result(thread, result, cx)
+                    });
+                }
                 self.set_hook_agent_presence(
                     pane_id,
                     Some(kind),
@@ -204,6 +223,10 @@ impl WorkspaceView {
                     });
                 if clear {
                     self.hook_agent_presence.remove(&pane_id);
+                    if let Some(terminal) = self.terminals.get(&pane_id) {
+                        terminal
+                            .update(cx, |terminal, cx| terminal.set_codex_result(None, None, cx));
+                    }
                 }
                 clear
             }
@@ -259,6 +282,27 @@ impl WorkspaceView {
     }
 
     pub(super) fn resolved_agent_presence(&self, pane_id: Uuid) -> Option<ResolvedAgentPresence> {
+        if let Some(pane) = self.chats.get(&pane_id)
+            && let Some(chat) = self.snapshot.chat(pane_id)
+        {
+            if chat.turns.is_empty() {
+                return None;
+            }
+            return Some(ResolvedAgentPresence {
+                kind: chat.agent.label().into(),
+                state: if pane.running() {
+                    AgentRuntimeState::Working
+                } else {
+                    AgentRuntimeState::Idle
+                },
+                attention: None,
+                model: chat.model.clone(),
+                kind_source: "chat",
+                state_source: "chat",
+                process_id: None,
+                session_id: chat.thread_id.map(|id| id.to_string()),
+            });
+        }
         resolve_agent_presence(
             self.agent_presence.get(&pane_id),
             self.hook_agent_presence.get(&pane_id),
@@ -351,27 +395,34 @@ impl WorkspaceView {
     /// An agent going from idle (or absent) to working starts a new turn:
     /// freeze the tree so the Git panel can show what this turn changes.
     /// Waiting → working is the same turn resuming after a prompt.
-    fn capture_turn_start(
+    fn track_terminal_turn(
         &self,
         pane_id: Uuid,
         previous: Option<&AgentActivitySnapshot>,
         current: Option<&AgentActivitySnapshot>,
         cx: &mut Context<Self>,
     ) {
-        let Some(current) = current else {
-            return;
-        };
-        if !turn_started(previous.map(|previous| previous.state), current.state) {
-            return;
-        }
+        // Chat owns the exact lifetime of its worker. For an interactive CLI
+        // the equivalent boundaries are the agent's Working and Idle events.
         let Some(terminal) = self.terminals.get(&pane_id) else {
             return;
         };
-        let cwd = terminal.read(cx).current_working_directory();
-        let agent = current.kind.clone();
-        self.diff_view.update(cx, |diff_view, cx| {
-            diff_view.mark_turn_started(cwd, agent, cx)
-        });
+        let previous = previous.map(|state| state.state);
+        if let Some(current) = current
+            && turn_started(previous, current.state)
+        {
+            let cwd = terminal.read(cx).current_working_directory();
+            self.diff_view.update(cx, |view, cx| {
+                view.mark_turn_started(pane_id, cwd, current.kind.clone(), cx);
+            });
+        } else if matches!(
+            previous,
+            Some(AgentRuntimeState::Working | AgentRuntimeState::Waiting)
+        ) && current.is_none_or(|state| state.state == AgentRuntimeState::Idle)
+        {
+            self.diff_view
+                .update(cx, |view, _| view.mark_turn_finished(pane_id));
+        }
     }
 
     pub(super) fn publish_agent_activity(&mut self, pane_id: Uuid, cx: &mut Context<Self>) {
@@ -383,8 +434,7 @@ impl WorkspaceView {
                 attention: presence.attention,
             });
         let previous = self.agent_activity_seen.get(&pane_id);
-        self.capture_turn_start(pane_id, previous, current.as_ref(), cx);
-        let previous = self.agent_activity_seen.get(&pane_id);
+        self.track_terminal_turn(pane_id, previous, current.as_ref(), cx);
         if let Some(notification) = should_notify_agent(
             previous,
             current.as_ref(),

@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-pub const CURRENT_WORKSPACE_SCHEMA_VERSION: u32 = 7;
+pub const CURRENT_WORKSPACE_SCHEMA_VERSION: u32 = 8;
 pub const DEFAULT_PANE_SPLIT_RATIO: u16 = 5_000;
 pub(crate) const MIN_PANE_SPLIT_RATIO: u16 = 1_000;
 pub(crate) const MAX_PANE_SPLIT_RATIO: u16 = 9_000;
@@ -214,4 +214,7 @@ pub struct SessionSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_task_title: Option<String>,
     pub working_directory: String,
+    /// Absent for a Ghostty surface. Both kinds share the layout and tab IDs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chat: Option<crate::domain::chat::ChatSession>,
 }

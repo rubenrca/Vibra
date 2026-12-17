@@ -275,6 +275,7 @@ impl Drop for Engine {
 }
 impl Engine {
     pub(super) fn new(size: TerminalSize, events: Sender<TerminalEvent>) -> Result<Self> {
+        super::graphics::install_decoder();
         let mut callbacks = Box::new(Callbacks {
             events,
             replies: VecDeque::new(),
@@ -405,6 +406,7 @@ impl Engine {
             cursor,
             display_offset: info.offset as usize,
             history_size: info.history as usize,
+            images: super::graphics::placements(self),
         });
         self.cache = Some(snapshot.clone());
         self.dirty = false;

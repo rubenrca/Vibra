@@ -49,13 +49,13 @@ impl DiffView {
                             .text_color(colors().muted)
                             .cursor_pointer()
                             .hover(|button| button.bg(colors().hover))
-                            .child(if self.return_to_worktree {
+                            .child(if self.return_to_scope.is_some() {
                                 "← Back to changes"
                             } else {
                                 "← Back to history"
                             })
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if this.return_to_worktree {
+                                if this.return_to_scope.is_some() {
                                     this.set_review_expanded(false, cx);
                                 } else {
                                     this.back_to_history(cx);

@@ -1,3 +1,5 @@
+mod chrome;
+
 use super::*;
 use crate::infrastructure::automation::AgentRuntimeState;
 use crate::ports::terminal::{TerminalAgentKindSource, TerminalAgentStateSource};
@@ -227,6 +229,7 @@ impl crate::ports::terminal::TerminalHandle for SilentTerminalHandle {
             cursor: None,
             display_offset: 0,
             history_size: 0,
+            images: Vec::new(),
         })
     }
     fn input_mode(&self) -> crate::ports::terminal::TerminalInputMode {
@@ -992,6 +995,69 @@ fn new_tabs_and_pane_commands_keep_the_review_and_show_the_terminal(cx: &mut gpu
 }
 
 #[gpui::test]
+fn toggling_the_sidebar_preserves_tab_order_shortcuts_and_live_panes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, snapshot, _, window) = open_recording_workspace(cx, "tab-orientation");
+    let first = snapshot.selected_tab().unwrap().id;
+    let pane = snapshot.selected_session().unwrap().id;
+    window
+        .update(cx, |view, window, cx| {
+            let terminal = view.terminals[&pane].entity_id();
+            view.open_terminal_tab_in_project(window, cx);
+            let second = view.snapshot.selected_tab().unwrap().id;
+            let order = view.visible_tab_order(cx);
+            assert_eq!(order.len(), 2);
+            for (progress, number, expected) in [(0.0, 1, first), (1.0, 2, second)] {
+                view.left_sidebar_progress = progress;
+                view.go_to_tab(&crate::GoToTab { index: number }, window, cx);
+                assert_eq!(view.visible_tab_order(cx), order);
+                assert_eq!(view.snapshot.selected_tab().unwrap().id, expected);
+                assert_eq!(view.terminals[&pane].entity_id(), terminal);
+            }
+            view.open_settings(window, cx);
+            window.remove_window();
+        })
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn split_action_targets_the_named_pane_even_when_another_is_active(cx: &mut gpui::TestAppContext) {
+    let (root, snapshot, _, window) = open_recording_workspace(cx, "header-split");
+    let active = snapshot.selected_session().unwrap().id;
+    let target = snapshot
+        .selected_tab()
+        .unwrap()
+        .sessions
+        .iter()
+        .find(|session| session.id != active)
+        .unwrap()
+        .id;
+    window
+        .update(cx, |view, window, cx| {
+            use crate::domain::workspace::PaneFocusDirection;
+            view.split_pane_for(target, PaneSplitDirection::Down, window, cx);
+            let tab = view.snapshot.selected_tab().unwrap();
+            assert_eq!(tab.sessions.len(), 3);
+            assert_eq!(
+                tab.layout
+                    .adjacent_terminal(target, PaneFocusDirection::Down),
+                tab.selected_session_id
+            );
+            // The original right-hand pane remains a sibling of the
+            // whole left split. Keyboard navigation also sees diagonals.
+            assert_eq!(
+                tab.layout.terminal_ids(),
+                vec![target, tab.selected_session_id.unwrap(), active]
+            );
+            window.remove_window();
+        })
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn dragging_tabs_and_panes_preserves_live_terminal_entities(cx: &mut gpui::TestAppContext) {
     use crate::domain::workspace::WorkspaceTabId::Terminal;
     let (root, _, _, window) = open_recording_workspace(cx, "tab-pane-moves");
@@ -1543,7 +1609,7 @@ fn snake_keys_never_reach_the_game_while_something_else_holds_the_keyboard(
 }
 
 #[gpui::test]
-fn space_ripples_follow_their_agents_and_tick_only_while_moving(cx: &mut gpui::TestAppContext) {
+fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppContext) {
     use crate::ui::space_marks::SpaceActivity;
 
     let (root, snapshot, _, window) = open_recording_workspace(cx, "space-ripples");
@@ -1573,13 +1639,17 @@ fn space_ripples_follow_their_agents_and_tick_only_while_moving(cx: &mut gpui::T
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Working), cx);
             assert_eq!(view.space_activity(project), SpaceActivity::Working);
             view.sync_ripple_clock(cx);
+            assert!(
+                view._ripple_clock_task.is_none(),
+                "Spaces is only a folder list"
+            );
+            view.workspace_section = WorkspaceSection::Activity;
+            view.sync_ripple_clock(cx);
             assert!(view._ripple_clock_task.is_some());
-
-            // Nothing to see with the sidebar hidden.
+            // Activity stays visible while the sidebar is hidden.
             view.left_sidebar_progress = 0.0;
             view.sync_ripple_clock(cx);
-            assert!(view._ripple_clock_task.is_none());
-            view.left_sidebar_progress = 1.0;
+            assert!(view._ripple_clock_task.is_some());
 
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Waiting), cx);
             assert_eq!(view.space_activity(project), SpaceActivity::NeedsYou);
@@ -2228,6 +2298,27 @@ fn clicking_a_space_leaves_nothing_to_reorder_when_agents_is_resized(
     let space = snapshot.selected_project_id.unwrap();
     let row: &'static str = Box::leak(format!("space-row-{space}").into_boxed_str());
     let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+
+    assert!(cx.debug_bounds("agents-resize-handle").is_some());
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.handle_terminal_view_event(
+                &TerminalViewEvent::AgentPresenceChanged {
+                    session_id: snapshot.selected_session().unwrap().id,
+                    presence: Some(TerminalAgentPresence {
+                        kind: "Codex".into(),
+                        kind_source: TerminalAgentKindSource::Process,
+                        state: AgentRuntimeState::Working,
+                        state_source: TerminalAgentStateSource::Heuristic,
+                        attention: None,
+                        process_id: Some(7),
+                    }),
+                },
+                cx,
+            );
+        })
+        .unwrap();
     cx.run_until_parked();
 
     // The row's click handler stops the release, which used to leave the

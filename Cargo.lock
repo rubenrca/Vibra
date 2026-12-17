@@ -6085,13 +6085,16 @@ dependencies = [
  "chrono",
  "directories",
  "gpui",
+ "image",
  "libc",
  "notify",
+ "percent-encoding",
  "pulldown-cmark",
  "raw-window-handle",
  "serde",
  "serde_json",
  "sha2 0.10.9",
+ "unicode-segmentation",
  "uuid",
 ]
 

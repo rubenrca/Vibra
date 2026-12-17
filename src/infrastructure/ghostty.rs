@@ -2,7 +2,7 @@
 //! mutex; callbacks only enqueue data and never reenter it. The PTY worker owns
 //! the child and reaps it, independently of the lifetime of the UI handle.
 use super::terminal_support::{
-    COLOR_SUPPRESSING_ENV, process_group_agent_name, process_invoked_name,
+    COLOR_SUPPRESSING_ENV, configure_codex_shell, process_group_agent_name, process_invoked_name,
     process_working_directory, terminal_child_environment,
 };
 use crate::domain::agents::AgentKind;
@@ -39,6 +39,7 @@ const MAX_PENDING_PTY_WRITE_BYTES: usize = 2 * 1024 * 1024;
 const MAX_TERMINAL_TITLE_BYTES: usize = 4096;
 
 mod engine;
+mod graphics;
 mod program_status;
 use engine::*;
 use program_status::{ProgramStatusTracker, ProgressState, QUERY_REPLY};
@@ -220,8 +221,18 @@ impl GhosttyTerminal {
             .stdin(Stdio::from(slave.try_clone()?))
             .stdout(Stdio::from(slave.try_clone()?))
             .stderr(Stdio::from(slave));
+        if args == ["-l"] {
+            configure_codex_shell(&mut command, program, environment);
+        }
         for key in COLOR_SUPPRESSING_ENV {
             command.env_remove(key);
+        }
+        // A login shell here owns a new PTY. A parent Rex pane or headless
+        // chat inherited from the launcher must not become its preview target.
+        for key in ["REX_BLOCK", "REX_SERVER", "REX_BIN_DIR", "VIBRA_CHAT"] {
+            if !environment.contains_key(key) {
+                command.env_remove(key);
+            }
         }
         // Only async-signal-safe syscalls run after fork. std::process handles
         // dup2 and closes its inherited pipe ends before this closure.

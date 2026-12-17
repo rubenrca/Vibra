@@ -5,63 +5,12 @@ use crate::ui::markdown::{markdown, safe_link};
 /// Reading width of the conversation.
 const PROSE_WIDTH: f32 = 800.0;
 /// Space between the detail card's edge and its content.
-const DETAIL_INSET: f32 = 24.0;
+const DETAIL_INSET: f32 = 18.0;
 
 impl WorkspaceView {
     pub(super) fn inbox_detail_panel(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(item) = self.selected_work_item() else {
-            let pulls = self.settings.inbox.tab == RepositoryTab::PullRequests;
-            return div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .justify_center()
-                .gap(px(6.0))
-                .child(
-                    div()
-                        .mb(px(6.0))
-                        .size(px(44.0))
-                        .rounded(px(12.0))
-                        .border_1()
-                        .border_color(foreground(0.07))
-                        .bg(foreground(0.04))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            svg()
-                                .path(if pulls {
-                                    "chrome-icons/git-pull-request.svg"
-                                } else {
-                                    "chrome-icons/issue-open.svg"
-                                })
-                                .size(px(20.0))
-                                .text_color(colors().muted),
-                        ),
-                )
-                .child(
-                    div()
-                        .text_size(px(13.5))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(colors().foreground)
-                        .child(if pulls {
-                            "Select a pull request"
-                        } else {
-                            "Select an issue"
-                        }),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(colors().subtle)
-                        .child(if pulls {
-                            "Its conversation, files, commits, and checks open here."
-                        } else {
-                            "Its conversation opens here."
-                        }),
-                )
-                .into_any_element();
+            return div().into_any_element();
         };
         let state = self.work_inbox.details.get(&item.url);
         let pull = item.kind == WorkKind::PullRequest;
@@ -74,8 +23,8 @@ impl WorkspaceView {
             .flex_none()
             .min_w(px(0.0))
             .px(px(DETAIL_INSET))
-            .pt(px(18.0))
-            .pb(px(if pull { 8.0 } else { 16.0 }))
+            .pt(px(14.0))
+            .pb(px(if pull { 0.0 } else { 14.0 }))
             .flex()
             .flex_col()
             .gap(px(10.0))
@@ -84,22 +33,53 @@ impl WorkspaceView {
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_start()
-                    .gap_3()
+                    .gap(px(6.0))
                     .child(
                         div()
                             .flex_1()
-                            .min_w(px(240.0))
+                            .min_w(px(0.0))
                             .pt(px(2.0))
-                            .text_size(px(18.0))
-                            .line_height(px(25.0))
+                            .text_size(px(16.0))
+                            .line_height(px(22.0))
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(colors().foreground)
                             .child(item.title.clone()),
                     )
-                    .child(self.inbox_header_actions(item, state, cx)),
+                    .child({
+                        let url = item.url.clone();
+                        icon_button(
+                            "inbox-external",
+                            "chrome-icons/open-external.svg",
+                            "Open on GitHub · O",
+                        )
+                        .on_click(move |_, _, cx| cx.open_url(&url))
+                    })
+                    .child(
+                        icon_button(
+                            "inbox-more",
+                            "chrome-icons/ellipsis.svg",
+                            if self.work_inbox.show_item_actions {
+                                "Hide actions"
+                            } else {
+                                "More actions"
+                            },
+                        )
+                        .debug_selector(|| "inbox-more".into())
+                        .when(self.work_inbox.show_item_actions, |button| {
+                            button.bg(card_selected())
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.dismiss_inbox_menu();
+                            this.work_inbox.show_item_actions = !this.work_inbox.show_item_actions;
+                            this.work_inbox.comment_editing = false;
+                            cx.notify();
+                        })),
+                    ),
             )
+            .when(self.work_inbox.show_item_actions, |bar| {
+                bar.child(self.inbox_header_actions(item, state, cx))
+            })
             .child(self.inbox_meta_row(item, state, cx));
         if let Some(feedback) = self.inbox_local_feedback(&item.url) {
             header = header.child(feedback);
@@ -172,7 +152,6 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let pull = item.kind == WorkKind::PullRequest;
-        let url = item.url.clone();
         let summary = state.and_then(|state| state.summary.data.as_ref());
         let actions = super::merge::available_pr_actions(item, summary);
         div()
@@ -197,37 +176,18 @@ impl WorkspaceView {
                         cx.listener(|this, _, window, cx| this.open_inbox_discussion(window, cx)),
                     ),
             )
-            .child(
-                icon_button(
-                    "inbox-external",
-                    "chrome-icons/open-external.svg",
-                    "Open on GitHub (O)",
-                )
-                .on_click(move |_, _, cx| cx.open_url(&url)),
-            )
             .when(pull && !actions.is_empty(), |row| {
-                let open = item.status == WorkStatus::Open;
-                let ready = item.pull_step() == Some(PullStep::ReadyToMerge);
                 row.child(
-                    header_button(
-                        "inbox-pr-actions",
-                        None,
-                        if open { "Merge" } else { "Actions" },
-                        open && ready,
-                    )
-                    .child(
-                        svg()
-                            .path("chrome-icons/chevron-down.svg")
-                            .size(px(12.0))
-                            .text_color(if open && ready {
-                                colors().background
-                            } else {
-                                colors().subtle
-                            }),
-                    )
-                    .on_click(cx.listener(|this, event, _, cx| {
-                        this.open_inbox_menu(InboxMenu::PrActions, event, cx)
-                    })),
+                    header_button("inbox-pr-actions", None, "PR actions", false)
+                        .child(
+                            svg()
+                                .path("chrome-icons/chevron-down.svg")
+                                .size(px(12.0))
+                                .text_color(colors().subtle),
+                        )
+                        .on_click(cx.listener(|this, event, _, cx| {
+                            this.open_inbox_menu(InboxMenu::PrActions, event, cx)
+                        })),
                 )
             })
     }
@@ -271,7 +231,7 @@ impl WorkspaceView {
                     .h(px(22.0))
                     .pl(px(7.0))
                     .pr(px(9.0))
-                    .rounded_full()
+                    .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
                     .flex()
                     .items_center()
                     .gap(px(5.0))
@@ -315,7 +275,13 @@ impl WorkspaceView {
                                 .text_color(colors().subtle),
                         )
                     })
-                    .child(self.inbox_branch_pill(item, cx))
+                    .map(|row| {
+                        if self.work_inbox.show_item_actions {
+                            row.child(self.inbox_branch_pill(item, cx))
+                        } else {
+                            row.child(branch_chip(pull.head_ref.clone()))
+                        }
+                    })
             })
             .child(dot())
             .child(
@@ -377,22 +343,55 @@ impl WorkspaceView {
                 .map(|commits| commits.total),
             _ => None,
         };
+        // The counts load independently. Reserve their room up front so
+        // loading a diff or a check cannot move the next click target.
+        let mut available = self.center_content_width();
+        if !self.compact_inbox() {
+            available -= self.inbox_list_width() + PANEL_GAP;
+        }
+        let show_counts = available >= 440.0;
+        let widths = if show_counts {
+            [108., 84., 112., 84.]
+        } else {
+            [108., 52., 76., 84.]
+        };
         div()
             .h(px(36.0))
             .flex()
             .items_center()
             .gap(px(4.0))
-            .children(DetailTab::ALL.into_iter().map(|tab| {
+            .children(DetailTab::ALL.into_iter().enumerate().map(|(index, tab)| {
                 let selected = self.work_inbox.detail_tab == tab;
                 let label = tab.label();
-                page_tab(
-                    SharedString::from(format!("inbox-detail-{label}")),
+                let total = count(tab).filter(|n| *n > 0);
+                let hint = match total {
+                    Some(n) => format!("{label} ({n}) · {}", index + 1),
+                    None => format!("{label} · {}", index + 1),
+                };
+                crate::ui::tab_style::lifted_tab(
+                    div().id(SharedString::from(format!("inbox-detail-{label}"))),
                     selected,
+                    colors().terminal,
+                    26.0,
                 )
+                .debug_selector(move || format!("inbox-detail-{label}"))
+                .w(px(widths[index]))
+                .flex_none()
+                .justify_center()
+                .gap(px(5.0))
+                .text_size(px(12.5))
+                .font_weight(gpui::FontWeight::MEDIUM)
+                .cursor_pointer()
+                .tooltip(move |_, cx| sidebar_tooltip(hint.clone(), cx))
                 .on_click(cx.listener(move |this, _, _, cx| this.select_inbox_detail_tab(tab, cx)))
                 .child(label)
-                .when_some(count(tab).filter(|count| *count > 0), |tab, count| {
-                    tab.child(count_badge(count, selected))
+                .when_some(total.filter(|_| show_counts), |tab, count| {
+                    let short = if count > 999 {
+                        "999+".to_owned()
+                    } else {
+                        count.to_string()
+                    };
+                    tab.child(count_badge(short, selected))
                 })
                 .when(tab == DetailTab::Checks, |tab| {
                     tab.when_some(checks.filter(|checks| !checks.is_empty()), |tab, checks| {
@@ -415,7 +414,9 @@ impl WorkspaceView {
         if let Some(error) = state.and_then(|state| state.summary.error.as_ref()) {
             content = content.child(message(error, true));
         }
-        if let Some(merge) = self.inbox_merge_box(item, state, cx) {
+        if self.work_inbox.show_item_actions
+            && let Some(merge) = self.inbox_merge_box(item, state, cx)
+        {
             content = content.child(merge);
         }
         let body = detail
@@ -452,7 +453,7 @@ impl WorkspaceView {
                                 .text_color(colors().foreground)
                                 .child("Comments"),
                         )
-                        .child(count_badge(detail.comments.len(), false)),
+                        .child(count_badge(detail.comments.len().to_string(), false)),
                 );
             }
             for comment in &detail.comments {
@@ -466,7 +467,12 @@ impl WorkspaceView {
             }
         }
         content
-            .child(self.inbox_comment_composer(state, cx))
+            .when(
+                self.work_inbox.show_item_actions
+                    || self.work_inbox.comment_editing
+                    || state.is_some_and(|state| !state.draft.is_empty() || state.reply.is_some()),
+                |body| body.child(self.inbox_comment_composer(state, cx)),
+            )
             .into_any_element()
     }
 

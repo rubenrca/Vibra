@@ -1,4 +1,4 @@
-//! Bottom status bar: subscription usage, project branch, and Keep Awake.
+//! Project branch and Keep Awake controls.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -6,65 +6,16 @@ use std::time::Duration;
 use gpui::{AnyElement, Context, Div, Timer, div, prelude::*, px, svg};
 
 use crate::ports::git::GitBranchSummary;
-use crate::ui::theme::colors;
+use crate::ui::theme::{colors, frame_surface};
 
 use super::{RightSidebarMode, WorkspaceView, sidebar_tooltip};
 
 const STATUS_POLL: Duration = Duration::from_secs(4);
-pub(super) const STATUS_BAR_HEIGHT: f32 = 30.0;
+const STATUS_BAR_HEIGHT: f32 = 36.0;
 
-/// Which status items a strip holds. The usage group sits at the foot of the
-/// left sidebar, the branch and Keep Awake at the foot of the right one, so
-/// the cards between them reach the bottom of the window. Keep Awake belongs
-/// to the right sidebar and hides with it. Only with the left sidebar hidden
-/// does usage take a strip under the cards, joined by the branch when the
-/// right sidebar is hidden too, except beside Repository or Activity.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct StatusItems {
-    pub(super) usage: bool,
-    pub(super) branch: bool,
-    pub(super) keep_awake: bool,
-}
-
-impl StatusItems {
-    pub(super) fn any(self) -> bool {
-        self.usage || self.branch || self.keep_awake
-    }
-}
-
-/// Where the status items go given which sidebars are on screen: the left
-/// sidebar's foot, the right sidebar's foot, and the strip under the cards.
-/// Without `controls` (Repository, Activity), the strip leaves the branch out.
-pub(super) fn status_layout(left: bool, right: bool, controls: bool) -> [StatusItems; 3] {
-    let none = StatusItems {
-        usage: false,
-        branch: false,
-        keep_awake: false,
-    };
-    let left_foot = StatusItems {
-        usage: true,
-        branch: false,
-        keep_awake: false,
-    };
-    let right_foot = StatusItems {
-        usage: false,
-        branch: true,
-        keep_awake: true,
-    };
-    let strip = StatusItems {
-        usage: !left,
-        branch: controls && !left && !right,
-        keep_awake: false,
-    };
-    [
-        if left { left_foot } else { none },
-        if right { right_foot } else { none },
-        strip,
-    ]
-}
 /// Status items stay flat: hovering one lights its icon and label, never a
 /// box, so nothing solid sits against the window's rounder bottom corners.
-pub(super) const STATUS_ITEM_HEIGHT: f32 = 22.0;
+const STATUS_ITEM_HEIGHT: f32 = 22.0;
 
 impl WorkspaceView {
     fn toggle_keep_awake(&mut self, cx: &mut Context<Self>) {
@@ -99,7 +50,7 @@ impl WorkspaceView {
                         .retain(|root, _| roots.contains(root));
                     this.project_branches.retain(|root, _| roots.contains(root));
                     if !this.settings.left_sidebar_visible {
-                        roots.clear();
+                        roots.retain(|root| Some(root) == target.as_ref());
                     }
                     (target, roots, this.git_port.clone())
                 }) else {
@@ -181,61 +132,82 @@ impl WorkspaceView {
             .map(|(_, summary)| summary)
     }
 
-    /// A strip of status items on the frame, at the foot of a sidebar or,
-    /// when the left sidebar is hidden, under the cards.
-    pub(super) fn status_row(&self, items: StatusItems, cx: &mut Context<Self>) -> AnyElement {
-        let StatusItems {
-            usage,
-            branch,
-            keep_awake,
-        } = items;
-        let controls = div()
+    /// The workspace has exactly one footer. Its bounds never depend on the
+    /// visibility, width, scroll offset or transition of either side panel.
+    pub(super) fn workspace_footer(&self, cx: &mut Context<Self>) -> AnyElement {
+        let status = div()
+            .min_w(px(0.0))
             .flex_1()
             .flex()
             .items_center()
             .justify_end()
             .gap(px(2.0));
-        let controls = self.status_controls(controls, branch, keep_awake, cx);
         div()
+            .debug_selector(|| "workspace-footer".into())
             .h(px(STATUS_BAR_HEIGHT))
             .w_full()
             .flex_none()
             .flex()
             .items_center()
-            .px(px(6.0))
-            .gap(px(2.0))
-            // No fill: the frame behind the columns already carries the tint.
-            .text_size(px(11.0))
+            .bg(frame_surface())
+            .px(px(10.0))
+            .gap(px(16.0))
+            .text_size(px(11.5))
             .text_color(colors().muted)
-            // Usage sits in the middle of the strip: the halves either side
-            // share what is left, so the controls only push it aside when
-            // they need the room.
-            .when(usage, |row| {
-                // The hover card and modal stay within this strip's sides.
-                row.relative()
-                    .child(super::measure_bounds(self.usage.strip_bounds.clone()))
-                    .child(div().flex_1())
-                    .child(self.usage_tracker(cx))
+            .child(
+                super::titlebar::titlebar_button("nav-settings", true)
+                    .debug_selector(|| "nav-settings".into())
+                    .tooltip(|_, cx| sidebar_tooltip("Settings · ⌘,", cx))
+                    .on_click(cx.listener(|this, _, window, cx| this.open_settings(window, cx)))
+                    .child(super::titlebar::titlebar_icon("chrome-icons/settings.svg")),
+            )
+            .when_some(self.snapshot.selected_project(), |bar, project| {
+                let root = self.project_root();
+                bar.child(
+                    div()
+                        .id("footer-folder")
+                        .group("footer-folder")
+                        .debug_selector(|| "footer-folder".into())
+                        .h(px(24.0))
+                        .min_w(px(0.0))
+                        .max_w(gpui::relative(0.4))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .cursor_pointer()
+                        .hover(|item| item.text_color(colors().foreground))
+                        .tooltip(move |_, cx| {
+                            sidebar_tooltip(format!("{} · Open Files", root.display()), cx)
+                        })
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            this.set_right_sidebar_mode(RightSidebarMode::Files, cx);
+                            this.focus_selected_terminal(window, cx);
+                        }))
+                        .child(
+                            svg()
+                                .path("chrome-icons/folder.svg")
+                                .size(px(14.0))
+                                .flex_none()
+                                .text_color(colors().muted)
+                                .group_hover("footer-folder", |i| {
+                                    i.text_color(colors().foreground)
+                                }),
+                        )
+                        .child(div().min_w(px(0.0)).truncate().child(project.name.clone())),
+                )
             })
-            .child(controls)
+            .child(self.status_controls(status, cx))
             .into_any_element()
     }
 
-    /// The branch, which opens Changes, and the Keep Awake toggle, each when
-    /// asked for, added to `row` at the strip's end.
-    fn status_controls(
-        &self,
-        row: Div,
-        branch: bool,
-        show_keep_awake: bool,
-        cx: &mut Context<Self>,
-    ) -> Div {
+    fn status_controls(&self, row: Div, cx: &mut Context<Self>) -> Div {
         let keep_awake = self.keep_awake.is_enabled();
         // GPUI allows a single hover style per element, so styled items start from `base`.
         // Each item is its own hover group, which its icon follows.
         let base = |id: &'static str| {
             div()
                 .id(id)
+                .debug_selector(move || id.into())
                 .group(id)
                 .h(px(STATUS_ITEM_HEIGHT))
                 .px(px(7.0))
@@ -263,11 +235,20 @@ impl WorkspaceView {
                 .bg(colors().border_subtle)
         };
 
-        let summary = self.current_branch_summary().filter(|_| branch);
+        let summary = self.current_branch_summary();
+        let changes = self
+            .snapshot
+            .selected_project_id
+            .and_then(|id| self.project_diff_stats(id))
+            .filter(|stats| stats.additions > 0 || stats.deletions > 0);
         row.when_some(summary, |bar, summary| {
             bar.child(
                 item("status-branch")
-                    .tooltip(|_, cx| sidebar_tooltip("Open Changes", cx))
+                    .min_w(px(0.0))
+                    .tooltip({
+                        let branch = summary.branch.clone();
+                        move |_, cx| sidebar_tooltip(format!("{branch} · Open Changes"), cx)
+                    })
                     .on_click(cx.listener(|this, _, window, cx| {
                         this.set_right_sidebar_mode(RightSidebarMode::Diff, cx);
                         this.focus_selected_terminal(window, cx);
@@ -277,8 +258,27 @@ impl WorkspaceView {
                             icon.text_color(colors().foreground)
                         }),
                     )
-                    .child(summary.branch.clone())
-                    .when(summary.dirty, |item| item.child(dot(colors().warning)))
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(summary.branch.clone()),
+                    )
+                    .when_some(changes, |item, stats| {
+                        item.child(
+                            div()
+                                .text_color(colors().success)
+                                .child(format!("+{}", stats.additions)),
+                        )
+                        .child(
+                            div()
+                                .text_color(colors().danger)
+                                .child(format!("−{}", stats.deletions)),
+                        )
+                    })
+                    .when(summary.dirty && changes.is_none(), |item| {
+                        item.child(dot(colors().warning))
+                    })
                     .when(summary.ahead > 0, |item| {
                         item.child(format!("↑{}", summary.ahead))
                     })
@@ -286,74 +286,39 @@ impl WorkspaceView {
                         item.child(format!("↓{}", summary.behind))
                     }),
             )
-            .when(show_keep_awake, |bar| bar.child(divider()))
+            .child(divider())
         })
-        .when(show_keep_awake, |row| {
-            row.child(
-                base("status-keep-awake")
-                    .map(|item| {
-                        if keep_awake {
-                            // The accent alone marks it as running: a filled pill
-                            // here would sit right in the window's rounded corner.
-                            let accent = colors().accent;
-                            item.text_color(accent)
-                                .child(icon("chrome-icons/coffee-steam.svg").text_color(accent))
-                                .child("Awake")
-                        } else {
-                            item.px(px(5.0)).child(
-                                icon("chrome-icons/coffee.svg")
-                                    .group_hover("status-keep-awake", |icon| {
-                                        icon.text_color(colors().foreground)
-                                    }),
-                            )
-                        }
-                    })
-                    .tooltip(move |_, cx| {
-                        sidebar_tooltip(
-                            if keep_awake {
-                                "Keep Awake is on · Click to allow sleep"
-                            } else {
-                                "Keep Awake · Prevent your Mac from sleeping"
-                            },
-                            cx,
+        .child(
+            base("status-keep-awake")
+                .flex_none()
+                .map(|item| {
+                    if keep_awake {
+                        // The accent alone marks it as running: a filled pill
+                        // here would sit right in the window's rounded corner.
+                        let accent = colors().accent;
+                        item.text_color(accent)
+                            .child(icon("chrome-icons/coffee-steam.svg").text_color(accent))
+                            .child("Awake")
+                    } else {
+                        item.px(px(5.0)).child(
+                            icon("chrome-icons/coffee.svg")
+                                .group_hover("status-keep-awake", |icon| {
+                                    icon.text_color(colors().foreground)
+                                }),
                         )
-                    })
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_keep_awake(cx))),
-            )
-        })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn status_items_reach_the_strip_only_without_a_left_sidebar() {
-        let [left, right, strip] = status_layout(true, true, true);
-        assert!(left.usage && !left.keep_awake && !left.branch);
-        assert!(right.branch && right.keep_awake);
-        assert!(!strip.any(), "the cards reach the bottom");
-
-        // A space with its right sidebar closed: Keep Awake goes with it.
-        let [left, right, strip] = status_layout(true, false, true);
-        assert!(left.usage && !left.keep_awake && !left.branch);
-        assert!(!right.any());
-        assert!(!strip.any(), "the cards still reach the bottom");
-
-        let [_, right, strip] = status_layout(false, true, true);
-        assert!(right.branch && right.keep_awake);
-        assert!(strip.usage && !strip.keep_awake);
-
-        let [left, right, strip] = status_layout(false, false, true);
-        assert!(!left.any() && !right.any());
-        assert!(strip.usage && strip.branch && !strip.keep_awake);
-
-        // Repository leaves the branch out altogether.
-        let [left, _, strip] = status_layout(true, false, false);
-        assert!(left.usage && !left.keep_awake);
-        assert!(!strip.any());
-        let [_, _, strip] = status_layout(false, false, false);
-        assert!(strip.usage && !strip.branch && !strip.keep_awake);
+                    }
+                })
+                .tooltip(move |_, cx| {
+                    sidebar_tooltip(
+                        if keep_awake {
+                            "Keep Awake is on · Click to allow sleep"
+                        } else {
+                            "Keep Awake · Prevent your Mac from sleeping"
+                        },
+                        cx,
+                    )
+                })
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_keep_awake(cx))),
+        )
     }
 }

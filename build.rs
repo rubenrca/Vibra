@@ -12,7 +12,8 @@ fn main() {
     println!("cargo:rerun-if-changed=native/window_bridge.h");
     println!("cargo:rerun-if-changed=native/editor_bridge.m");
     println!("cargo:rerun-if-changed=native/editor_bridge.h");
-    println!("cargo:rerun-if-changed=native/usage_bridge.m");
+    println!("cargo:rerun-if-changed=native/visualize_bridge.m");
+    println!("cargo:rerun-if-changed=native/visualize_bridge.h");
     println!("cargo:rerun-if-changed=native/keep_awake_bridge.c");
     println!("cargo:rerun-if-changed=native/keep_awake_bridge.h");
     println!("cargo:rerun-if-env-changed=VIBRA_SPARKLE_FRAMEWORK");
@@ -54,15 +55,14 @@ fn main() {
         "vibra_editor_bridge",
         &["-fobjc-exceptions"],
     );
-    println!("cargo:rustc-link-lib=framework=Foundation");
     compile_objc(
         &manifest_dir,
-        "native/usage_bridge.m",
-        "vibra_usage_bridge",
-        &[],
+        "native/visualize_bridge.m",
+        "vibra_visualize_bridge",
+        &["-fobjc-exceptions", "-fblocks"],
     );
-    println!("cargo:rustc-link-lib=framework=Security");
-    println!("cargo:rustc-link-lib=framework=LocalAuthentication");
+    println!("cargo:rustc-link-lib=framework=WebKit");
+    println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=AppKit");
     println!("cargo:rustc-link-lib=framework=UserNotifications");
     if let Some(framework_dir) = sparkle_framework {

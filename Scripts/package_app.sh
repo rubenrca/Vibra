@@ -241,6 +241,8 @@ done
 
 rm -rf "$app_dir"
 mkdir -p "$macos_dir" "$resources_dir" "$frameworks_dir"
+mkdir -p "$resources_dir/ShellIntegration/zsh"
+cp "$repo_root/Resources/ShellIntegration/zsh/.zshenv" "$resources_dir/ShellIntegration/zsh/.zshenv"
 mkdir -p "$resources_dir/Licenses"
 cp "$repo_root/Resources/Licenses/Ghostty-MIT.txt" "$resources_dir/Licenses/Ghostty-MIT.txt"
 

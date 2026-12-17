@@ -1,9 +1,8 @@
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 
-use gpui::{Context, FocusHandle, SharedString, px};
+use gpui::{Context, FocusHandle, SharedString};
 
 use crate::domain::workspace::{PaneSplitDirection, WorkspaceSnapshot};
 use crate::infrastructure::automation::upgrade_outdated_agent_hooks;
@@ -77,7 +76,15 @@ impl WorkspaceView {
         let mut snapshot_changed = consolidated || relocated || followed;
         if first_launch {
             let project = snapshot.add_project(&launch_directory);
-            snapshot.open_tab_in_project(project, true);
+            if settings.new_session_mode == crate::domain::chat::NewSessionMode::Chat {
+                snapshot.open_chat_in_directory(
+                    project,
+                    launch_directory.to_string_lossy().into_owned(),
+                    settings.chat_agent,
+                );
+            } else {
+                snapshot.open_tab_in_project(project, true);
+            }
             snapshot_changed = true;
         }
         if snapshot_changed
@@ -164,15 +171,6 @@ impl WorkspaceView {
                             this.snapshot.selected_session().map(|session| session.id);
                         cx.notify();
                     }
-                }
-                DiffViewEvent::RunInTerminal { title, command } => {
-                    if let Some(project_id) = this.snapshot.selected_project_id
-                        && let Err(reason) =
-                            this.run_in_new_tab(project_id, title, command, true, cx)
-                    {
-                        this.persistence_error = Some(reason.into());
-                    }
-                    cx.notify();
                 }
                 // The workspace review has no remote "Viewed" marks.
                 DiffViewEvent::ToggleViewed { .. } => {}
@@ -268,13 +266,14 @@ impl WorkspaceView {
             project_diff_stats: HashMap::new(),
             project_branches: HashMap::new(),
             _status_task: None,
-            usage: usage::UsageState::default(),
             keep_awake: KeepAwake::default(),
             keep_awake_error: None,
             diff_view,
             diff_file_index,
             _diff_subscription: diff_subscription,
             pending_focus_session: None,
+            chats: HashMap::new(),
+            chat_catalog: Default::default(),
             terminals: HashMap::new(),
             terminal_subscriptions: HashMap::new(),
             pending_review_pastes: HashMap::new(),
@@ -312,6 +311,8 @@ impl WorkspaceView {
             agent_hook_error,
             window_is_active: true,
             focus_handle,
+            sidebar_layout: Default::default(),
+            viewport_width: settings.window_width,
             left_sidebar_progress: if settings.left_sidebar_visible {
                 1.0
             } else {
@@ -324,7 +325,7 @@ impl WorkspaceView {
             pane_drop_preview: None,
             tab_strip_drop: None,
             tab_motion: SlotMotion::default(),
-            tab_width: Rc::new(Cell::new(px(0.0))),
+            tab_scroll: Default::default(),
             tab_fronts: Default::default(),
             tab_front_motions: Cell::new(0),
             project_motion: RefCell::new([SlotMotion::default(), SlotMotion::default()]),
@@ -394,14 +395,6 @@ impl WorkspaceView {
         if settings.agent_notifications {
             crate::infrastructure::notifications::request_authorization();
         }
-        // The IDE button shows the remembered IDE's icon from the first frame.
-        if let Some(editor) = settings
-            .preferred_editor
-            .as_deref()
-            .and_then(crate::infrastructure::editor::supported_editor)
-        {
-            view.load_editor_icon(editor.bundle_identifier);
-        }
         // System appearance is refined on first paint via observe_window_appearance.
         view.apply_theme_preference(true, cx);
         view.reconcile_terminal_views(cx);
@@ -410,7 +403,6 @@ impl WorkspaceView {
         view.sync_git_panel_visibility(cx);
         view.start_status_poll(cx);
         view.start_agent_clock(cx);
-        view.start_usage_poll(cx);
         view.start_inbox_poll(cx);
         view
     }

@@ -311,20 +311,6 @@ fn git_write_command(root: &Path) -> Command {
     command
 }
 
-pub(super) fn index_is_clean(root: &Path) -> bool {
-    run_git(
-        root,
-        [
-            "diff",
-            "--cached",
-            "--quiet",
-            "--no-ext-diff",
-            "--no-textconv",
-        ],
-    )
-    .is_ok_and(|output| output.status.success())
-}
-
 pub(super) fn run_git_write(root: &Path, arguments: &[&str], operation: &str) -> Result<Output> {
     let mut command = git_write_command(root);
     command.args(arguments);

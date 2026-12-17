@@ -51,7 +51,7 @@ impl WorkspaceView {
                         .text_color(colors().foreground)
                         .child("Commits"),
                 )
-                .child(count_badge(commits.total, false))
+                .child(count_badge(commits.total.to_string(), false))
                 .when_some(new_from, |row, from| {
                     let count = commits.commits.len().saturating_sub(from);
                     row.when(count > 0, |row| {
@@ -153,7 +153,7 @@ impl WorkspaceView {
                                         .flex_none()
                                         .h(px(18.0))
                                         .px(px(6.0))
-                                        .rounded_full()
+                                        .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
                                         .flex()
                                         .items_center()
                                         .bg(tinted(colors().accent, 0.14))

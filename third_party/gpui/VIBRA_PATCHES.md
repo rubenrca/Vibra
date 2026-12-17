@@ -40,6 +40,15 @@ laid out at min-content, the 0px layout of its text came back as the text's
 max-content size, so the flex base size was 0 and a short label (a space name on
 an agent card) was painted a letter per line.
 
+## Final width of wrapping text
+
+Taffy can reuse a cached layout after a narrower measurement. The last set
+of shaped lines can then belong to the min-content pass even when the final
+bounds are wide. In `src/elements/text.rs`, prepaint checks the allocated
+width and reshapes stale wrapping layouts before painting and hit testing.
+It leaves truncation and non-wrapping text alone. Chat bubbles and Markdown
+lists reproduce the problem when the workspace or a split changes width.
+
 ## Uniform list bottom padding
 
 In `src/elements/uniform_list.rs`, the last rendered item index counts the
@@ -47,6 +56,18 @@ list's bottom padding, as the first already counts its top padding. Upstream
 stopped rendering at the padded bounds, so while scrolling, rows left a blank
 band in the bottom padding although the content mask covers it. Vibra pads the
 Changes graph so its last commit scrolls clear of the fade at the list's foot.
+
+## Test frame selectors
+
+In `src/window.rs`, `Frame::clear` now clears the test-only `debug_bounds` map
+when GPUI reuses a frame. Otherwise a query can still find a loading indicator
+after streaming ends. This change is compiled only with test support.
+
+## Image paste
+
+The optional `App::read_image_from_clipboard` path requests an image even
+when macOS also provides its source URL as text. It checks the byte limit
+before copying the data. Regular paste and OSC 52 retain their text preference.
 
 ## Vendored footprint
 

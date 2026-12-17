@@ -6,11 +6,12 @@ La sección Repository reúne el historial de commits del proyecto y sus pull re
 
 | Área | Vibra |
 | --- | --- |
-| Estructura | La sección se llama Repository. Una barra con las pestañas History / Pull requests / Issues; en las dos últimas, lista inicial de 280 px (240–420) con búsqueda, filtros y refresco arriba, y detalle con cabecera fija y contenido desplazable. History ocupa todo el ancho: grafo de todas las ramas o solo de la actual, con el PR de cada commit y su diff debajo. |
+| Estructura | **History**, **Pull requests** e **Issues** comparten una cabecera fija. History muestra el grafo de todas las ramas o la actual y permite abrir un commit, ver sus archivos y saltar a su PR. Desde **Changes**, **History** abre el historial del proyecto y, si hay una PR para la rama, su número abre el detalle. |
+| Ancho | La lista de PRs e issues empieza en 280 puntos. El divisor permite ajustar el ancho entre 240 y 440 según el espacio disponible. El doble clic restablece 280. Al estrechar la ventana, la selección se abre en una sola columna. La flecha o Esc vuelve a la lista. Al ampliar la ventana, se recupera el ancho elegido. |
 | Lista | Dos líneas: estado, título y fecha relativa; número, lo que espera el PR (checks, cambios pedidos, conflictos, review, listo para merge) o las etiquetas del issue, tamaño, checkout local y sesión de agente. Grupos por relación con el usuario, primera tarea visible seleccionada y filtrado inmediato. |
 | Filtros | Al entrar desde un proyecto, GitHub muestra solo sus tareas; All projects amplía la selección. Open y Draft son los estados predeterminados, incluidos los ajustes antiguos sin selección explícita. Closed/Merged se activan manualmente, y All statuses incluye todos. Asignación, hoy/7 días/30 días y proyectos locales; Reset filters vuelve al proyecto activo y estados predeterminados. “Hoy” usa medianoche local. |
 | GitHub | Todos los remotos de los proyectos, incluidos forks/upstream. Asignación dentro de esos repositorios; cuota independiente de 100 issues y 100 PRs por repositorio, consultas con concurrencia acotada y errores parciales visibles. |
-| Detalle | Título con las acciones a la derecha (Send to agent, Ask, GitHub y Merge); una fila con lo que espera, número, autor, base ← rama (menú de acciones locales), fecha y sesiones. Pestañas subrayadas Conversation/Files/Commits/Checks; Conversation usa Markdown con ancho de lectura. |
+| Detalle | La vista inicial prioriza el título, el estado, el autor, las ramas y el enlace a GitHub. **…** muestra las acciones de colaboración y de rama. Las pestañas **Conversation**, **Files**, **Commits** y **Checks** conservan sus posiciones al cargar los contadores. Los atajos 1 a 4 cambian de pestaña. |
 | Conversación | Comentarios de issues y PRs, reviews e hilos de revisión con contexto y respuestas. Borrador separado por tarea, publicación explícita y conservación tras errores. |
 | PR | Conversation/Files/Commits/Checks; Files ocupa todo el ancho y reutiliza el componente de diff de Workspace: resaltado sintáctico, Unified/Split, Wrap, cabeceras fijas, líneas virtualizadas y comentarios de revisión. Comparte preferencias de vista y tamaño de letra. Archivos inicialmente plegados; selector Hunks/Full file y controles para expandir/colapsar. Los comentarios preparan un borrador para el agente. Checks tiene resumen, filtros Needs attention/All checks y grupos con estado, workflow y duración cuando están disponibles; links y logs de Actions bajo demanda. Fix prepara contexto con check, rama y head. |
 | Acciones | Merge/squash/rebase/draft/ready/close/reopen, con confirmación del PR concreto. El merge conserva el head mostrado al preparar la confirmación. |
@@ -19,7 +20,7 @@ La sección Repository reúne el historial de commits del proyecto y sus pull re
 
 ## Carga inicial
 
-La lista de GitHub empieza a cargarse en segundo plano al abrir Vibra. La precarga no selecciona tareas, no las marca como leídas ni consulta comentarios/checks hasta abrir la sección.
+Vibra busca remotos de GitHub antes de consultar al proveedor. Cuando los encuentra, precarga la lista en segundo plano. Si el proyecto es solo local, **View history** abre el grafo sin usar las credenciales de GitHub. La precarga no selecciona tareas, no las marca como leídas ni consulta comentarios/checks hasta abrir la sección.
 
 En aperturas posteriores se muestra la última lista completa mientras se consulta al proveedor. La caché está separada por proveedor y ligada a las credenciales locales, los proyectos y los filtros de consulta; no guarda tokens. Cada proveedor conserva como máximo un archivo de 16 MiB, con permisos privados, y las copias de más de siete días se descartan. Una caché inválida no impide consultar la red, y un error de red conserva la lista visible. La primera carga sin caché aún depende del proveedor.
 
@@ -35,6 +36,6 @@ Files muestra los patches que devuelve GitHub (hasta 500 archivos), con aviso pa
 
 ## Comprobaciones
 
-Las pruebas cubren filtros combinados, compatibilidad de preferencias, ámbito de consultas GitHub, parsing de threads, límites y destinos remotos, respuestas obsoletas, conservación de borradores, confirmación ligada al head original, preparación sin ejecución y visibilidad de la terminal de Ask. Las consultas de lista, detalle, revisiones, diff y checks se probaron en lectura contra un repositorio público, sin publicar comentarios ni modificar PRs.
+Las pruebas cubren el cambio de dos columnas a una, el ajuste y restablecimiento del divisor, la estabilidad de las pestañas al recibir datos, filtros combinados, compatibilidad de preferencias, ámbito de consultas GitHub, parsing de threads, límites y destinos remotos, respuestas obsoletas, conservación de borradores, confirmación ligada al head original, preparación sin ejecución y visibilidad de la terminal de Ask. Las consultas de lista, detalle, revisiones, diff y checks se probaron en lectura contra un repositorio público, sin publicar comentarios ni modificar PRs.
 
 La revisión visual manual queda a cargo del usuario, conforme a `AGENTS.md`; no se automatizó un navegador ni se tomaron capturas para validar el diseño.

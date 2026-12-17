@@ -7,27 +7,25 @@ use std::rc::Rc;
 
 use gpui::{
     AnyElement, Bounds, Context, DragMoveEvent, MouseButton, MouseDownEvent, PathPromptOptions,
-    Pixels, Point, PromptLevel, SharedString, Window, div, linear_color_stop, linear_gradient,
-    prelude::*, px, relative, svg,
+    Pixels, Point, PromptLevel, SharedString, Window, div, prelude::*, px,
 };
 use uuid::Uuid;
 
-use crate::domain::agents::{AgentAttention, AgentRuntimeState};
-use crate::ui::agent_marks::agent_status_color;
+use crate::domain::agents::AgentRuntimeState;
 use crate::ui::space_marks::SpaceActivity;
-use crate::ui::theme::{HOVER_LIFT, colors, frame, frame_hover, frame_selected, lift};
+use crate::ui::theme::{colors, frame, frame_hover, frame_selected};
 use crate::{AddProject, GoToProject};
 
-use super::chrome::{sidebar_row_width, yield_to_space_name};
+use super::chrome::sidebar_row_width;
 use super::spaces::space_avatar;
 use super::{
     ContextMenuKind, DragGhost, ProjectDrag, ReorderDrag, ReorderSlot, RightSidebarMode,
-    SIDEBAR_CONTROL_SIZE, SIDEBAR_ROW_RADIUS, ToolTab, WorkspaceSection, WorkspaceView,
-    sidebar_tooltip,
+    SIDEBAR_ROW_RADIUS, ToolTab, WorkspaceSection, WorkspaceView, sidebar_tooltip,
 };
 
 /// A space row and the gap below it.
-const PROJECT_ROW_PITCH: f32 = 34.0;
+const PROJECT_ROW_PITCH: f32 = 36.0;
+const PROJECT_ROW_PADDING: f32 = 10.0;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct ProjectDiffStats {
@@ -110,6 +108,15 @@ impl WorkspaceView {
     /// `⇧⌘O`: a space with a terminal in the chosen folder, or the space
     /// already there.
     pub(super) fn open_folder_space(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.choose_project_folder(None, window, cx);
+    }
+
+    pub(super) fn choose_project_folder(
+        &mut self,
+        draft: Option<Uuid>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let picker = cx.prompt_for_paths(PathPromptOptions {
             files: false,
             directories: true,
@@ -160,10 +167,14 @@ impl WorkspaceView {
                     }
                     None => this.snapshot.add_project(&root),
                 };
-                if this.snapshot.selected_workspace().is_none() {
-                    this.snapshot.open_tab_in_project(id, true);
-                }
                 this.persistence_error = None;
+                if let Some(draft) = draft {
+                    this.move_chat_draft(draft, id, window, cx);
+                    return;
+                }
+                if this.snapshot.selected_workspace().is_none() {
+                    this.new_project_session(id, window, cx);
+                }
                 this.right_sidebar_mode = RightSidebarMode::Files;
                 this.set_right_sidebar_visible(true, true, cx);
                 this.set_left_sidebar_visible(true, true, cx);
@@ -327,32 +338,6 @@ impl WorkspaceView {
         self.show_terminal_tab(window, cx);
     }
 
-    /// The most urgent agent state in a project, as a status color, and how
-    /// many agents are running there.
-    fn project_agent_activity(&self, project_id: Uuid) -> Option<(gpui::Rgba, usize)> {
-        let project = self
-            .snapshot
-            .projects
-            .iter()
-            .find(|project| project.id == project_id)?;
-        let presences: Vec<_> = project
-            .terminal_sessions()
-            .filter_map(|session| self.resolved_agent_presence(session.id))
-            .filter(|presence| presence.state != AgentRuntimeState::Idle)
-            .collect();
-        // Permission beats waiting, which beats working.
-        let urgent =
-            presences
-                .iter()
-                .max_by_key(|presence| match (presence.state, presence.attention) {
-                    (AgentRuntimeState::Waiting, Some(AgentAttention::Permission)) => 2,
-                    (AgentRuntimeState::Waiting, _) => 1,
-                    _ => 0,
-                })?;
-        let color = agent_status_color(Some(urgent.state), urgent.attention)?;
-        Some((color, presences.len()))
-    }
-
     /// What the space's agents are doing, the most urgent first, for its mark.
     pub(super) fn space_activity(&self, project_id: Uuid) -> SpaceActivity {
         let Some(project) = self.snapshot.project(project_id) else {
@@ -377,22 +362,17 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let row_width = sidebar_row_width(self.left_sidebar_width());
-        let controls_width = SIDEBAR_CONTROL_SIZE;
         // Repository and Activity open as tabs of the selected space, so the
         // space stays lit while they are in front; only Settings leaves it.
         let selected = self.snapshot.selected_project_id == Some(id)
             && (self.workspace_section == WorkspaceSection::Workspace
                 || ToolTab::of(self.workspace_section).is_some());
-        let project_padding = 6.0;
-        let diff_stats = self
-            .project_diff_stats(id)
-            .filter(|stats| stats.additions > 0 || stats.deletions > 0);
-        // The fade under the row's controls matches the row's own fill.
-        let hover_background = lift(frame(), if selected { 1.0 } else { HOVER_LIFT });
-        let branch = self.project_branch(id);
-        let fade_controls = diff_stats.is_some() || branch.is_some();
-        let activity = self.project_agent_activity(id);
-        let space_activity = self.space_activity(id);
+        let project_padding = PROJECT_ROW_PADDING;
+        let path = self
+            .snapshot
+            .project(id)
+            .and_then(|project| project.directory())
+            .map(str::to_owned);
         let drag = ProjectDrag { project_id: id };
         let row_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         let ghost = {
@@ -408,20 +388,18 @@ impl WorkspaceView {
             .relative()
             .w(px(row_width))
             .mb(px(2.0))
-            .min_h(px(32.0))
-            .py(px(7.0))
+            .h(px(PROJECT_ROW_PITCH - 2.0))
+            .flex_none()
             .pl(px(project_padding))
             .pr(px(project_padding))
             .rounded(px(SIDEBAR_ROW_RADIUS))
             .flex()
             .items_center()
-            .gap(px(10.0))
-            .when(selected, |row| row.bg(frame_selected()))
-            .hover(
-                move |row| {
-                    if selected { row } else { row.bg(frame_hover()) }
-                },
-            )
+            .gap(px(9.0))
+            .when(selected, |row| {
+                self.reveal_sidebar_selection(row.bg(frame_selected()), cx)
+            })
+            .hover(move |row| if selected { row } else { row.bg(frame_hover()) })
             .cursor_move()
             .on_mouse_down(
                 MouseButton::Left,
@@ -455,164 +433,22 @@ impl WorkspaceView {
                     this.hover_project(source, id, event.bounds, event.event.position, cx);
                 }),
             )
-            .child(space_avatar(&name, space_activity))
-            // The name stays on one line: the branch gives way first, and a
-            // name still wider than the row ends in an ellipsis.
+            .child(space_avatar(&name, SpaceActivity::Quiet))
             .child(
                 div()
                     .debug_selector(move || format!("space-name-{id}"))
                     .flex_grow()
                     .min_w(px(0.0))
                     .truncate()
-                    .text_size(px(13.0))
+                    .text_size(px(14.0))
                     .line_height(px(18.0))
-                    .font_weight(if selected {
-                        gpui::FontWeight::MEDIUM
-                    } else {
-                        gpui::FontWeight::NORMAL
-                    })
-                    .text_color(if selected {
-                        colors().foreground
-                    } else {
-                        colors().muted
-                    })
-                    .group_hover("global-project", |label| {
-                        label.text_color(colors().foreground)
-                    })
+                    .font_weight(gpui::FontWeight::MEDIUM)
+                    .text_color(colors().foreground)
                     .child(name),
             )
-            .when_some(branch, |row, branch| {
-                row.child(
-                    yield_to_space_name(div())
-                        .max_w(relative(0.45))
-                        .text_size(px(12.0))
-                        .text_color(colors().subtle)
-                        .child(branch),
-                )
+            .when_some(path, |row, path| {
+                row.tooltip(move |_, cx| sidebar_tooltip(path.clone(), cx))
             })
-            .child(
-                div()
-                    .min_w(px(controls_width))
-                    .h(px(SIDEBAR_CONTROL_SIZE))
-                    .flex_none()
-                    .relative()
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(8.0))
-                    // Keep activity beside the counts; only replace it when there is no diff.
-                    .when_some(activity, |slot, (dot, count)| {
-                        slot.child(
-                            div()
-                                .min_w(px(controls_width))
-                                .h_full()
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .gap(px(3.0))
-                                .when(diff_stats.is_none(), |activity| {
-                                    activity
-                                        .group_hover("global-project", |style| style.opacity(0.0))
-                                })
-                                .when(count > 1, |slot| {
-                                    slot.child(
-                                        div()
-                                            .text_size(px(10.5))
-                                            .text_color(colors().subtle)
-                                            .child(count.to_string()),
-                                    )
-                                })
-                                .child(div().size(px(7.0)).rounded_full().bg(dot)),
-                        )
-                    })
-                    .when_some(diff_stats, |slot, stats| {
-                        slot.child(
-                            div()
-                                .id(SharedString::from(format!("project-diff-{id}")))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(px(4.0))
-                                .text_size(px(10.5))
-                                .tooltip(move |_, cx| {
-                                    sidebar_tooltip(
-                                        format!(
-                                            "Uncommitted changes: {} lines added, {} lines deleted",
-                                            stats.additions, stats.deletions
-                                        ),
-                                        cx,
-                                    )
-                                })
-                                .when(stats.additions > 0, |counts| {
-                                    counts.child(
-                                        div()
-                                            .text_color(colors().success)
-                                            .child(format!("+{}", stats.additions)),
-                                    )
-                                })
-                                .when(stats.deletions > 0, |counts| {
-                                    counts.child(
-                                        div()
-                                            .text_color(colors().danger)
-                                            .child(format!("−{}", stats.deletions)),
-                                    )
-                                }),
-                        )
-                    })
-                    // Overlay the action so hovering never shifts the name or counts.
-                    .child(
-                        div()
-                            .absolute()
-                            .right(px(-project_padding))
-                            .top(px(-project_padding))
-                            .bottom(px(-project_padding))
-                            .w(px(controls_width + 24.0 + project_padding))
-                            .pr(px(project_padding))
-                            .rounded_r(px(SIDEBAR_ROW_RADIUS))
-                            .flex()
-                            .items_center()
-                            .justify_end()
-                            .opacity(0.0)
-                            .group_hover("global-project", |style| style.opacity(1.0))
-                            .when(fade_controls, |overlay| {
-                                overlay.bg(linear_gradient(
-                                    90.0,
-                                    linear_color_stop(hover_background, 0.0).opacity(0.0),
-                                    linear_color_stop(
-                                        hover_background,
-                                        24.0 / (controls_width + 24.0 + project_padding),
-                                    ),
-                                ))
-                            })
-                            .child(
-                                div()
-                                    .id(SharedString::from(format!("project-new-tab-{id}")))
-                                    .size(px(controls_width))
-                                    .flex_none()
-                                    .tooltip(|_, cx| sidebar_tooltip("New tab · ⌘T", cx))
-                                    .flex()
-                                    .items_center()
-                                    .justify_center()
-                                    .rounded(px(5.0))
-                                    .cursor_pointer()
-                                    .hover(|s| s.bg(frame_hover()))
-                                    .on_mouse_down(MouseButton::Left, |_, _, cx| {
-                                        cx.stop_propagation()
-                                    })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.open_project_tab(id, window, cx);
-                                        cx.stop_propagation();
-                                    }))
-                                    .child(
-                                        svg()
-                                            .path("chrome-icons/plus.svg")
-                                            .size(px(12.0))
-                                            .text_color(colors().muted),
-                                    ),
-                            ),
-                    ),
-            )
             .into_any_element()
     }
 
@@ -760,21 +596,20 @@ impl WorkspaceView {
 /// The row as it looks while selected, without controls that cannot be used mid-drag.
 fn project_drag_ghost(name: String, padding: f32) -> AnyElement {
     div()
-        .min_h(px(32.0))
-        .py(px(7.0))
+        .h(px(PROJECT_ROW_PITCH - 2.0))
         .px(px(padding))
         .rounded(px(SIDEBAR_ROW_RADIUS))
         .flex()
         .items_center()
-        .gap(px(10.0))
+        .gap(px(9.0))
         .bg(frame_selected())
-        .child(space_avatar(&name, SpaceActivity::Idle))
+        .child(space_avatar(&name, SpaceActivity::Quiet))
         .child(
             div()
                 .flex_1()
                 .min_w(px(0.0))
                 .truncate()
-                .text_size(px(13.0))
+                .text_size(px(14.0))
                 .line_height(px(18.0))
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(colors().foreground)

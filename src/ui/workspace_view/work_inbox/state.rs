@@ -259,7 +259,10 @@ impl SourceFeed {
         self.fetched = Some(Instant::now());
         match result {
             Ok(page) => self.apply_page(page),
-            Err(error) => self.error = Some(format!("{error:#}")),
+            Err(error) => {
+                self.connected = None;
+                self.error = Some(format!("{error:#}"));
+            }
         }
     }
 
@@ -287,6 +290,11 @@ impl SourceFeed {
 pub(crate) struct WorkInbox {
     pub(super) github: SourceFeed,
     pub(super) filter: WorkFilter,
+    /// A narrow center presents either the list or its selected item.
+    pub(super) detail_open: bool,
+    /// PRs open in reading mode. Publishing and local actions require an
+    /// explicit request from the item's overflow button.
+    pub(super) show_item_actions: bool,
     pub(super) search_editing: bool,
     pub(super) selected: Option<String>,
     /// The task each list tab showed last, to return to it.

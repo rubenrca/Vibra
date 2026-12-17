@@ -473,7 +473,7 @@ mod tests {
         fs::create_dir_all(&folder).unwrap();
         let path = folder.join("s.jsonl");
         // The file was just written, so the lines are dated by the real clock.
-        let now = crate::domain::usage::now_timestamp();
+        let now = crate::domain::clock::unix_now() as i64;
         let at = chrono::DateTime::from_timestamp(now - 60, 0)
             .unwrap()
             .to_rfc3339();

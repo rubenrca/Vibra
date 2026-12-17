@@ -1054,6 +1054,11 @@ impl App {
         self.platform.read_from_clipboard()
     }
 
+    /// Reads a bounded image representation even when the pasteboard also has text.
+    pub fn read_image_from_clipboard(&self, max_bytes: usize) -> Option<ClipboardItem> {
+        self.platform.read_image_from_clipboard(max_bytes)
+    }
+
     /// Writes credentials to the platform keychain.
     pub fn write_credentials(
         &self,

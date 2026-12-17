@@ -309,6 +309,7 @@ impl WorkspaceView {
             self.work_inbox.filter.project = None;
             self.work_inbox.filter.query.clear();
         }
+        self.work_inbox.detail_open = true;
         self.select_work_item(&url, cx);
         cx.notify();
     }
@@ -363,13 +364,6 @@ impl WorkspaceView {
                     });
                     this.sync_inbox_review_preferences(cx);
                     this.persist_settings(cx);
-                }
-                DiffViewEvent::RunInTerminal { title, command } => {
-                    if let Some(project) = this.history_project()
-                        && let Err(reason) = this.run_in_new_tab(project, title, command, true, cx)
-                    {
-                        this.persistence_error = Some(reason.into());
-                    }
                 }
                 DiffViewEvent::SendReview {
                     prompt,

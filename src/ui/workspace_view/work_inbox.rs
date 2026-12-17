@@ -3,6 +3,7 @@
 mod detail;
 mod feed;
 mod history;
+mod inspector;
 mod launch;
 mod layout;
 mod local;
@@ -130,6 +131,14 @@ impl WorkspaceView {
                 return self.handle_history_shortcut(&key, cx);
             }
             "/" => self.focus_inbox_search(window, cx),
+            "enter" | "return" if self.selected_work_item().is_some() && self.compact_inbox() => {
+                self.work_inbox.detail_open = true;
+                self.sync_terminal_surface_visibility(cx);
+            }
+            "escape" | "esc" if self.compact_inbox() && self.work_inbox.detail_open => {
+                self.work_inbox.detail_open = false;
+                self.sync_terminal_surface_visibility(cx);
+            }
             "j" | "down" => self.step_inbox_item(1, cx),
             "k" | "up" => self.step_inbox_item(-1, cx),
             "1" | "2" | "3" | "4" => {
@@ -154,6 +163,7 @@ impl WorkspaceView {
                     "o" => cx.open_url(&item.url),
                     "a" => self.open_inbox_composer(cx),
                     _ if item.pull.is_none() => return false,
+                    _ if !self.work_inbox.show_item_actions => return false,
                     "c" => self.checkout_pull(&item.url, window, cx),
                     _ => self.open_pull_worktree(&item.url, window, cx),
                 }

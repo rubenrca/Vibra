@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 typedef void (*VgEvent)(void *, int, const uint8_t *, size_t);
@@ -14,6 +15,18 @@ typedef struct {
 } VgCell;
 typedef void (*VgPaint)(
     void *, uint16_t, uint16_t, const VgCell *, const uint8_t *, size_t, const uint8_t *, size_t);
+typedef struct {
+    uint64_t generation;
+    uint32_t layer;
+    int32_t z, column, row;
+    uint32_t offset[2], size[2], source[4];
+    uint32_t width, height, format;
+} VgImage;
+typedef void (*VgPaintImage)(void *, const VgImage *, const uint8_t *, size_t);
+typedef bool (*VgDecodePng)(const uint8_t *, size_t, void *);
+void vg_install_png_decoder(VgDecodePng);
+bool vg_png_pixels(void *, uint32_t, uint32_t, const uint8_t *, size_t);
+void vg_images(void *, VgPaintImage, void *);
 void *vg_new(uint16_t, uint16_t, VgEvent, void *);
 void vg_free(void *);
 void vg_feed(void *, const uint8_t *, size_t);

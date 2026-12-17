@@ -9,7 +9,7 @@ use uuid::Uuid;
 use crate::domain::workspace::{PaneSplitDirection, WorkspaceTabId};
 use crate::ui::theme::colors;
 
-use super::panes::{TAB_HEIGHT, TAB_MAX_WIDTH, TAB_RADIUS};
+use super::panes::{TAB_HEIGHT, TAB_RADIUS, tab_size};
 use super::{PaneDrag, ReorderDrag, ReorderSlot, TabDrag, TabStripDrop, WorkspaceView};
 
 impl WorkspaceView {
@@ -81,13 +81,13 @@ impl WorkspaceView {
         can_merge: bool,
         cx: &mut Context<Self>,
     ) {
-        if !bounds.contains(&position) {
+        if !bounds.contains(&position) || !self.tab_scroll.handle.bounds().contains(&position) {
             return;
         }
-        let x = f32::from(position.x - bounds.left()) / f32::from(bounds.size.width).max(1.0);
+        let fraction = tab_position(bounds, position);
         let order = self.visible_tab_order(cx);
         let source = self.strip_drag_source(&order);
-        let next = if can_merge && (0.25..=0.75).contains(&x) {
+        let next = if can_merge && (0.25..=0.75).contains(&fraction) {
             // Keep the gap where it is so the strip does not shift under the pointer.
             let before = self
                 .tab_strip_drop
@@ -101,7 +101,7 @@ impl WorkspaceView {
             }
         } else {
             TabStripDrop {
-                before: super::landing_beside(&order, source, target, x > 0.5),
+                before: super::landing_beside(&order, source, target, fraction > 0.5),
                 merge: None,
             }
         };
@@ -120,9 +120,7 @@ impl WorkspaceView {
         super::reorder_gap()
             .id("tab-drop-gap")
             .h(px(TAB_HEIGHT))
-            .min_w(px(0.0))
-            .max_w(px(TAB_MAX_WIDTH))
-            .flex_1()
+            .map(|tab| tab_size(tab, self.tab_scroll.width))
             .rounded(px(TAB_RADIUS))
             .on_drag_move(cx.listener(|this, event: &DragMoveEvent<TabDrag>, _, cx| {
                 this.hover_tab_gap(event.bounds, event.event.position, cx);
@@ -139,12 +137,40 @@ impl WorkspaceView {
         position: Point<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        if bounds.contains(&position) {
+        if bounds.contains(&position) && self.tab_scroll.handle.bounds().contains(&position) {
             let drop = self.tab_strip_drop.map(|drop| TabStripDrop {
                 merge: None,
                 ..drop
             });
             self.set_tab_strip_drop(drop, cx);
+        }
+    }
+
+    fn track_strip_drag(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let list = self.tab_scroll.handle.bounds();
+        let inside = bounds.contains(&position);
+        let edge = if inside && self.tab_scroll.overflow() {
+            if position.x < list.left() {
+                Some(false)
+            } else if position.x >= list.right()
+                && position.x < list.right() + px(super::titlebar::TITLEBAR_BUTTON_SIZE)
+            {
+                Some(true)
+            } else {
+                None
+            }
+        } else {
+            None
+        };
+        self.scroll_drag_edge(edge, window, cx);
+        if !inside || edge.is_some() {
+            self.set_tab_strip_drop(None, cx);
         }
     }
 
@@ -160,16 +186,16 @@ impl WorkspaceView {
                 value.downcast_ref::<TabDrag>().is_some()
                     || value.downcast_ref::<PaneDrag>().is_some()
             })
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<TabDrag>, _, cx| {
-                if !event.bounds.contains(&event.event.position) {
-                    this.set_tab_strip_drop(None, cx);
-                }
-            }))
-            .on_drag_move(cx.listener(|this, event: &DragMoveEvent<PaneDrag>, _, cx| {
-                if !event.bounds.contains(&event.event.position) {
-                    this.set_tab_strip_drop(None, cx);
-                }
-            }))
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<TabDrag>, window, cx| {
+                    this.track_strip_drag(event.bounds, event.event.position, window, cx);
+                }),
+            )
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<PaneDrag>, window, cx| {
+                    this.track_strip_drag(event.bounds, event.event.position, window, cx);
+                }),
+            )
             .on_drop(cx.listener(
                 |this, drag: &TabDrag, window, cx| match this.tab_strip_drop.take() {
                     Some(TabStripDrop {
@@ -410,27 +436,60 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    pub(super) fn tab_strip_end_target(&self, cx: &mut Context<Self>) -> AnyElement {
-        let dragging = cx.has_active_drag()
+    pub(super) fn dragging_tab_or_pane(&self, cx: &App) -> bool {
+        cx.has_active_drag()
             && matches!(
                 self.reorder_drag,
                 Some(ReorderDrag::Tab(_) | ReorderDrag::Pane(_))
-            );
+            )
+    }
+
+    pub(super) fn tab_strip_end_target(&self, cx: &mut Context<Self>) -> AnyElement {
+        let dragging = self.dragging_tab_or_pane(cx);
         div()
             .id("tab-drop-end")
+            .debug_selector(|| "tab-drop-end".into())
             .h_full()
-            .min_w(px(54.0))
+            .min_w(px(super::tab_scroll::END_WIDTH))
             .flex_1()
             .flex()
             .items_center()
             .pl(px(4.0))
             .when(!dragging, |zone| {
+                let bounds = std::rc::Rc::new(std::cell::Cell::new(Bounds::default()));
                 zone.child(
                     super::titlebar::titlebar_button("tab-bar-new-tab", true)
-                        .tooltip(|_, cx| super::sidebar_tooltip("New tab · ⌘T", cx))
+                        .relative()
+                        .child(super::measure_bounds(bounds.clone()))
+                        .debug_selector(|| "tab-bar-new-tab".into())
+                        .tooltip({
+                            let label = match self.settings.new_session_mode {
+                                crate::domain::chat::NewSessionMode::Terminal => {
+                                    "New terminal · ⌘T"
+                                }
+                                crate::domain::chat::NewSessionMode::Chat => "New chat · ⇧⌘T",
+                            };
+                            move |_, cx| super::sidebar_tooltip(label, cx)
+                        })
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, _, cx| {
+                                let rect = bounds.get();
+                                this.show_context_menu(
+                                    super::ContextMenuKind::NewSession { keyboard: None },
+                                    super::ContextMenuAnchor::Button {
+                                        left: rect.left().into(),
+                                        top: rect.top().into(),
+                                        bottom: rect.bottom().into(),
+                                    },
+                                    cx,
+                                );
+                                cx.stop_propagation();
+                            }),
+                        )
                         .on_click(cx.listener(|this, _, window, cx| {
-                            this.open_terminal_tab_in_project(window, cx);
+                            this.new_session(window, cx);
                         }))
                         .child(super::titlebar::titlebar_icon("chrome-icons/plus.svg")),
                 )
@@ -464,6 +523,11 @@ impl WorkspaceView {
             );
         }
     }
+}
+
+/// The outer quarters reorder. Dropping in the middle docks a split.
+fn tab_position(bounds: Bounds<Pixels>, position: Point<Pixels>) -> f32 {
+    f32::from(position.x - bounds.left()) / f32::from(bounds.size.width).max(1.0)
 }
 
 /// Covers a tab that the dragged one will dock into as a split.
@@ -548,4 +612,20 @@ fn split_drop_preview(direction: PaneSplitDirection) -> AnyElement {
                 ),
         )
         .into_any_element()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_position;
+    use gpui::{Bounds, point, px, size};
+
+    #[test]
+    fn tab_drop_zones_are_horizontal_at_every_height() {
+        let bounds = Bounds::new(point(px(12.0), px(40.0)), size(px(200.0), px(32.0)));
+        for y in [41.0, 56.0, 71.0] {
+            assert_eq!(tab_position(bounds, point(px(37.0), px(y))), 0.125);
+            assert_eq!(tab_position(bounds, point(px(112.0), px(y))), 0.5);
+            assert_eq!(tab_position(bounds, point(px(187.0), px(y))), 0.875);
+        }
+    }
 }

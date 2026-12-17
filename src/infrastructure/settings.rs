@@ -5,6 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 
 use crate::domain::appearance::{AppearanceMode, InterfaceStyle};
+use crate::domain::chat::{ChatAgent, NewSessionMode};
 use crate::infrastructure::paths::{
     RevisionGuard, application_support_directory, atomic_write_if_missing,
     gpui_preview_support_directory, read_file_limited, read_optional_file_limited,
@@ -24,6 +25,10 @@ pub struct AppSettings {
     pub schema_version: u32,
     #[serde(default = "default_terminal_font_size")]
     pub terminal_font_size: f32,
+    #[serde(default)]
+    pub new_session_mode: NewSessionMode,
+    #[serde(default)]
+    pub chat_agent: ChatAgent,
     #[serde(default)]
     pub show_hidden_files: bool,
     #[serde(default = "default_true")]
@@ -115,15 +120,15 @@ const fn default_true() -> bool {
     true
 }
 
-pub const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 220.0;
-pub const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 320.0;
+pub const DEFAULT_LEFT_SIDEBAR_WIDTH: f32 = 244.0;
+pub const DEFAULT_RIGHT_SIDEBAR_WIDTH: f32 = 300.0;
 pub const DEFAULT_WINDOW_WIDTH: f32 = 1240.0;
 pub const DEFAULT_WINDOW_HEIGHT: f32 = 780.0;
 pub const MIN_LEFT_SIDEBAR_WIDTH: f32 = 188.0;
 pub const MAX_LEFT_SIDEBAR_WIDTH: f32 = 420.0;
 pub const MIN_RIGHT_SIDEBAR_WIDTH: f32 = 280.0;
 pub const MAX_RIGHT_SIDEBAR_WIDTH: f32 = 720.0;
-pub const DEFAULT_AGENTS_PANEL_HEIGHT: f32 = 240.0;
+pub const DEFAULT_AGENTS_PANEL_HEIGHT: f32 = 150.0;
 /// The heading and one agent card.
 pub const MIN_AGENTS_PANEL_HEIGHT: f32 = 104.0;
 pub const MAX_AGENTS_PANEL_HEIGHT: f32 = 2_000.0;
@@ -161,6 +166,8 @@ impl Default for AppSettings {
             inbox: Default::default(),
             schema_version: CURRENT_SETTINGS_SCHEMA_VERSION,
             terminal_font_size: default_terminal_font_size(),
+            new_session_mode: NewSessionMode::default(),
+            chat_agent: ChatAgent::default(),
             show_hidden_files: false,
             left_sidebar_visible: true,
             right_sidebar_visible: true,

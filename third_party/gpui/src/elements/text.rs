@@ -46,10 +46,10 @@ impl Element for &'static str {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self)
+        text_layout.prepaint(bounds, self, window)
     }
 
     fn paint(
@@ -112,10 +112,10 @@ impl Element for SharedString {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         text_layout: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        text_layout.prepaint(bounds, self.as_ref())
+        text_layout.prepaint(bounds, self.as_ref(), window)
     }
 
     fn paint(
@@ -279,10 +279,10 @@ impl Element for StyledText {
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
         _: &mut Self::RequestLayoutState,
-        _window: &mut Window,
+        window: &mut Window,
         _cx: &mut App,
     ) {
-        self.layout.prepaint(bounds, &self.text)
+        self.layout.prepaint(bounds, &self.text, window)
     }
 
     fn paint(
@@ -317,6 +317,8 @@ struct TextLayoutInner {
     line_height: Pixels,
     wrap_width: Option<Pixels>,
     truncate_width: Option<Pixels>,
+    // Vibra patch: keep the source until flex layout assigns a final width.
+    wrap_source: Option<(SharedString, Pixels, Vec<TextRun>, Option<usize>)>,
     size: Option<Size<Pixels>>,
     bounds: Option<Bounds<Pixels>>,
 }
@@ -416,7 +418,7 @@ impl TextLayout {
                 let Some(lines) = window
                     .text_system()
                     .shape_text(
-                        text,
+                        text.clone(),
                         font_size,
                         &runs,
                         wrap_width,            // Wrap if we know the width.
@@ -433,6 +435,7 @@ impl TextLayout {
                         line_height,
                         wrap_width,
                         truncate_width,
+                        wrap_source: None,
                         size: Some(Size::default()),
                         bounds: None,
                     });
@@ -456,6 +459,8 @@ impl TextLayout {
                     line_height,
                     wrap_width,
                     truncate_width,
+                    wrap_source: (wrap_width.is_some() && truncate_width.is_none())
+                        .then_some((text, font_size, runs, text_style.line_clamp)),
                     size: Some(size),
                     bounds: None,
                 });
@@ -465,12 +470,28 @@ impl TextLayout {
         })
     }
 
-    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str) {
+    fn prepaint(&self, bounds: Bounds<Pixels>, text: &str, window: &mut Window) {
         let mut element_state = self.0.borrow_mut();
         let element_state = element_state
             .as_mut()
             .with_context(|| format!("measurement has not been performed on {text}"))
             .unwrap();
+        // Taffy can reuse an earlier measurement for the final layout after
+        // measuring min-content at 0px. The last shaped lines then belong to
+        // a different width. Paint and hit-test the actual allocated column.
+        if let Some((source, font_size, runs, clamp)) = element_state.wrap_source.take()
+            && let Some(measured) = element_state.wrap_width
+            && bounds.size.width > crate::px(0.)
+            && (measured - bounds.size.width).abs() > crate::px(1.)
+            && (measured > bounds.size.width
+                || element_state.lines.iter().any(|line| !line.layout.wrap_boundaries.is_empty()))
+            && let Some(lines) = window.text_system().shape_text(
+                source, font_size, &runs, Some(bounds.size.width), clamp,
+            ).log_err()
+        {
+            element_state.lines = lines;
+            element_state.wrap_width = Some(bounds.size.width);
+        }
         element_state.bounds = Some(bounds);
     }
 

@@ -759,43 +759,41 @@ fn committed_repository() -> PathBuf {
     root
 }
 
-#[gpui::test]
-fn changes_panel_commits_and_reviews_commits_from_the_graph(cx: &mut gpui::TestAppContext) {
+fn review_view(root: &std::path::Path, cx: &mut Context<DiffView>) -> DiffView {
     use crate::infrastructure::git::GitCliPort;
+    let mut view = DiffView::new(root.to_path_buf(), Arc::new(GitCliPort::default()), cx);
+    view.set_panel_visible(true, cx);
+    view
+}
 
+fn read_git(root: &std::path::Path, args: &[&str]) -> Vec<u8> {
+    let result = std::process::Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    result.stdout
+}
+
+#[gpui::test]
+fn graph_reviews_do_not_modify_the_index_head_or_files(cx: &mut gpui::TestAppContext) {
     let root = committed_repository();
     std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
-    let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut view = DiffView::new(root.clone(), Arc::new(GitCliPort::default()), cx);
-        view.set_panel_visible(true, cx);
-        view
-    });
+    read_git(&root, &["add", "notes.txt"]);
+    std::fs::write(root.join("notes.txt"), "one\ntwo\nthree\n").unwrap();
+    let head = read_git(&root, &["rev-parse", "HEAD"]);
+    let index = read_git(&root, &["ls-files", "--stage"]);
+    let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
     cx.run_until_parked();
-
     view.update(cx, |view, cx| {
         assert_eq!(view.snapshot.as_ref().unwrap().changes.len(), 1);
-        assert_eq!(view.history.as_ref().unwrap().commits.len(), 1);
-        view.changes.message = "Add a second line".into();
-        view.run_commit(changes_panel::CommitAction::Commit, cx);
-    });
-    cx.run_until_parked();
-
-    let second = view.update(cx, |view, _| {
-        assert!(view.changes.message.is_empty());
-        let (feedback, failed) = view.changes.feedback.clone().unwrap();
-        assert!(!failed, "{feedback}");
-        assert!(view.snapshot.as_ref().unwrap().changes.is_empty());
-        let history = view.history.as_ref().unwrap();
-        assert_eq!(history.commits[0].subject, "Add a second line");
-        history.commits[0].clone()
-    });
-
-    view.update(cx, |view, cx| {
-        view.open_commit_from_graph(second.clone(), cx);
+        let first = view.history.as_ref().unwrap().commits[0].clone();
+        view.open_commit_from_graph(first, cx);
         assert_eq!(view.mode, GitPanelMode::History);
-        assert!(view.review_expanded());
-        assert!(view.review_focused(), "reviews open as a full tab");
-        assert_eq!(view.review_title(), "Add a second line");
+        assert!(view.review_expanded() && view.review_focused());
+        assert_eq!(view.review_title(), "initial");
     });
     cx.run_until_parked();
     view.update(cx, |view, cx| {
@@ -806,94 +804,141 @@ fn changes_panel_commits_and_reviews_commits_from_the_graph(cx: &mut gpui::TestA
         view.set_review_expanded(false, cx);
         assert_eq!(view.mode, GitPanelMode::Worktree);
         assert!(view.selected_commit.is_none());
+        let file = &view.snapshot.as_ref().unwrap().changes[0];
+        assert!(file.staged && file.unstaged);
     });
+    assert_eq!(head, read_git(&root, &["rev-parse", "HEAD"]));
+    assert_eq!(index, read_git(&root, &["ls-files", "--stage"]));
+    assert_eq!(
+        std::fs::read_to_string(root.join("notes.txt")).unwrap(),
+        "one\ntwo\nthree\n"
+    );
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[gpui::test]
-fn changes_panel_stages_and_unstages_files(cx: &mut gpui::TestAppContext) {
-    use crate::infrastructure::git::GitCliPort;
-
+fn last_turn_excludes_earlier_and_later_edits_and_survives_graph_review(
+    cx: &mut gpui::TestAppContext,
+) {
     let root = committed_repository();
-    std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
-    std::fs::write(root.join("new.txt"), "new\n").unwrap();
-    let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut view = DiffView::new(root.clone(), Arc::new(GitCliPort::default()), cx);
-        view.set_panel_visible(true, cx);
-        view
+    let pane = Uuid::new_v4();
+    std::fs::write(root.join("notes.txt"), "before\n").unwrap();
+    std::fs::write(root.join("already.txt"), "before\n").unwrap();
+    let head = read_git(&root, &["rev-parse", "HEAD"]);
+    let index = read_git(&root, &["ls-files", "--stage"]);
+    let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
+    let (ready, summary) = view.update(cx, |view, cx| {
+        view.set_mode(GitPanelMode::LatestTurn, cx);
+        view.mark_turn_started(pane, root.clone(), "Codex".into(), cx)
     });
     cx.run_until_parked();
+    ready.try_recv().unwrap();
+    std::fs::write(root.join("notes.txt"), "before\nagent\n").unwrap();
+    std::fs::write(root.join("agent.txt"), "added\n").unwrap();
     view.update(cx, |view, cx| {
-        view.stage_paths(vec!["notes.txt".into()], true, cx);
+        view.refresh_now(cx);
+        view.mark_turn_finished(pane);
     });
     cx.run_until_parked();
+    let summary = summary.try_recv().unwrap();
+    assert_eq!(summary.files, 2);
+    assert_eq!(summary.additions, 2);
+    assert_eq!(summary.preview.len(), 2);
+    std::fs::write(root.join("notes.txt"), "after\n").unwrap();
+    std::fs::write(root.join("after.txt"), "later\n").unwrap();
     view.update(cx, |view, cx| {
-        let changes = &view.snapshot.as_ref().unwrap().changes;
-        let notes = changes
-            .iter()
-            .find(|change| change.path == "notes.txt")
-            .unwrap();
-        let new = changes
-            .iter()
-            .find(|change| change.path == "new.txt")
-            .unwrap();
-        assert!(notes.staged);
-        assert!(!new.staged);
-        view.stage_paths(vec!["notes.txt".into()], false, cx);
+        assert_eq!(view.change_summary(), (2, 2, 0));
+        view.refresh_now(cx);
+        let first = view.history.as_ref().unwrap().commits[0].clone();
+        view.open_commit_from_graph(first, cx);
     });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| view.set_review_expanded(false, cx));
     cx.run_until_parked();
     view.update(cx, |view, _| {
-        assert!(
-            view.snapshot
-                .as_ref()
-                .unwrap()
-                .changes
-                .iter()
-                .all(|change| !change.staged)
+        assert_eq!(view.mode, GitPanelMode::LatestTurn);
+        assert_eq!(view.change_summary(), (2, 2, 0));
+        let changes = view.turn_changes.as_ref().unwrap();
+        let names = changes
+            .snapshot
+            .changes
+            .iter()
+            .map(|c| c.path.as_str())
+            .collect::<Vec<_>>();
+        assert!(names.contains(&"notes.txt") && names.contains(&"agent.txt"));
+        assert_eq!(
+            read_git(&root, &["show", &format!("{}:notes.txt", changes.revision)]),
+            b"before\nagent\n"
         );
     });
+
+    // The next turn must stay in Last turn while the chat can independently
+    // revisit an old comparison, even if the worktree no longer matches.
+    let (ready, next) = view.update(cx, |view, cx| {
+        view.mark_turn_started(pane, root.clone(), "Codex".into(), cx)
+    });
+    cx.run_until_parked();
+    ready.try_recv().unwrap();
+    std::fs::write(root.join("after.txt"), "later\nanother turn\n").unwrap();
+    view.update(cx, |view, _| view.mark_turn_finished(pane));
+    cx.run_until_parked();
+    let next = next.try_recv().unwrap();
+    assert_eq!(next.files, 1);
+    assert_eq!(next.preview[0].path, "after.txt");
+    view.update_in(cx, |view, window, cx| {
+        view.open_chat_diff(&summary, Some("notes.txt".into()), window, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert_eq!(view.mode, GitPanelMode::ChatTurn);
+        assert!(view.review_expanded);
+        assert_eq!(view.change_summary(), (2, 2, 0));
+        assert!(view.expanded.contains("notes.txt"));
+        assert_eq!(view.turn_changes.as_ref().unwrap().revision, summary.head);
+        view.set_review_expanded(false, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert_eq!(view.mode, GitPanelMode::LatestTurn);
+        assert_eq!(view.change_summary(), (1, 1, 0));
+        assert_eq!(view.turn_changes.as_ref().unwrap().revision, next.head);
+    });
+    assert_eq!(head, read_git(&root, &["rev-parse", "HEAD"]));
+    assert_eq!(index, read_git(&root, &["ls-files", "--stage"]));
     std::fs::remove_dir_all(root).unwrap();
 }
 
 #[gpui::test]
-fn pending_commit_results_stay_with_their_original_repository(cx: &mut gpui::TestAppContext) {
-    use crate::infrastructure::git::GitCliPort;
+fn latest_turn_is_scoped_to_the_repository_even_when_switched_mid_capture(
+    cx: &mut gpui::TestAppContext,
+) {
     let root = committed_repository();
     let second = committed_repository();
-    std::fs::write(root.join("notes.txt"), "one\ntwo\n").unwrap();
-    let (view, cx) = cx.add_window_view(|_, cx| {
-        let mut view = DiffView::new(root.clone(), Arc::new(GitCliPort::default()), cx);
-        view.set_panel_visible(true, cx);
-        view
+    let pane = Uuid::new_v4();
+    let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
+    view.update(cx, |view, cx| {
+        view.mark_turn_started(pane, root.clone(), "Claude".into(), cx);
+        view.set_mode(GitPanelMode::LatestTurn, cx);
+        view.set_root(second.clone(), cx);
     });
+    cx.run_until_parked();
+    std::fs::write(root.join("agent.txt"), "agent\n").unwrap();
+    view.update(cx, |view, _| view.mark_turn_finished(pane));
     cx.run_until_parked();
     view.update(cx, |view, cx| {
-        view.changes.message = "Commit in first project".into();
-        view.run_commit(changes_panel::CommitAction::Commit, cx);
-        view.set_root(second.clone(), cx);
-        assert!(view.changes.message.is_empty());
-        assert!(view.changes.feedback.is_none());
-        view.changes.message = "Draft in second project".into();
-    });
-    cx.run_until_parked();
-    view.update(cx, |view, _| {
-        assert_eq!(view.changes.message, "Draft in second project");
-        assert!(view.changes.feedback.is_none());
+        assert!(view.turn_baseline.is_none());
+        assert!(view.turn_changes.is_none());
         assert_eq!(
             view.snapshot.as_ref().unwrap().root,
             second.canonicalize().unwrap()
         );
+        view.set_root(root.clone(), cx);
     });
-    let subject = std::process::Command::new("git")
-        .arg("-C")
-        .arg(&root)
-        .args(["log", "-1", "--format=%s"])
-        .output()
-        .unwrap();
-    assert_eq!(
-        String::from_utf8(subject.stdout).unwrap().trim(),
-        "Commit in first project"
-    );
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert_eq!(view.change_summary(), (1, 1, 0));
+        assert_eq!(view.turn_baseline.as_ref().unwrap().agent, "Claude");
+    });
     std::fs::remove_dir_all(root).unwrap();
     std::fs::remove_dir_all(second).unwrap();
 }

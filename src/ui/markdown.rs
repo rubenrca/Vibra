@@ -28,12 +28,23 @@ pub fn safe_link(url: &str) -> bool {
 
 /// A comment or reply.
 pub fn markdown(id: &str, text: &str) -> Markdown {
-    Markdown::new(id, text, false)
+    Markdown::new(id, text, Typography::Comment)
 }
 
 /// More spacious typography for the Inbox's primary description.
 pub fn markdown_prose(id: &str, text: &str) -> Markdown {
-    Markdown::new(id, text, true)
+    Markdown::new(id, text, Typography::Prose)
+}
+
+pub fn markdown_chat(id: &str, text: &str) -> Markdown {
+    Markdown::new(id, text, Typography::Chat)
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Typography {
+    Comment,
+    Prose,
+    Chat,
 }
 
 /// Markdown laid out when it is drawn, which is when tables can measure
@@ -42,16 +53,16 @@ pub fn markdown_prose(id: &str, text: &str) -> Markdown {
 pub struct Markdown {
     id: SharedString,
     source: String,
-    prose: bool,
+    typography: Typography,
     repository: Option<String>,
 }
 
 impl Markdown {
-    fn new(id: &str, text: &str, prose: bool) -> Self {
+    fn new(id: &str, text: &str, typography: Typography) -> Self {
         Self {
             id: SharedString::from(id.to_owned()),
             source: text.to_owned(),
-            prose,
+            typography,
             repository: None,
         }
     }
@@ -66,10 +77,11 @@ impl Markdown {
 
 impl RenderOnce for Markdown {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let metrics = Metrics::of(self.prose);
+        let metrics = Metrics::of(self.typography);
         let nodes = parse(&self.source, self.repository.as_deref());
         let children = Renderer {
             id: self.id,
+            chat: self.typography == Typography::Chat,
             metrics,
             next: 0,
             window,
@@ -1385,7 +1397,7 @@ fn ends_word(rest: &str) -> bool {
 
 // Rendering ---------------------------------------------------------------------
 
-/// Type sizes and spacing of one of the two styles.
+/// Type sizes and spacing for each reading surface.
 #[derive(Clone, Copy)]
 struct Metrics {
     text: f32,
@@ -1401,8 +1413,18 @@ struct Metrics {
 }
 
 impl Metrics {
-    fn of(prose: bool) -> Self {
-        if prose {
+    fn of(typography: Typography) -> Self {
+        if typography == Typography::Chat {
+            Self {
+                text: 14.5,
+                line: 21.0,
+                gap: 12.0,
+                item_gap: 4.0,
+                marker: 18.0,
+                cell_x: 10.0,
+                cell_y: 5.0,
+            }
+        } else if typography == Typography::Prose {
             Self {
                 text: 15.0,
                 line: 25.0,
@@ -1435,6 +1457,7 @@ struct Scope {
 
 struct Renderer<'a> {
     id: SharedString,
+    chat: bool,
     metrics: Metrics,
     next: usize,
     window: &'a mut Window,
@@ -1466,7 +1489,13 @@ impl Renderer<'_> {
                 .child(self.text(inline, FontWeight::NORMAL, color))
                 .into_any_element(),
             Node::Heading(level, inline) => self.heading(level, inline, scope),
-            Node::Code { text, language } => code_block(text, language),
+            Node::Code { text, language } => {
+                let toolbar = self.chat.then(|| {
+                    let key = self.next_id();
+                    code_toolbar(key, &text, language, self.window, self.cx)
+                });
+                code_block(text, language, toolbar)
+            }
             Node::Quote(body) => div()
                 .min_w(px(0.0))
                 .pl(px(12.0))
@@ -1639,13 +1668,13 @@ impl Renderer<'_> {
             let mut element = div()
                 .flex()
                 .when(index > 0, |row| row.border_t_1().border_color(rule))
-                .when(striped, |row| row.bg(stripe));
+                .when(striped && !self.chat, |row| row.bg(stripe));
             for (column, width) in widths.iter().enumerate() {
                 let cell = cells.next().unwrap_or_default();
                 let align = cell
                     .align
                     .or(aligns.get(column).copied().flatten())
-                    .unwrap_or(if cell.header {
+                    .unwrap_or(if cell.header && !self.chat {
                         TextAlign::Center
                     } else {
                         TextAlign::Left
@@ -1658,7 +1687,10 @@ impl Renderer<'_> {
                         .min_w(px(0.0))
                         .px(px(metrics.cell_x))
                         .py(px(metrics.cell_y))
-                        .when(column > 0, |cell| cell.border_l_1().border_color(rule))
+                        .when(self.chat, |cell| cell.flex_grow())
+                        .when(!self.chat && column > 0, |cell| {
+                            cell.border_l_1().border_color(rule)
+                        })
                         .text_align(align)
                         .child(text),
                 );
@@ -1666,11 +1698,17 @@ impl Renderer<'_> {
             elements.push(element);
         }
         div()
-            .max_w(px(total))
+            .when(!self.chat, |table| {
+                table.max_w(px(total)).border_1().border_color(rule)
+            })
+            .when(self.chat, |table| {
+                table
+                    .w_full()
+                    .border_b_1()
+                    .border_color(colors().border_subtle)
+            })
             .flex()
             .flex_col()
-            .border_1()
-            .border_color(rule)
             .children(elements)
             .into_any_element()
     }
@@ -1775,23 +1813,98 @@ fn rule_color() -> Hsla {
     mix(colors().background, colors().foreground, 0.2).into()
 }
 
-fn code_block(text: String, language: Language) -> AnyElement {
-    let highlights = highlight_code(&text, language);
+fn code_toolbar(
+    id: SharedString,
+    text: &str,
+    language: Language,
+    window: &mut Window,
+    cx: &mut App,
+) -> gpui::Div {
+    let copied = window.use_keyed_state(ElementId::Name(id.clone()), cx, |_, _| {
+        None::<std::time::Instant>
+    });
+    let done = copied.read(cx).is_some();
+    let code = text.to_owned();
+    let label = match language {
+        Language::Plain => "Code".into(),
+        Language::CSharp => "C#".into(),
+        Language::Json
+        | Language::Html
+        | Language::Sql
+        | Language::Toml
+        | Language::Css
+        | Language::Yaml
+        | Language::Php => format!("{language:?}").to_uppercase(),
+        _ => format!("{language:?}"),
+    };
     div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .h(px(31.0))
+        .pl(px(12.0))
+        .pr(px(6.0))
+        .border_b_1()
+        .border_color(colors().border_subtle)
+        .text_size(px(11.5))
+        .line_height(px(16.0))
+        .text_color(colors().muted)
+        .child(div().min_w(px(0.0)).truncate().child(label))
+        .child(
+            div()
+                .id(id)
+                .px(px(6.0))
+                .py(px(3.0))
+                .rounded(px(5.0))
+                .cursor_pointer()
+                .hover(|button| {
+                    button
+                        .bg(colors().border_subtle)
+                        .text_color(colors().foreground)
+                })
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(code.clone()));
+                    copied.update(cx, |current, cx| {
+                        let at = std::time::Instant::now();
+                        *current = Some(at);
+                        cx.notify();
+                        cx.spawn(async move |this, cx| {
+                            gpui::Timer::after(std::time::Duration::from_millis(1400)).await;
+                            let _ = this.update(cx, |current, cx| {
+                                if *current == Some(at) {
+                                    *current = None;
+                                    cx.notify();
+                                }
+                            });
+                        })
+                        .detach();
+                    });
+                })
+                .child(if done { "Copied" } else { "Copy" }),
+        )
+}
+
+fn code_block(text: String, language: Language, toolbar: Option<gpui::Div>) -> AnyElement {
+    let highlights = highlight_code(&text, language);
+    let body = div()
         .min_w(px(0.0))
         .px_3()
         .py(px(10.0))
         .font_family(MONO_FONT)
         .text_size(px(12.0))
         .line_height(px(19.0))
-        .rounded(px(8.0))
+        .child(StyledText::new(text).with_highlights(highlights));
+    div()
+        .min_w(px(0.0))
+        .rounded(px(9.0))
         .border_1()
         .border_color(colors().border_subtle)
         .bg(surface_tint(
             mix(colors().background, colors().foreground, 0.035),
             colors().background,
         ))
-        .child(StyledText::new(text).with_highlights(highlights))
+        .children(toolbar)
+        .child(body)
         .into_any_element()
 }
 

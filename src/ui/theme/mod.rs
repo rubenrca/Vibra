@@ -24,6 +24,12 @@ pub use user::{refresh_user_themes, user_themes, user_themes_directory};
 pub use crate::ports::terminal::TerminalPalette;
 use crate::ui::theme_import::ImportedScheme;
 
+/// Shared geometry for navigation rows, nested controls and content surfaces.
+pub const CONTROL_RADIUS: f32 = 7.0;
+pub const SMALL_CONTROL_RADIUS: f32 = 5.0;
+pub const PANEL_RADIUS: f32 = 10.0;
+pub const TOOL_HEADER_HEIGHT: f32 = 40.0;
+
 /// Family name of the bundled JetBrains Mono Variable font.
 pub const MONO_FONT: &str = "JetBrains Mono";
 
@@ -124,8 +130,8 @@ pub(super) const FRAME_WASH: f32 = 0.05;
 
 /// Sets the sidebar tone a step off the terminal, so cards read as floating
 /// on it: lighter than the cards in dark palettes, darker in light ones.
-/// Every palette gets the same step, whatever its own sidebar was. The step
-/// stays small so the cards never read as holes in the frame.
+/// Seeded and imported palettes use this step. Midnight defines both
+/// surfaces explicitly and keeps its own sidebar color.
 pub(super) fn with_floating_frame(mut theme: Theme) -> Theme {
     theme.sidebar = mix(theme.terminal, theme.foreground, FRAME_WASH);
     theme

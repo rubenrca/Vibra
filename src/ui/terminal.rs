@@ -25,9 +25,12 @@ use crate::{
 };
 
 mod agent_presence;
+mod graphics;
 mod input;
 mod mouse;
+mod previews;
 mod render;
+mod visualize;
 use agent_presence::{
     apply_program_status, detect_agent_presence, is_interactive_shell_process_name,
 };
@@ -195,6 +198,8 @@ pub struct TerminalView {
     last_mouse_point: Option<TerminalPoint>,
     accumulated_scroll_y: f32,
     hovered_hyperlink: Option<String>,
+    previews: previews::Previews,
+    viewer: visualize::Viewer,
     search_active: bool,
     search_query: String,
     search_match_found: bool,
@@ -329,6 +334,13 @@ impl TerminalView {
             }
         });
 
+        cx.on_release(|terminal, cx| {
+            terminal.previews.clear(cx);
+            if let Ok(mut cache) = terminal.render_cache.lock() {
+                cache.textures.release(cx);
+            }
+        })
+        .detach();
         Self {
             session_id,
             handle,
@@ -352,6 +364,8 @@ impl TerminalView {
             last_mouse_point: None,
             accumulated_scroll_y: 0.0,
             hovered_hyperlink: None,
+            previews: previews::Previews::default(),
+            viewer: visualize::Viewer::default(),
             search_active: false,
             search_query: String::new(),
             search_match_found: false,
@@ -426,7 +440,12 @@ impl TerminalView {
             font_size: self.font_size,
             focused: self.terminal_focused,
             cursor_visible: self.cursor_visible,
-            render_cache: Arc::new(Mutex::new(TerminalRenderCache::default())),
+            render_cache: Arc::new(Mutex::new(
+                self.render_cache
+                    .lock()
+                    .expect("terminal render cache poisoned")
+                    .drag_copy(),
+            )),
         }
     }
 
@@ -472,6 +491,17 @@ impl TerminalView {
         };
         let process_name = handle.foreground_process_name();
         let process_id = handle.foreground_process_id();
+        if !self.previews.is_empty()
+            && (self
+                .agent_presence_process_id
+                .is_some_and(|pid| Some(pid) != process_id)
+                || process_name
+                    .as_deref()
+                    .is_some_and(is_interactive_shell_process_name))
+        {
+            self.previews.clear(cx);
+            cx.notify();
+        }
         self.program_status_generation = handle.program_status_generation();
         if process_name
             .as_deref()
@@ -520,10 +550,20 @@ impl TerminalView {
         self.schedule_program_boot_check(boot_until, cx);
         let mut presence =
             apply_program_status(detected, program.as_ref(), process_id, boot_until.is_some());
+        if self.agent_presence_process_id != process_id
+            || self.agent_presence.as_ref().map(|p| &p.kind) != presence.as_ref().map(|p| &p.kind)
+        {
+            self.viewer = Default::default();
+            cx.notify();
+        }
         self.agent_presence_process_id = process_id;
         self.settle_agent_state(presence.as_mut(), cx);
         if presence != self.agent_presence {
             self.agent_presence.clone_from(&presence);
+            if !self.codex_foreground() && self.viewer.open() {
+                self.viewer.close();
+                cx.notify();
+            }
             cx.emit(TerminalViewEvent::AgentPresenceChanged {
                 session_id: self.session_id,
                 presence,
@@ -663,6 +703,8 @@ impl TerminalView {
         }
         match event {
             TerminalEvent::Failed(message) => {
+                self.previews.clear(cx);
+                self.viewer = Default::default();
                 self.failed = true;
                 self.error = Some(format!("Terminal failed: {message}").into());
                 self.input_error = None;
@@ -744,6 +786,8 @@ impl TerminalView {
                 });
             }
             TerminalEvent::Exit(code) => {
+                self.previews.clear(cx);
+                self.viewer = Default::default();
                 if !self.exited {
                     self.exited = true;
                     self.reject_pending_external_pastes(cx);
@@ -807,6 +851,7 @@ impl TerminalView {
                     cursor: None,
                     display_offset: 0,
                     history_size: 0,
+                    images: Vec::new(),
                 })
             })
     }
@@ -833,6 +878,7 @@ impl TerminalDragPreview {
                 cursor: None,
                 display_offset: 0,
                 history_size: 0,
+                images: Vec::new(),
             }),
             width: 640.0,
             height: 400.0,

@@ -277,7 +277,16 @@ class ReleaseScriptTests(unittest.TestCase):
         self.write_executable("mock-bin/plutil", "#!/bin/zsh\nexit 0\n")
         (self.root / "Scripts/test_release.py").write_text("# Isolated verification fixture.\n")
 
-        for relative_path in ("Scripts/package_app.sh", "Scripts/lib.zsh"):
+        shell_integrations = (
+            "Resources/ShellIntegration/zsh/.zshenv",
+            "src/infrastructure/automation/vibra-codex.sh",
+        )
+        for relative_path in shell_integrations:
+            path = self.root / relative_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(Path(__file__).resolve().parents[1] / relative_path, path)
+
+        for relative_path in ("Scripts/package_app.sh", "Scripts/lib.zsh", *shell_integrations):
             with self.subTest(script=relative_path):
                 path = self.root / relative_path
                 original = path.read_text()

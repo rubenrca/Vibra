@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gpui::{
-    AnyElement, Context, MouseButton, MouseDownEvent, SharedString, Window, div, prelude::*, px,
-    svg, uniform_list,
+    AnyElement, Context, MouseButton, SharedString, Window, div, prelude::*, px, svg, uniform_list,
 };
 
 use crate::ports::files::FileEntryKind;
@@ -22,7 +21,45 @@ use super::{
     sidebar_tooltip,
 };
 
+/// An Explorer drag carries a reference only. Moving the pointer never
+/// opens a preview or changes the file's location on disk.
+#[derive(Clone)]
+pub(super) struct ExplorerPath(pub(super) PathBuf);
+
 impl WorkspaceView {
+    pub(super) fn drop_paths_in_pane(
+        &mut self,
+        id: uuid::Uuid,
+        paths: &[PathBuf],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if paths.is_empty() {
+            return;
+        }
+        if self.chats.contains_key(&id) {
+            self.insert_chat_paths(id, paths, cx);
+        } else if let Some(terminal) = self.terminals.get(&id) {
+            // A filename must never inject a return or an escape sequence.
+            let mut text = String::new();
+            for path in paths {
+                let Some(name) = path.to_str().filter(|s| !s.contains(char::is_control)) else {
+                    self.file_error = Some(
+                        "This path contains characters a terminal cannot paste safely.".into(),
+                    );
+                    cx.notify();
+                    return;
+                };
+                text.push_str(&crate::domain::work_items::shell_argument(name));
+                text.push(' ');
+            }
+            terminal.update(cx, |terminal, cx| terminal.paste_drop(text, paths, cx));
+        } else {
+            return;
+        }
+        self.select_terminal(id, window, cx);
+    }
+
     /// Refresh the Explorer from the stable project root.
     pub(super) fn refresh_project_files(&mut self, cx: &mut Context<Self>) {
         self.files_request_id = self.files_request_id.wrapping_add(1);
@@ -159,7 +196,7 @@ impl WorkspaceView {
                     .min_h(px(0.0))
                     .flex()
                     .flex_col()
-                    .px_1()
+                    .px(px(8.0))
                     .pt_1()
                     .pb_2()
                     .child(
@@ -202,7 +239,7 @@ impl WorkspaceView {
                         .p_2()
                         .rounded(px(5.0))
                         .bg(colors().diff_deleted_bg)
-                        .text_size(px(9.0))
+                        .text_size(px(11.5))
                         .text_color(colors().danger)
                         .child(error),
                 )
@@ -231,35 +268,57 @@ impl WorkspaceView {
         });
         let depth = row.depth;
         let expanded = row.expanded;
+        let id = SharedString::from(format!("file-row-{}", path.to_string_lossy()));
+        let name = row.entry.name.clone();
+        let kind = row.entry.kind;
+        let ghost = super::DragGhost::new(
+            crate::ui::theme::CONTROL_RADIUS,
+            colors().terminal,
+            move || {
+                div()
+                    .h(px(26.0))
+                    .px(px(8.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .text_size(px(12.5))
+                    .text_color(colors().foreground)
+                    .child(file_tree_icon(kind, expanded, &name, icon_color))
+                    .child(div().flex_1().truncate().min_w(px(0.0)).child(name.clone()))
+                    .into_any_element()
+            },
+        );
         div()
-            .id(SharedString::from(format!(
-                "file-row-{}",
-                path.to_string_lossy()
-            )))
+            .id(id.clone())
+            .debug_selector(move || id.to_string())
+            .relative()
+            .child(ghost.measure())
+            .on_drag(ExplorerPath(path.clone()), move |_, _, _, cx| {
+                ghost.preview(cx)
+            })
             .h(px(26.0))
             .w_full()
             .flex()
             .items_center()
             .pr_2()
             .mb(px(1.0))
-            .rounded(px(4.0))
+            .rounded(px(crate::ui::theme::CONTROL_RADIUS))
             .cursor_pointer()
             .bg(if selected {
                 frame_selected()
             } else {
                 gpui::rgba(0x00000000)
             })
-            .hover(|item| item.bg(frame_hover()))
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+            .when(!selected, |row| row.hover(|item| item.bg(frame_hover())))
+            .on_click(
+                cx.listener(move |this, event: &gpui::ClickEvent, window, cx| {
                     if is_directory {
-                        if event.click_count == 1 {
+                        if event.click_count() == 1 {
                             this.toggle_directory(&path, cx);
                         }
-                        return;
+                    } else {
+                        this.open_project_file(path.clone(), window, cx);
                     }
-                    this.open_project_file(path.clone(), window, cx);
                 }),
             )
             // Indent + soft guide for nested rows.
@@ -327,7 +386,7 @@ impl WorkspaceView {
                     .flex_1()
                     .truncate()
                     .pl_1()
-                    .text_size(px(12.0))
+                    .text_size(px(12.5))
                     .font_weight(if selected || is_directory {
                         gpui::FontWeight::MEDIUM
                     } else {
@@ -432,7 +491,7 @@ impl WorkspaceView {
         let name = self
             .snapshot
             .selected_project()
-            .map(|project| project.name.to_uppercase())
+            .map(|project| project.name.clone())
             .unwrap_or_default();
         let action = |id: &'static str, icon: &'static str, label: &'static str| {
             div()
@@ -461,7 +520,7 @@ impl WorkspaceView {
                 )
         };
         div()
-            .h(px(30.0))
+            .h(px(34.0))
             .w_full()
             .flex_none()
             .flex()
@@ -474,7 +533,7 @@ impl WorkspaceView {
                     .flex_1()
                     .min_w(px(0.0))
                     .truncate()
-                    .text_size(px(11.0))
+                    .text_size(px(12.5))
                     .font_weight(gpui::FontWeight::SEMIBOLD)
                     .text_color(colors().muted)
                     .child(name),

@@ -1126,7 +1126,7 @@ impl Platform for MacPlatform {
 
             // If it wasn't a string, try the various supported image types.
             for format in ImageFormat::iter() {
-                if let Some(item) = try_clipboard_image(pasteboard, format) {
+                if let Some(item) = try_clipboard_image(pasteboard, format, usize::MAX) {
                     return Some(item);
                 }
             }
@@ -1134,6 +1134,12 @@ impl Platform for MacPlatform {
 
         // If it wasn't a string or a supported image type, give up.
         None
+    }
+
+    fn read_image_from_clipboard(&self, max_bytes: usize) -> Option<ClipboardItem> {
+        let state = self.0.lock();
+        ImageFormat::iter()
+            .find_map(|format| try_clipboard_image(state.pasteboard, format, max_bytes))
     }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>> {
@@ -1326,14 +1332,18 @@ impl MacPlatform {
     }
 }
 
-fn try_clipboard_image(pasteboard: id, format: ImageFormat) -> Option<ClipboardItem> {
+fn try_clipboard_image(
+    pasteboard: id,
+    format: ImageFormat,
+    max_bytes: usize,
+) -> Option<ClipboardItem> {
     let mut ut_type: UTType = format.into();
 
     unsafe {
         let types: id = pasteboard.types();
         if msg_send![types, containsObject: ut_type.inner()] {
             let data = pasteboard.dataForType(ut_type.inner_mut());
-            if data == nil {
+            if data == nil || data.length() as usize > max_bytes || data.bytes().is_null() {
                 None
             } else {
                 let bytes = Vec::from(slice::from_raw_parts(

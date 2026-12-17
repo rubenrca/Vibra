@@ -15,105 +15,136 @@ use crate::domain::work_items::{InboxPreferences, InboxTime, PullStep, Repositor
 use crate::domain::workspace::WorkspaceSplitAxis;
 use crate::infrastructure::clock::unix_now;
 use crate::ui::menu::{MENU_WIDTH, MenuRow, menu_heading, menu_panel, menu_separator};
-use crate::ui::tab_style::{lifted_tab, track};
+use crate::ui::space_marks::{SpaceActivity, ripple_tile};
 use crate::ui::theme::{HOVER_LIFT, lift, mix, surface, surface_tint};
 use crate::ui::workspace_view::chrome::{PANEL_GAP, SIDEBAR_ROW_RADIUS, card, split_gutter};
 use crate::ui::workspace_view::drag::SidebarResizeDragView;
-use crate::ui::workspace_view::navigation::project_color;
 use crate::ui::workspace_view::sidebar_tooltip;
+use crate::ui::workspace_view::{
+    ToolTab,
+    chrome::{navigation_tab, tool_header},
+};
 use gpui::{ClickEvent, DragMoveEvent, Hsla, MouseButton, Rgba, svg};
 
 #[derive(Clone)]
 struct InboxListResize;
 
-/// Width of the pull request and issue list, and the range it resizes in.
-const LIST_WIDTH: f32 = 300.0;
-/// Height of the History · Pull requests · Issues control's segments.
-const SWITCHER_HEIGHT: f32 = 26.0;
+/// Keep enough room for the detail column and its divider.
+const DETAIL_RESERVE: f32 = 412.0;
 const LIST_MIN_WIDTH: f32 = 240.0;
 const LIST_MAX_WIDTH: f32 = 440.0;
 
 impl WorkspaceView {
-    /// The section floats on the frame like a space's panes: History is one
-    /// card; a list and the task it selects are two, side by side.
     pub(in crate::ui::workspace_view) fn inbox_content(
         &self,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.settings.inbox.tab == RepositoryTab::History {
-            return card(colors().background)
-                .id("work-inbox")
-                .flex_1()
-                .min_w(px(0.0))
-                .h_full()
-                .flex()
-                .flex_col()
-                .child(self.repository_tabs(cx))
-                .child(self.history_view(cx))
-                .into_any_element();
-        }
-        self.inbox_list_and_detail(cx)
-    }
-
-    /// The pull request or issue list beside the selected task. The frame
-    /// between the two cards resizes the list.
-    fn inbox_list_and_detail(&self, cx: &mut Context<Self>) -> AnyElement {
-        let width = self.inbox_list_width();
-        let list = card(colors().background)
-            .id("inbox-list-pane")
-            .w(px(width))
-            .flex_none()
+        let content = if self.settings.inbox.tab == RepositoryTab::History {
+            self.history_view(cx)
+        } else {
+            self.inbox_list_and_detail(cx)
+        };
+        card(colors().terminal)
+            .id("work-inbox")
+            .debug_selector(|| "work-inbox".into())
+            .flex_1()
+            .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_col()
             .child(self.repository_tabs(cx))
-            .child(self.inbox_list_header(cx))
-            .child(self.inbox_task_list(cx));
-        let gutter = split_gutter("resize-inbox-list", WorkspaceSplitAxis::Horizontal)
-            .on_drag(InboxListResize, |_, _, _, cx| {
-                cx.new(|_| SidebarResizeDragView)
-            })
-            .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
-                if event.click_count() == 2 {
-                    this.settings.inbox.list_width = LIST_WIDTH;
-                    this.persist_settings(cx);
-                }
-            }));
-        let detail = card(colors().background)
-            .id("inbox-detail-card")
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .flex()
-            .child(self.inbox_detail_panel(cx));
-        div()
-            .id("inbox-list-and-detail")
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .flex()
-            .on_drag_move(
-                cx.listener(|this, event: &DragMoveEvent<InboxListResize>, _, cx| {
-                    // The pointer stays centered in the gap it drags.
-                    let width: f32 = (event.event.position.x - event.bounds.left()).into();
-                    this.settings.inbox.list_width =
-                        (width - PANEL_GAP / 2.0).clamp(LIST_MIN_WIDTH, LIST_MAX_WIDTH);
-                    this.persist_settings(cx);
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _, _, cx| this.persist_settings(cx)),
-            )
-            .child(list)
-            .child(gutter)
-            .child(detail)
+            .child(content)
             .into_any_element()
     }
 
-    /// Search, filters, and refresh.
+    pub(in crate::ui::workspace_view) fn compact_inbox(&self) -> bool {
+        let reading_code = self.settings.inbox.tab == RepositoryTab::PullRequests
+            && matches!(
+                self.work_inbox.detail_tab,
+                DetailTab::Code | DetailTab::Commits
+            );
+        self.center_content_width() < if reading_code { 1050.0 } else { 684.0 }
+    }
+
+    fn inbox_list_and_detail(&self, cx: &mut Context<Self>) -> AnyElement {
+        let compact = self.compact_inbox();
+        let selected = self.selected_work_item().is_some();
+        let show_detail = selected && (!compact || self.work_inbox.detail_open);
+        let split = selected && !compact;
+        let width = self.inbox_list_width();
+        let mut body = div()
+            .id("inbox-list-and-detail")
+            .flex_1()
+            .min_h(px(0.0))
+            .w_full()
+            .flex()
+            .on_drag_move(
+                cx.listener(|this, event: &DragMoveEvent<InboxListResize>, _, cx| {
+                    let width: f32 = (event.event.position.x - event.bounds.left()).into();
+                    let next =
+                        (width - PANEL_GAP / 2.0).clamp(LIST_MIN_WIDTH, this.inbox_list_limit());
+                    if (next - this.settings.inbox.list_width).abs() >= 0.5 {
+                        this.settings.inbox.list_width = next;
+                        this.sidebar_resize_dirty = true;
+                        cx.notify();
+                    }
+                }),
+            );
+        if !show_detail || split {
+            body = body.child(
+                div()
+                    .id("inbox-list-pane")
+                    .debug_selector(|| "inbox-list-pane".into())
+                    .when(split, |pane| pane.w(px(width)).flex_none())
+                    .when(!split, |pane| pane.flex_1())
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .flex_col()
+                    .when(
+                        !self.work_inbox.github.items.is_empty()
+                            || self.work_inbox.github.error.is_none(),
+                        |pane| pane.child(self.inbox_list_header(cx)),
+                    )
+                    .child(self.inbox_task_list(cx)),
+            );
+        }
+        if split {
+            body = body.child(
+                split_gutter("resize-inbox-list", WorkspaceSplitAxis::Horizontal)
+                    .debug_selector(|| "resize-inbox-list".into())
+                    .flex()
+                    .justify_center()
+                    .child(div().w(px(1.0)).h_full().bg(colors().border_subtle))
+                    .on_drag(InboxListResize, |_, _, _, cx| {
+                        cx.new(|_| SidebarResizeDragView)
+                    })
+                    .on_click(cx.listener(|this, event: &ClickEvent, _, cx| {
+                        if event.click_count() == 2 {
+                            this.settings.inbox.list_width = InboxPreferences::DEFAULT_LIST_WIDTH;
+                            this.persist_settings(cx);
+                        }
+                    })),
+            );
+        }
+        if show_detail {
+            body = body.child(
+                div()
+                    .id("inbox-detail-card")
+                    .debug_selector(|| "inbox-detail-card".into())
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .overflow_hidden()
+                    .child(self.inbox_detail_panel(cx)),
+            );
+        }
+        body.into_any_element()
+    }
+
+    /// Search and filters stay with the list.
     fn inbox_list_header(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let feed = &self.work_inbox.github;
         let editing = self.work_inbox.search_editing;
         let query = self.work_inbox.filter.query.clone();
         div()
@@ -220,75 +251,94 @@ impl WorkspaceView {
                         this.open_inbox_menu(InboxMenu::Filters, event, cx)
                     })),
             )
+    }
+
+    /// A single header stays in place as the list is resized or replaced
+    /// by a commit, pull request or issue.
+    fn repository_tabs(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        let current = self.settings.inbox.tab;
+        let width = self.center_content_width();
+        let back = current != RepositoryTab::History
+            && self.compact_inbox()
+            && self.work_inbox.detail_open
+            && self.selected_work_item().is_some();
+        let busy = if current == RepositoryTab::History {
+            self.work_inbox.history.log.loading
+        } else {
+            self.work_inbox.github.loading
+        };
+        tool_header(ToolTab::Repository, width)
+            .when(back, |bar| {
+                bar.child(
+                    back_button("inbox-compact-back", "Back to list · Esc")
+                        .debug_selector(|| "inbox-compact-back".into())
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.work_inbox.detail_open = false;
+                            this.sync_terminal_surface_visibility(cx);
+                            cx.notify();
+                        })),
+                )
+            })
+            .children(RepositoryTab::ALL.into_iter().map(|tab| {
+                let (id, icon, hint) = match tab {
+                    RepositoryTab::History => (
+                        "repository-tab-History",
+                        "chrome-icons/git-commit.svg",
+                        "Commit graph · H",
+                    ),
+                    RepositoryTab::PullRequests => (
+                        "repository-tab-PullRequests",
+                        "chrome-icons/git-pull-request.svg",
+                        "Pull requests · P",
+                    ),
+                    RepositoryTab::Issues => (
+                        "repository-tab-Issues",
+                        "chrome-icons/issue-open.svg",
+                        "Issues · I",
+                    ),
+                };
+                let label = if width < 392.0 && tab == RepositoryTab::PullRequests {
+                    "PRs"
+                } else {
+                    tab.label()
+                };
+                navigation_tab(id, label, (width >= 445.0).then_some(icon), current == tab)
+                    .tooltip(move |_, cx| sidebar_tooltip(hint, cx))
+                    .on_click(
+                        cx.listener(move |this, _, _, cx| this.select_repository_tab(tab, cx)),
+                    )
+            }))
+            .child(div().flex_1().min_w(px(0.0)))
             .child(
                 icon_button(
                     "inbox-refresh",
                     "chrome-icons/refresh.svg",
-                    if feed.loading {
+                    if busy {
                         "Refreshing…"
                     } else {
-                        "Refresh (R)"
+                        "Refresh · R"
                     },
                 )
-                .when(feed.loading, |button| button.opacity(0.4))
-                .on_click(cx.listener(move |this, _, _, cx| this.refresh_inbox(cx))),
+                .debug_selector(|| "inbox-refresh".into())
+                .when(busy, |button| button.opacity(0.45))
+                .on_click(cx.listener(|this, _, _, cx| this.refresh_inbox(cx))),
             )
     }
 
-    /// History · Pull requests · Issues, a segmented control at the top of
-    /// Repository's first card, as wide as the list: over the list, or over
-    /// the history. Its three equal parts read the same in every view.
-    pub(in crate::ui::workspace_view) fn repository_tabs(
-        &self,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
-        let current = self.settings.inbox.tab;
-        let surface = colors().background;
-        div()
-            .w(px(self.inbox_list_width()))
-            .max_w_full()
-            .flex_none()
-            .px(px(8.0))
-            .pt(px(8.0))
-            .flex()
-            .child(track(surface).flex_1().min_w(px(0.0)).children(
-                RepositoryTab::ALL.into_iter().map(|tab| {
-                    let selected = current == tab;
-                    let id = SharedString::from(format!("repository-tab-{tab:?}"));
-                    lifted_tab(div().id(id), selected, surface, SWITCHER_HEIGHT)
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .px(px(6.0))
-                        .justify_center()
-                        .cursor_pointer()
-                        .text_size(px(12.0))
-                        .font_weight(if selected {
-                            gpui::FontWeight::MEDIUM
-                        } else {
-                            gpui::FontWeight::NORMAL
-                        })
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| this.select_repository_tab(tab, cx)),
-                        )
-                        .child(div().min_w(px(0.0)).truncate().child(match tab {
-                            // The switcher is narrow, and PRs is what people say.
-                            RepositoryTab::PullRequests => "PRs",
-                            _ => tab.label(),
-                        }))
-                }),
-            ))
+    fn inbox_list_limit(&self) -> f32 {
+        (self.center_content_width() - DETAIL_RESERVE).clamp(LIST_MIN_WIDTH, LIST_MAX_WIDTH)
     }
 
-    /// The list's width, which the switcher matches in every view.
+    /// Only a user drag changes the stored width. Reopening a sidebar
+    /// temporarily narrows the list to leave room for reading the PR.
     fn inbox_list_width(&self) -> f32 {
-        if self.settings.inbox.list_width.is_finite() {
-            self.settings
-                .inbox
-                .list_width
-                .clamp(LIST_MIN_WIDTH, LIST_MAX_WIDTH)
+        let preferred = self.settings.inbox.list_width;
+        let width = if preferred.is_finite() {
+            preferred
         } else {
-            LIST_WIDTH
-        }
+            InboxPreferences::DEFAULT_LIST_WIDTH
+        };
+        width.clamp(LIST_MIN_WIDTH, self.inbox_list_limit())
     }
 
     /// Switch tabs. A list returns to the task last selected there.
@@ -302,6 +352,8 @@ impl WorkspaceView {
         }
         self.dismiss_inbox_menu();
         self.settings.inbox.tab = tab;
+        self.work_inbox.show_item_actions = false;
+        self.work_inbox.detail_open = false;
         match tab.kind() {
             None => self.open_history(false, cx),
             Some(kind) => {
@@ -320,6 +372,67 @@ impl WorkspaceView {
         self.sync_terminal_surface_visibility(cx);
         self.persist_settings(cx);
         cx.notify();
+    }
+
+    fn unavailable_feed(&self, error: &str, cx: &mut Context<Self>) -> impl IntoElement {
+        let no_remote = self.work_inbox.github.connected == Some(false);
+        let (title, guidance) = if no_remote {
+            ("No GitHub remote", error)
+        } else if error.contains("gh auth login") {
+            (
+                "GitHub unavailable",
+                "Check your connection and sign in with gh auth login in a terminal.",
+            )
+        } else {
+            ("GitHub unavailable", error)
+        };
+        div()
+            .debug_selector(|| "inbox-source-notice".into())
+            .pt(px(68.0))
+            .px(px(20.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(10.0))
+            .child(github_icon(26.0))
+            .child(
+                div()
+                    .text_size(px(15.0))
+                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                    .text_color(colors().foreground)
+                    .child(title),
+            )
+            .child(
+                div()
+                    .max_w(px(310.0))
+                    .text_size(px(13.0))
+                    .text_center()
+                    .line_height(px(19.0))
+                    .text_color(colors().muted)
+                    .child(guidance.to_owned()),
+            )
+            .child(
+                div()
+                    .mt_1()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(
+                        quiet_button("inbox-view-history", "View history")
+                            .debug_selector(|| "inbox-view-history".into())
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.select_repository_tab(RepositoryTab::History, cx)
+                            })),
+                    )
+                    .child(
+                        quiet_button("inbox-retry", "Retry")
+                            .debug_selector(|| "inbox-retry".into())
+                            .border_1()
+                            .border_color(colors().border_subtle)
+                            .bg(colors().elevated)
+                            .on_click(cx.listener(|this, _, _, cx| this.refresh_inbox(cx))),
+                    ),
+            )
     }
 
     fn inbox_task_list(&self, cx: &mut Context<Self>) -> impl IntoElement {
@@ -343,11 +456,14 @@ impl WorkspaceView {
             .flex_col()
             .gap(px(2.0));
         if let Some(error) = &feed.error {
+            if feed.items.is_empty() {
+                return list.child(self.unavailable_feed(error, cx));
+            }
             list = list.child(message(error, true));
         }
         if feed.loading && feed.items.is_empty() {
             list = list.child(message("Loading…", false));
-        } else if groups.is_empty() {
+        } else if groups.is_empty() && feed.error.is_none() {
             let filtered = self.settings.inbox.filters_active()
                 || self.work_inbox.filter.project.is_some()
                 || !self.work_inbox.filter.query.is_empty();
@@ -358,7 +474,7 @@ impl WorkspaceView {
                 (WorkKind::Issue, false) => "No issues in your spaces.",
             }));
         }
-        // Tasks of several projects carry their project's color.
+        // Use the same tile as Spaces when the list spans multiple projects.
         let projects = self.work_inbox.filter.project.is_none() && self.snapshot.projects.len() > 1;
         // One group needs no heading: the list reads as before.
         let grouped = groups.len() > 1;
@@ -406,6 +522,8 @@ impl WorkspaceView {
     }
 
     pub(super) fn focus_inbox_search(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.work_inbox.detail_open = false;
+        self.sync_terminal_surface_visibility(cx);
         self.work_inbox.search_editing = true;
         self.work_inbox.comment_editing = false;
         self.work_inbox.composer_editing = false;
@@ -461,7 +579,8 @@ impl WorkspaceView {
         };
         let row_id = SharedString::from(format!("inbox-item-{url}"));
         div()
-            .id(row_id)
+            .id(row_id.clone())
+            .debug_selector(move || row_id.to_string())
             .px(px(10.0))
             .py(px(8.0))
             .rounded(px(SIDEBAR_ROW_RADIUS))
@@ -475,7 +594,12 @@ impl WorkspaceView {
                 let title = item.title.clone();
                 move |_, cx| sidebar_tooltip(title.clone(), cx)
             })
-            .on_click(cx.listener(move |this, _, _, cx| this.select_work_item(&url, cx)))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.work_inbox.detail_open = true;
+                this.select_work_item(&url, cx);
+                this.sync_terminal_surface_visibility(cx);
+                cx.notify();
+            }))
             .child(
                 div()
                     .pt(px(2.0))
@@ -522,15 +646,16 @@ impl WorkspaceView {
                             .text_size(px(11.5))
                             .text_color(colors().subtle)
                             .when(projects, |row| {
-                                row.when_some(item.project_id, |row, id| {
-                                    row.child(
-                                        div()
-                                            .size(px(8.0))
-                                            .flex_none()
-                                            .rounded(px(2.0))
-                                            .bg(project_color(id)),
-                                    )
-                                })
+                                row.when_some(
+                                    item.project_id.and_then(|id| self.snapshot.project(id)),
+                                    |row, project| {
+                                        row.child(ripple_tile(
+                                            &project.name,
+                                            SpaceActivity::Quiet,
+                                            12.0,
+                                        ))
+                                    },
+                                )
                             })
                             .child(div().flex_none().child(item.reference.clone()))
                             .when_some(item.pull_step(), |row, step| {
@@ -1012,13 +1137,13 @@ fn tinted(color: Rgba, alpha: f32) -> Hsla {
 }
 
 /// How many tasks a tab holds, in a small pill after its label.
-fn count_badge(count: usize, selected: bool) -> impl IntoElement {
+fn count_badge(count: String, selected: bool) -> impl IntoElement {
     div()
         .flex_none()
         .min_w(px(18.0))
         .h(px(18.0))
         .px(px(5.0))
-        .rounded_full()
+        .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
         .flex()
         .items_center()
         .justify_center()
@@ -1030,7 +1155,7 @@ fn count_badge(count: usize, selected: bool) -> impl IntoElement {
         } else {
             colors().muted
         })
-        .child(count.to_string())
+        .child(count)
 }
 
 fn quiet_button(
@@ -1076,23 +1201,6 @@ fn key_hint(key: &'static str) -> impl IntoElement {
         .text_size(px(10.0))
         .text_color(colors().subtle)
         .child(key)
-}
-
-/// The selected tab's line, drawn over the row's bottom edge so the label
-/// stays centered with the buttons beside it.
-/// A tab in a page's header, lifted off the page, its count beside the label.
-pub(super) fn page_tab(id: SharedString, selected: bool) -> gpui::Stateful<gpui::Div> {
-    crate::ui::tab_style::lifted_tab(div().id(id), selected, colors().background, 26.0)
-        .flex_none()
-        .px(px(10.0))
-        .gap(px(6.0))
-        .cursor_pointer()
-        .text_size(px(12.5))
-        .font_weight(if selected {
-            gpui::FontWeight::MEDIUM
-        } else {
-            gpui::FontWeight::NORMAL
-        })
 }
 
 fn group_heading(label: &'static str, count: usize, collapsed: bool) -> gpui::Stateful<gpui::Div> {
@@ -1159,7 +1267,7 @@ fn label_chip(label: &str) -> gpui::Div {
         .max_w(px(120.0))
         .h(px(18.0))
         .px(px(7.0))
-        .rounded_full()
+        .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
         .flex()
         .items_center()
         .border_1()

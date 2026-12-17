@@ -236,7 +236,7 @@ impl WorkspaceView {
             .whitespace_nowrap()
             .h(px(22.0))
             .px(px(8.0))
-            .rounded_full()
+            .rounded(px(TAB_RADIUS))
             .flex()
             .items_center()
             .gap(px(6.0))
@@ -676,7 +676,7 @@ impl WorkspaceView {
             },
             SettingsToggleRow {
                 label: "Workspace panel",
-                description: "Show Explorer and Changes on the right.",
+                description: "Show Files and Changes on the right.",
                 enabled: self.settings.right_sidebar_visible,
                 divider: false,
                 id: "settings-git-visible",
@@ -690,7 +690,44 @@ impl WorkspaceView {
                     this.toggle_general_setting(id, cx);
                 }));
         }
+        use crate::domain::chat::NewSessionMode;
+        let options = [
+            (NewSessionMode::Chat, "Chat"),
+            (NewSessionMode::Terminal, "Terminal"),
+        ];
+        let mode_switch = track(colors().panel).children(options.map(|(mode, label)| {
+            crate::ui::tab_style::lifted_tab(
+                div().id(SharedString::from(format!("setting-default-{label}"))),
+                self.settings.new_session_mode == mode,
+                colors().panel,
+                26.0,
+            )
+            .px(px(14.0))
+            .text_size(px(12.5))
+            .cursor_pointer()
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.settings.new_session_mode = mode;
+                this.persist_settings(cx);
+            }))
+            .child(label)
+        }));
         panel
+            .child(settings_section(
+                self.settings_section_heading(
+                    "New sessions",
+                    "Choose what opens with a new folder or the + button in the tab bar.",
+                ),
+                settings_card()
+                    .p(px(14.0))
+                    .flex()
+                    .items_center()
+                    .gap(px(10.0))
+                    .child(settings_row_label(
+                        "Default session",
+                        "⌘T always opens a terminal. ⇧⌘T opens a chat.",
+                    ))
+                    .child(mode_switch),
+            ))
             .child(settings_section(
                 self.settings_section_heading(
                     "Alerts",

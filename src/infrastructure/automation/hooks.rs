@@ -25,12 +25,7 @@ const CLAUDE_HOOK_SCRIPT: &str = r#"#!/bin/sh
 exit 0
 "#;
 
-const CODEX_HOOK_SCRIPT: &str = r#"#!/bin/sh
-# Managed by Vibra. Never fail a Codex hook: PermissionRequest treats errors as policy input.
-[ -n "$VIBRA_CLI" ] && [ -n "$VIBRA_AUTOMATION_SOCKET" ] && [ -n "$VIBRA_PANE_ID" ] || exit 0
-"$VIBRA_CLI" +agent hook codex "$1" >/dev/null 2>&1 || true
-exit 0
-"#;
+const CODEX_HOOK_SCRIPT: &str = include_str!("vibra-codex.sh");
 
 #[derive(Clone, Copy)]
 struct HookEntry {

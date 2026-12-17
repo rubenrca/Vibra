@@ -10,7 +10,12 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use crate::domain::agents::AgentKind;
-use crate::domain::usage::timestamp;
+
+fn timestamp(value: &str) -> Option<i64> {
+    chrono::DateTime::parse_from_rfc3339(value)
+        .ok()
+        .map(|date| date.timestamp())
+}
 
 /// Days the token history covers, today included.
 pub const TOKEN_DAYS: usize = 7;

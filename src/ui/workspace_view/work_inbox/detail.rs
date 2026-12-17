@@ -469,6 +469,7 @@ impl WorkspaceView {
         {
             return;
         }
+        self.work_inbox.detail_open = true;
         self.work_inbox.detail_tab = tab;
         self.load_inbox_detail(false, cx);
         self.sync_inbox_review_preferences(cx);
@@ -708,6 +709,7 @@ impl WorkspaceView {
     pub(in crate::ui::workspace_view) fn visible_inbox_terminal(&self) -> Option<Uuid> {
         if self.workspace_section != WorkspaceSection::Inbox
             || self.settings.inbox.tab == RepositoryTab::History
+            || (self.compact_inbox() && !self.work_inbox.detail_open)
             || !self.work_inbox.discussion_open
         {
             return None;

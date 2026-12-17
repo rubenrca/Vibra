@@ -1,8 +1,4 @@
-//! Activity: what runs for the spaces, read-only, like a small activity
-//! monitor. Tiles sum up the servers, the agents, the fullest context, the
-//! quotas and today's tokens; below them, every subscription in full, each
-//! space with its servers, memory and agents, then what runs outside Vibra. Sampling runs only while
-//! Activity is in front.
+//! Activity samples processes, local agent context and token history while visible.
 
 use std::collections::HashMap;
 use std::f32::consts::PI;
@@ -20,7 +16,7 @@ use crate::domain::activity::{
     token_label,
 };
 use crate::domain::agents::AgentKind;
-use crate::domain::usage::now_timestamp;
+use crate::domain::clock::unix_now;
 use crate::infrastructure::activity::{
     AgentSession, ContextReader, PaneProbe, TokenCounter, sample_processes,
 };
@@ -30,9 +26,9 @@ use crate::ui::agent_marks::{agent_status_color, agent_tile, icon_tile};
 use crate::ui::space_marks::{SpaceActivity, ripple_tile};
 use crate::ui::theme::{colors, mix};
 
-use super::chrome::{card, format_sidebar_path};
+use super::ToolTab;
+use super::chrome::{card, format_sidebar_path, icon_button, navigation_tab, tool_header};
 use super::spaces::{agent_state_short_label, elapsed_label};
-use super::usage::{QuotaGlance, provider_kind};
 use super::{WorkspaceSection, WorkspaceView, sidebar_tooltip};
 
 /// Processes and ports change by the second; this keeps up without load.
@@ -40,18 +36,26 @@ const SAMPLE_INTERVAL: Duration = Duration::from_secs(3);
 /// Transcripts are read incrementally, but a week of them is not free.
 const TOKEN_INTERVAL: Duration = Duration::from_secs(20);
 const CONTENT_MAX_WIDTH: f32 = 1080.0;
-const TILE_HEIGHT: f32 = 116.0;
-const TILE_MIN_WIDTH: f32 = 196.0;
-const TILE_RADIUS: f32 = 12.0;
-const RING_SIZE: f32 = 58.0;
-const RING_STROKE: f32 = 6.0;
+const TILE_HEIGHT: f32 = 106.0;
+const TILE_RADIUS: f32 = crate::ui::theme::CONTROL_RADIUS;
+const RING_SIZE: f32 = 46.0;
+const RING_STROKE: f32 = 4.0;
 const ROW_TILE_SIZE: f32 = 28.0;
 const AGENT_TILE_SIZE: f32 = 16.0;
 const CONTEXT_BAR_WIDTH: f32 = 96.0;
 const MEMORY_COLUMN_WIDTH: f32 = 64.0;
 
+#[derive(Default, Clone, Copy, PartialEq, Eq, Debug)]
+enum ActivityPage {
+    #[default]
+    Overview,
+    Agents,
+    Servers,
+}
+
 #[derive(Default)]
 pub(super) struct ActivityState {
+    page: ActivityPage,
     contexts: Arc<Mutex<ContextReader>>,
     counter: Arc<Mutex<TokenCounter>>,
     sample: Option<ProcessSample>,
@@ -152,7 +156,7 @@ impl WorkspaceView {
             self.activity._count_task = Some(cx.spawn(async move |this, cx| {
                 let history = cx
                     .background_spawn(async move {
-                        let now = now_timestamp();
+                        let now = unix_now() as i64;
                         let offset = local_utc_offset(now);
                         counter
                             .lock()
@@ -244,56 +248,166 @@ impl WorkspaceView {
             .collect()
     }
 
+    fn activity_header(&self, cx: &mut Context<Self>) -> Div {
+        let width = self.center_content_width();
+        let active = self.activity.page;
+        let sampled = self.activity.sample.is_some();
+        tool_header(ToolTab::Activity, width)
+            .children(
+                [
+                    (
+                        ActivityPage::Overview,
+                        "activity-overview",
+                        "Overview",
+                        "chrome-icons/rows.svg",
+                    ),
+                    (
+                        ActivityPage::Agents,
+                        "activity-agents",
+                        "Agents",
+                        "chrome-icons/prompt.svg",
+                    ),
+                    (
+                        ActivityPage::Servers,
+                        "activity-servers",
+                        "Servers",
+                        "chrome-icons/terminal.svg",
+                    ),
+                ]
+                .map(|(page, id, label, icon)| {
+                    navigation_tab(id, label, (width >= 445.0).then_some(icon), active == page)
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.activity.page = page;
+                            cx.notify();
+                        }))
+                }),
+            )
+            .child(div().flex_1().min_w(px(0.0)))
+            .when(sampled && width >= 530.0, |bar| {
+                bar.child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
+                        .text_color(colors().muted)
+                        .text_size(px(11.5))
+                        .child(div().size(px(6.0)).rounded_full().bg(colors().success))
+                        .child("Live"),
+                )
+            })
+            .child(
+                icon_button("activity-refresh", "chrome-icons/refresh.svg", 25.0, true)
+                    .debug_selector(|| "activity-refresh".into())
+                    .cursor_pointer()
+                    .hover(|b| b.bg(hover_fill()))
+                    .tooltip(|_, cx| sidebar_tooltip("Refresh local process and agent data", cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        if !cfg!(test) {
+                            this.activity.counted_at = None;
+                            this.refresh_activity(cx);
+                        }
+                    })),
+            )
+    }
+
     pub(super) fn activity_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let spaces = self.activity_spaces(cx);
-        let outside = self
+        let page = self.activity.page;
+        let mut spaces = self.activity_spaces(cx);
+        let mut outside = self
             .activity
             .sample
             .as_ref()
-            .map(|sample| sample.outside.clone())
+            .map(|s| s.outside.clone())
             .unwrap_or_default();
+        match page {
+            ActivityPage::Overview => {}
+            ActivityPage::Agents => {
+                spaces.retain(|s| !s.agents.is_empty());
+                outside.retain(|g| !g.agents.is_empty());
+                // Put requests for input before active work, then idle sessions.
+                let priority = |agent: &SpaceAgent| match agent.state {
+                    Some(AgentRuntimeState::Waiting) => 0,
+                    Some(AgentRuntimeState::Working) => 1,
+                    _ => 2,
+                };
+                for space in &mut spaces {
+                    space.servers.clear();
+                    space.agents.sort_by_key(priority);
+                }
+                spaces.sort_by_key(|s| priority(&s.agents[0]));
+                for group in &mut outside {
+                    group.servers.clear();
+                }
+            }
+            ActivityPage::Servers => {
+                spaces.retain(|s| !s.servers.is_empty());
+                outside.retain(|g| !g.servers.is_empty());
+                for space in &mut spaces {
+                    space.agents.clear();
+                }
+                for group in &mut outside {
+                    group.agents.clear();
+                }
+            }
+        }
+        let overview = page == ActivityPage::Overview;
+        let empty = spaces.is_empty() && outside.is_empty();
         let body = div()
             .flex_none()
             .w_full()
             .max_w(px(CONTENT_MAX_WIDTH))
-            .px(px(20.0))
+            .px(px(if self.center_content_width() < 500.0 {
+                12.0
+            } else {
+                20.0
+            }))
             .pt(px(18.0))
             .pb(px(24.0))
             .flex()
             .flex_col()
-            .gap(px(22.0))
-            .child(self.activity_tiles(&spaces, &outside))
-            .child(self.usage_section(cx))
-            .child(self.spaces_section(spaces, cx))
+            .gap(px(20.0))
+            .when(overview, |body| {
+                body.child(self.activity_tiles(&spaces, &outside))
+            })
+            .when(!spaces.is_empty(), |body| {
+                body.child(self.spaces_section(spaces, cx))
+            })
             .when(!outside.is_empty(), |body| {
                 body.child(self.outside_section(outside))
             })
-            .child(
-                div()
-                    .text_size(px(11.5))
-                    .line_height(px(16.0))
-                    .text_color(colors().subtle)
-                    .child(
-                        "Read-only. A space's memory is what its terminals run. Tokens are \
-                         input and output, without cache reads.",
-                    ),
-            );
-        card(colors().background)
+            .when(empty, |body| {
+                body.child(
+                    div()
+                        .py(px(42.0))
+                        .text_center()
+                        .text_size(px(13.0))
+                        .text_color(colors().subtle)
+                        .child(match page {
+                            ActivityPage::Overview => "No spaces open",
+                            ActivityPage::Servers if self.activity.sample.is_none() => {
+                                "Looking for local servers…"
+                            }
+                            ActivityPage::Servers => "No local servers are listening.",
+                            ActivityPage::Agents => "No agent sessions yet.",
+                        }),
+                )
+            });
+        card(colors().terminal)
             .id("activity")
+            .debug_selector(|| "activity".into())
             .flex_1()
             .min_w(px(0.0))
             .h_full()
             .flex()
             .flex_col()
+            .child(self.activity_header(cx))
             .child(
                 div()
-                    .id("activity-scroll")
+                    .id(SharedString::from(format!("activity-scroll-{page:?}")))
                     .flex_1()
                     .min_h(px(0.0))
                     .overflow_y_scroll()
-                    // A column, so the body keeps its own height and the
-                    // scroll reaches its end; in a row it was stretched to
-                    // the viewport and what overflowed could not be reached.
                     .flex()
                     .flex_col()
                     .items_center()
@@ -302,7 +416,7 @@ impl WorkspaceView {
             .into_any_element()
     }
 
-    /// Servers, agents, the fullest context, each quota, and today's tokens.
+    /// Servers, agents, the fullest context, and today's tokens.
     fn activity_tiles(&self, spaces: &[SpaceSummary], outside: &[OutsideGroup]) -> Div {
         let sampled = self.activity.sample.is_some();
         let servers = spaces
@@ -316,15 +430,8 @@ impl WorkspaceView {
         let memory = spaces.iter().filter_map(|space| space.memory).sum::<u64>()
             + outside.iter().map(|group| group.memory).sum::<u64>();
         let running = tile(
-            label_row("Running", None),
-            sampled.then(|| {
-                div()
-                    .text_size(px(11.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(colors().success)
-                    .child("Live")
-                    .into_any_element()
-            }),
+            label_row("Servers", None),
+            None,
             value_row(
                 if sampled {
                     servers.to_string()
@@ -416,7 +523,7 @@ impl WorkspaceView {
                 if agents.is_empty() {
                     "No agents running".to_owned()
                 } else {
-                    "Waiting for a Claude or Codex turn".to_owned()
+                    "No context reported".to_owned()
                 },
             ),
         };
@@ -442,15 +549,33 @@ impl WorkspaceView {
             ),
         };
 
+        // Keep related metrics in pairs, never a row of three with one
+        // oversized card below it. The smallest supported center fits two.
+        let width = self.center_content_width();
+        let pair = |first: Div, second: Div| {
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .flex()
+                .when(width < 338.0, |row| row.flex_col().flex_none().w_full())
+                .gap(px(9.0))
+                .child(first)
+                .child(second)
+        };
         div()
             .flex()
-            .flex_wrap()
-            .gap(px(10.0))
-            .child(running)
-            .child(agents_tile)
-            .child(context_tile)
-            .children(self.usage.glances().into_iter().map(quota_tile))
-            .child(tokens_tile)
+            .flex_none()
+            .w_full()
+            .gap(px(9.0))
+            .when(width < 824.0, |metrics| metrics.flex_col())
+            .child(pair(
+                agents_tile.debug_selector(|| "metric-agents".into()),
+                running.debug_selector(|| "metric-servers".into()),
+            ))
+            .child(pair(
+                context_tile.debug_selector(|| "metric-context".into()),
+                tokens_tile.debug_selector(|| "metric-today".into()),
+            ))
     }
 
     fn spaces_section(&self, spaces: Vec<SpaceSummary>, cx: &mut Context<Self>) -> Div {
@@ -459,7 +584,27 @@ impl WorkspaceView {
             .flex()
             .flex_col()
             .gap(px(6.0))
-            .child(section_heading("Spaces", count))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .pb(px(9.0))
+                    .border_b_1()
+                    .border_color(colors().border_subtle)
+                    .child(section_heading("Spaces", count))
+                    .child(div().flex_1())
+                    .child(
+                        div()
+                            .id("memory-label")
+                            .text_size(px(11.5))
+                            .text_color(colors().subtle)
+                            .pr(px(10.0))
+                            .tooltip(|_, cx| {
+                                sidebar_tooltip("Memory used by the processes in each space", cx)
+                            })
+                            .child("Memory"),
+                    ),
+            )
             .when(spaces.is_empty(), |section| {
                 section.child(empty_note("No spaces open"))
             })
@@ -522,7 +667,7 @@ impl WorkspaceView {
             }
         });
         let status_color = match state {
-            Some(AgentRuntimeState::Waiting) => {
+            Some(AgentRuntimeState::Waiting | AgentRuntimeState::Working) => {
                 agent_status_color(state, attention).unwrap_or_else(|| colors().subtle)
             }
             _ => colors().subtle,
@@ -531,7 +676,7 @@ impl WorkspaceView {
             .id(SharedString::from(format!("activity-agent-{session_id}")))
             // Under the space's name, past its tile.
             .ml(px(ROW_TILE_SIZE + 10.0))
-            .h(px(24.0))
+            .h(px(28.0))
             .px(px(6.0))
             .rounded(px(6.0))
             .flex()
@@ -562,7 +707,10 @@ impl WorkspaceView {
                         .child(status),
                 )
             })
-            .child(context_meter(fill))
+            .when(
+                fill.is_some() && self.center_content_width() >= 520.0,
+                |line| line.child(context_meter(fill)),
+            )
             .into_any_element()
     }
 
@@ -617,10 +765,12 @@ fn tile(
 ) -> Div {
     div()
         .flex_1()
-        .min_w(px(TILE_MIN_WIDTH))
+        .min_w(px(0.0))
+        .min_h(px(TILE_HEIGHT))
         .h(px(TILE_HEIGHT))
-        .px(px(14.0))
-        .py(px(12.0))
+        .overflow_hidden()
+        .px(px(12.0))
+        .py(px(10.0))
         .rounded(px(TILE_RADIUS))
         .border_1()
         .border_color(colors().border_subtle)
@@ -664,7 +814,9 @@ fn label_row(label: &'static str, kind: Option<&str>) -> Div {
 
 fn big_value(value: impl Into<SharedString>) -> Div {
     tabular(div())
-        .text_size(px(28.0))
+        .min_w(px(0.0))
+        .truncate()
+        .text_size(px(24.0))
         .line_height(px(32.0))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(colors().foreground)
@@ -735,46 +887,6 @@ fn ring_row(
                     )
                 }),
         )
-}
-
-/// A quota: the session window on the ring, the week beside it.
-fn quota_tile(glance: QuotaGlance) -> Div {
-    let QuotaGlance {
-        id,
-        name,
-        session,
-        weekly,
-        reset,
-        stale,
-    } = glance;
-    let (window, percent, second) = match (session, weekly) {
-        (Some(session), weekly) => (
-            "5-hour",
-            session,
-            weekly.map(|weekly| ("Week", format!("{weekly:.0}%"))),
-        ),
-        (None, Some(weekly)) => ("Week", weekly, None),
-        (None, None) => ("Usage", 0.0, None),
-    };
-    let caption = match (reset, stale) {
-        (_, true) => "Outdated, retrying".to_owned(),
-        (Some(reset), false) => reset,
-        (None, false) => String::new(),
-    };
-    tile(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .text_size(px(12.0))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(colors().muted)
-            .child(agent_tile(provider_kind(&id), AGENT_TILE_SIZE))
-            .child(format!("{name} · {window}")),
-        None,
-        ring_row(percent, quota_color(percent), second, None),
-        caption,
-    )
 }
 
 /// Tokens per day over the week, today in the accent.
@@ -897,7 +1009,7 @@ fn row_frame(id: String, interactive: bool) -> Stateful<Div> {
         .id(SharedString::from(id))
         .px(px(10.0))
         .py(px(9.0))
-        .rounded(px(10.0))
+        .rounded(px(crate::ui::theme::CONTROL_RADIUS))
         .flex()
         .flex_col()
         .gap(px(6.0))
@@ -1009,16 +1121,8 @@ fn context_color(percent: f64) -> Rgba {
     }
 }
 
-fn quota_color(percent: f64) -> Rgba {
-    match percent {
-        value if value >= 95.0 => colors().danger,
-        value if value >= 80.0 => colors().warning,
-        _ => colors().accent,
-    }
-}
-
 fn tile_fill() -> Rgba {
-    mix(colors().background, colors().foreground, 0.03)
+    mix(colors().terminal, colors().foreground, 0.026)
 }
 
 fn hover_fill() -> Rgba {

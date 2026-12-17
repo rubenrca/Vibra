@@ -11,24 +11,23 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, DragMoveEvent, MouseButton, MouseDownEvent, Pixels,
-    SharedString, Timer, Window, div, prelude::*, px, svg,
+    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Timer,
+    Window, div, prelude::*, px, svg,
 };
 use uuid::Uuid;
 
 use crate::NewSpace;
 use crate::domain::agents::{AgentAttention, AgentRuntimeState};
-use crate::infrastructure::settings::{MAX_AGENTS_PANEL_HEIGHT, MIN_AGENTS_PANEL_HEIGHT};
+use crate::infrastructure::settings::MIN_AGENTS_PANEL_HEIGHT;
 use crate::ports::files::FileSystemPort;
 use crate::ui::agent_marks::{agent_status_color, agent_tile_stack};
 use crate::ui::space_marks::{SpaceActivity, ripple_tile};
 use crate::ui::theme::{colors, frame, frame_hover, frame_selected, lift};
 
 use super::chrome::{SIDEBAR_ROW_INSET, sidebar_row_width, yield_to_space_name};
-use super::navigation::{section_divider, section_label};
 use super::{
-    ContextMenuKind, PaneIdentity, SIDEBAR_CONTROL_SIZE, SidebarResizeDragView, WorkspaceSection,
-    WorkspaceView, sidebar_tooltip,
+    ContextMenuKind, PaneIdentity, SIDEBAR_CONTROL_SIZE, WorkspaceSection, WorkspaceView,
+    sidebar_tooltip,
 };
 
 /// Time-in-state labels count minutes, so this is often enough to keep them true.
@@ -41,14 +40,6 @@ const AGENT_CARD_PITCH: f32 = 50.0;
 /// The agent's tile, inset as far from the card's left edge as from its top.
 const AGENT_TILE_SIZE: f32 = 28.0;
 const AGENT_TILE_INSET: f32 = (AGENT_CARD_PITCH - 2.0 - AGENT_TILE_SIZE) / 2.0;
-/// Room the spaces keep above Agents while it is dragged taller.
-const MIN_SPACES_HEIGHT: f32 = 96.0;
-/// Grab area of the line between the spaces and Agents.
-const AGENTS_RESIZE_HANDLE: f32 = 7.0;
-
-/// Drag payload of the line between the spaces and the Agents list.
-#[derive(Clone, Copy)]
-pub(super) struct AgentsResizeDrag;
 
 /// A space's label: `~` for the home folder, else the folder's name.
 pub(super) fn space_name(root: &Path, home: Option<&Path>) -> String {
@@ -146,28 +137,6 @@ impl WorkspaceView {
         self.show_terminal_tab(window, cx);
     }
 
-    /// The Agents list grows from its bottom edge up to the pointer, leaving
-    /// the spaces room above it. The size is saved when the drag ends.
-    pub(super) fn resize_agents_panel(
-        &mut self,
-        event: &DragMoveEvent<AgentsResizeDrag>,
-        _: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let bottom: f32 = event.bounds.bottom().into();
-        let available: f32 = event.bounds.size.height.into();
-        let pointer: f32 = event.event.position.y.into();
-        let tallest =
-            (available - MIN_SPACES_HEIGHT).clamp(MIN_AGENTS_PANEL_HEIGHT, MAX_AGENTS_PANEL_HEIGHT);
-        let height = (bottom - pointer).clamp(MIN_AGENTS_PANEL_HEIGHT, tallest);
-        if (self.settings.agents_panel_height - height).abs() < 0.5 {
-            return;
-        }
-        self.settings.agents_panel_height = height;
-        self.sidebar_resize_dirty = true;
-        cx.notify();
-    }
-
     /// Records when an agent entered its current state; the list shows how long ago.
     pub(super) fn track_agent_state_since(
         &mut self,
@@ -205,12 +174,10 @@ impl WorkspaceView {
         }));
     }
 
-    /// Keeps the spaces' ripples moving while one of them has an agent working
-    /// or waiting and the sidebar shows them; stops the tick otherwise, so an
-    /// idle window does not redraw.
+    /// Only Activity animates agents on folder tiles. The folder list in
+    /// Spaces stays quiet and doesn't need a redraw clock.
     pub(super) fn sync_ripple_clock(&mut self, cx: &mut Context<Self>) {
-        let shown = self.workspace_section != WorkspaceSection::Settings
-            && self.left_sidebar_progress > 0.001;
+        let shown = self.workspace_section == WorkspaceSection::Activity;
         let moving = shown
             && self
                 .snapshot
@@ -277,37 +244,16 @@ impl WorkspaceView {
             .flat_map(|(_, agents)| agents)
             .map(|agent| self.sidebar_agent_card(agent, cx))
             .collect();
-        // Shrinks before overflowing a short window; the spaces give way first.
+        // Only the list contents change when the first agent starts or
+        // the last one leaves. The user owns the height in both states.
         div()
-            .relative()
+            .debug_selector(|| "agents-panel".into())
             .h(px(self.settings.agents_panel_height))
             .min_h(px(MIN_AGENTS_PANEL_HEIGHT))
             .flex_shrink()
             .flex()
             .flex_col()
-            .child(section_divider())
-            .child(
-                div()
-                    .id("agents-resize-handle")
-                    .debug_selector(|| "agents-resize-handle".into())
-                    .absolute()
-                    .left_0()
-                    .right_0()
-                    .top(px(-AGENTS_RESIZE_HANDLE / 2.0))
-                    .h(px(AGENTS_RESIZE_HANDLE))
-                    // Over the line; pointing at it shows where to drag.
-                    .rounded(px(AGENTS_RESIZE_HANDLE / 2.0))
-                    .hover(|handle| handle.bg(frame_hover()))
-                    .cursor_ns_resize()
-                    .on_drag(AgentsResizeDrag, |_, _, _, cx| {
-                        cx.new(|_| SidebarResizeDragView)
-                    }),
-            )
-            .child(
-                div()
-                    .px(px(SIDEBAR_ROW_INSET))
-                    .child(section_label("Agents")),
-            )
+            .child(self.agents_header(cx))
             .child(
                 div()
                     .id("sidebar-agents")
@@ -319,10 +265,10 @@ impl WorkspaceView {
                     .when(empty, |list| {
                         list.child(
                             div()
-                                .px(px(8.0))
+                                .px(px(10.0))
                                 .pt(px(2.0))
-                                .text_size(px(12.0))
-                                .line_height(px(17.0))
+                                .text_size(px(12.5))
+                                .line_height(px(18.0))
                                 .text_color(colors().subtle)
                                 .child("No agents running"),
                         )
@@ -372,6 +318,7 @@ impl WorkspaceView {
         let card_bounds = Rc::new(Cell::new(Bounds::<Pixels>::default()));
         div()
             .id(SharedString::from(format!("sidebar-agent-{session_id}")))
+            .debug_selector(move || format!("sidebar-agent-{session_id}"))
             .relative()
             .w(px(sidebar_row_width(self.left_sidebar_width())))
             .min_h(px(AGENT_CARD_PITCH - 2.0))
@@ -479,13 +426,19 @@ impl WorkspaceView {
                             )
                             .when_some(branch, |line, branch| {
                                 line.child(
-                                    svg()
-                                        .path("chrome-icons/git-branch.svg")
-                                        .size(px(11.0))
-                                        .flex_none()
-                                        .text_color(colors().subtle),
+                                    yield_to_space_name(div())
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(4.0))
+                                        .child(
+                                            svg()
+                                                .path("chrome-icons/git-branch.svg")
+                                                .size(px(11.0))
+                                                .flex_none()
+                                                .text_color(colors().subtle),
+                                        )
+                                        .child(div().min_w(px(0.0)).truncate().child(branch)),
                                 )
-                                .child(yield_to_space_name(div()).child(branch))
                             }),
                     ),
             )

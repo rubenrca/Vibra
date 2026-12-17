@@ -196,6 +196,30 @@ pub struct TerminalCursor {
     pub blinking: bool,
 }
 
+/// BGRA pixels shared by all placements of the same image. Each new set of
+/// pixels has a distinct generation, even if the program reused an image id.
+#[derive(Debug, PartialEq, Eq)]
+pub struct TerminalBitmap {
+    pub generation: u64,
+    pub width: u32,
+    pub height: u32,
+    pub pixels: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerminalImage {
+    pub bitmap: Arc<TerminalBitmap>,
+    pub layer: u32,
+    pub z: i32,
+    pub column: i32,
+    pub row: i32,
+    pub offset: [u32; 2],
+    pub size: [u32; 2],
+    pub cell: [u32; 2],
+    /// Cropped region in source pixels (x, y, width, height).
+    pub source: [u32; 4],
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct TerminalSnapshot {
     pub columns: usize,
@@ -204,6 +228,7 @@ pub struct TerminalSnapshot {
     pub cursor: Option<TerminalCursor>,
     pub display_offset: usize,
     pub history_size: usize,
+    pub images: Vec<TerminalImage>,
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

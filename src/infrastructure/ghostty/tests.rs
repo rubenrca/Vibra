@@ -184,15 +184,18 @@ fn native_engine_errors_invalidate_the_terminal_once() {
 }
 #[test]
 fn real_pty_input_resize_exit_and_environment() {
+    let id = Uuid::new_v4();
     let t = GhosttyTerminal::spawn(
-        Uuid::new_v4(),
+        id,
         Path::new("/tmp"),
-        &HashMap::new(),
+        &HashMap::from([("VIBRA_PANE_ID".into(), id.to_string())]),
         Some((
             "/bin/sh",
             &[
                 "-c",
                 concat!(
+                    "[ \"$TERM_PROGRAM\" = Vibra ] && [ \"$VIBRA_PANE_ID\" = \"$VIBRA_SESSION_ID\" ] && ",
+                    "[ -z \"$REX_BLOCK$REX_SERVER$REX_BIN_DIR$VIBRA_CHAT\" ] || exit 8; ",
                     "printf 'READY\\n'; read answer; ",
                     "printf 'ANSWER=%s TERM=%s\\n' \"$answer\" \"$TERM\"; ",
                     "stty size; exit 7"
@@ -223,6 +226,105 @@ fn real_pty_input_resize_exit_and_environment() {
     }
     assert!(t.send_input(vec![b'x']).is_err());
 }
+#[test]
+fn zsh_keeps_profiles_and_routes_only_local_interactive_codex_to_the_pane() {
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let id = Uuid::new_v4();
+    let root = std::env::temp_dir().join(format!("vibra zsh {id}"));
+    let dot = root.join("user config");
+    let hook = root.join(".vibra/agent-hooks/vibra-codex.sh");
+    fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    fs::create_dir_all(&dot).unwrap();
+    fs::write(&hook, "#!/bin/sh\nexit 0\n").unwrap();
+    fs::set_permissions(&hook, fs::Permissions::from_mode(0o700)).unwrap();
+    let cli = root.join("codex");
+    fs::write(
+        &cli,
+        r#"#!/bin/sh
+if [ "$1" = --help ]; then echo "  --no-daemon"; exit 0; fi
+printf 'RUN'
+for arg do printf '<%s>' "$arg"; done
+printf '\n'
+"#,
+    )
+    .unwrap();
+    fs::set_permissions(&cli, fs::Permissions::from_mode(0o700)).unwrap();
+    for (name, c) in [
+        (".zshenv", "E"),
+        (".zprofile", "P"),
+        (".zshrc", "R"),
+        (".zlogin", "L"),
+    ] {
+        fs::write(dot.join(name), format!("v_test+={c}\n")).unwrap();
+    }
+    let profile = dot.join(".zlogin");
+    fs::write(
+        profile,
+        r#"v_test+=L
+export PATH="$HOME:/usr/bin:/bin"
+[[ $ZDOTDIR == "$HOME/user config" ]] || exit 5
+[[ -z $VIBRA_ORIGINAL_ZDOTDIR ]] || exit 6
+PROMPT='my original prompt '
+setopt nounset
+printf 'FILES=%s\n' "$v_test"
+codex
+codex --approve-for-me 'two words'
+codex --yolo
+codex --no-daemon resume id
+codex resume
+codex exec 'unmodified'
+codex agents
+codex doctor
+codex --remote unix://
+codex < /dev/null
+print -r -- 'COMPLETE'
+"#,
+    )
+    .unwrap();
+    let env = HashMap::from([
+        ("HOME".into(), root.to_string_lossy().into_owned()),
+        ("ZDOTDIR".into(), dot.to_string_lossy().into_owned()),
+        ("VIBRA_CLI".into(), "/bin/false".into()),
+        ("VIBRA_AUTOMATION_SOCKET".into(), "test".into()),
+        ("VIBRA_PANE_ID".into(), id.to_string()),
+    ]);
+    let t = GhosttyTerminal::spawn(id, &root, &env, Some(("/bin/zsh", &["-l"]))).unwrap();
+    wait_for(&t, "my original prompt");
+    let output = t.engine.lock().unwrap().text(false).unwrap();
+    assert!(output.contains("FILES=EPRL"), "{output}");
+    let runs: Vec<_> = output
+        .lines()
+        .map(str::trim)
+        .filter(|l| l.starts_with("RUN"))
+        .collect();
+    assert_eq!(
+        runs,
+        [
+            "RUN<--no-daemon>",
+            "RUN<--no-daemon><--approve-for-me><two words>",
+            "RUN<--no-daemon><--yolo>",
+            "RUN<--no-daemon><resume><id>",
+            "RUN<--no-daemon><resume>",
+            "RUN<exec><unmodified>",
+            "RUN<agents>",
+            "RUN<doctor>",
+            "RUN<--remote><unix://>",
+            "RUN",
+        ],
+        "{output}"
+    );
+    // A login shell can write its history asynchronously while shutting
+    // down. Wait for it to exit before removing its temporary HOME.
+    t.send_input(b"exit 0\n".to_vec()).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while t.alive.load(Ordering::Acquire) {
+        assert!(Instant::now() < deadline, "zsh did not exit");
+        thread::sleep(Duration::from_millis(10));
+    }
+    drop(t);
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn real_pty_ctrl_c_and_query_reply() {
     let t = GhosttyTerminal::spawn(
@@ -807,4 +909,142 @@ fn shutdown_reaps_child() {
         unsafe { libc::waitpid(t.pid as i32, std::ptr::null_mut(), libc::WNOHANG) },
         -1
     );
+}
+
+#[test]
+fn real_pty_preserves_a_codex_viewer_hyperlink_and_picture_in_one_frame() {
+    use crate::infrastructure::chat::visualize::{TerminalTarget, home};
+    let id = "019b5750-7c72-7777-8050-07645fda4e5b";
+    let uri = format!(
+        "file://{}/visualization-viewers/{id}/{id}/.codex-viewers/demo.html",
+        home().unwrap().display()
+    )
+    .replace(' ', "%20");
+    let script = r#"
+        printf '\033]8;;%s\033\\Open visualization\033]8;;\033\\\n' "$TEST_LINK"
+        printf '\033_Ga=T,C=1,q=2,i=5,c=2,r=1,s=1,v=1,f=24;/wAA\033\\\nREADY\n'
+        read -r reply
+    "#;
+    let t = GhosttyTerminal::spawn(
+        Uuid::new_v4(),
+        Path::new("/tmp"),
+        &HashMap::from([("TEST_LINK".into(), uri.clone())]),
+        Some(("/bin/sh", &["-c", script])),
+    )
+    .unwrap();
+    wait_for(&t, "READY");
+    let frame = t.snapshot();
+    let link = t.hyperlink_at(TerminalPoint::default()).unwrap();
+    assert_eq!(link, uri);
+    let target = TerminalTarget::link(&link).expect("Codex link survived VT decoding");
+    assert_eq!(target.thread.unwrap().to_string(), id);
+    assert_eq!(target.visual.title, "demo");
+    assert_eq!(frame.images.len(), 1);
+    assert_eq!(frame.images[0].bitmap.pixels, [0, 0, 255, 255]);
+    t.shutdown();
+}
+
+#[test]
+fn kitty_probe_and_direct_rgb_placement_survive_redraw_then_delete() {
+    let mut e = engine();
+    e.feed(b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\");
+    let reply = String::from_utf8(e.callbacks.replies.drain(..).collect()).unwrap();
+    assert!(reply.contains("i=31;OK"), "Kitty probe response {reply:?}");
+    assert!(e.snapshot().unwrap().images.is_empty());
+    e.feed(b"\x1b[3;4H\x1b_Ga=T,i=42,C=1,s=2,v=1,c=4,r=2,f=24;/wAAAP8A\x1b\\");
+    let view = e.snapshot().unwrap();
+    assert_eq!(view.images.len(), 1);
+    let image = &view.images[0];
+    assert_eq!((image.row, image.column), (2, 3));
+    assert_eq!(image.source, [0, 0, 2, 1]);
+    assert_eq!(image.size, [32, 36]);
+    assert_eq!(image.bitmap.pixels, [0, 0, 255, 255, 0, 255, 0, 255]);
+    e.feed(b"test");
+    assert!(Arc::ptr_eq(
+        &image.bitmap,
+        &e.snapshot().unwrap().images[0].bitmap
+    ));
+    e.feed(b"\x1b_Ga=d,d=I,i=42\x1b\\");
+    assert!(e.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn kitty_direct_png_with_alpha_and_fragmented_input() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([12, 34, 56, 78]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    let mut e = engine();
+    let seq = format!(
+        "\x1b_Ga=T,i=17,f=100,t=d,c=2,r=2;{}\x1b\\",
+        STANDARD.encode(bytes.get_ref())
+    );
+    for chunk in seq.as_bytes().chunks(5) {
+        e.feed(chunk);
+    }
+    let snapshot = e.snapshot().unwrap();
+    assert_eq!(snapshot.images.len(), 1);
+    assert_eq!(snapshot.images[0].bitmap.pixels, [56, 34, 12, 78].repeat(4));
+    e.feed(b"\x1b[?1049h");
+    assert!(e.snapshot().unwrap().images.is_empty());
+    e.feed(b"\x1b[?1049l");
+    assert_eq!(e.snapshot().unwrap().images.len(), 1);
+}
+
+#[test]
+fn kitty_virtual_placements_follow_unicode_placeholder_cells() {
+    let mut e = engine();
+    e.feed(b"\x1b_Ga=t,i=1,t=d,f=24,s=2,v=1;/wAAAP8A\x1b\\");
+    e.feed(b"\x1b_Ga=p,U=1,i=1,c=2,r=1\x1b\\");
+    assert!(e.snapshot().unwrap().images.is_empty());
+    e.feed(
+        "\x1b[2;5H\x1b[38;5;1m\u{10eeee}\u{0305}\u{0305}\u{10eeee}\u{0305}\u{030d}\x1b[39m"
+            .as_bytes(),
+    );
+    let s = e.snapshot().unwrap();
+    assert_eq!(s.images.len(), 1);
+    let image = &s.images[0];
+    assert_eq!((image.row, image.column, image.layer), (1, 4, 1));
+    assert_eq!(image.bitmap.pixels, [0, 0, 255, 255, 0, 255, 0, 255]);
+    e.feed(b"\x1b[2J");
+    assert!(e.snapshot().unwrap().images.is_empty());
+}
+
+#[test]
+fn kitty_direct_images_can_be_replaced_cropped_and_ordered() {
+    let mut e = engine();
+    e.feed(b"\x1b_Ga=T,C=1,f=24,i=42,s=2,v=1,z=5,x=1,w=1,h=1;/wAAAP8A\x1b\\");
+    let previous = e.snapshot().unwrap();
+    assert_eq!(previous.images[0].source, [1, 0, 1, 1]);
+    e.feed(b"\x1b_Ga=T,C=1,f=24,i=43,s=1,v=1,z=-1;AP8A\x1b\\");
+    let layered = e.snapshot().unwrap();
+    assert_eq!(layered.images.len(), 2);
+    assert_eq!((layered.images[0].layer, layered.images[1].layer), (1, 2));
+    e.feed(b"\x1b_Ga=T,C=1,f=24,i=42,s=2,v=1,z=5;AAD/AAD/\x1b\\");
+    let replaced = e.snapshot().unwrap();
+    let latest = &replaced.images.last().unwrap().bitmap;
+    assert_ne!(latest.generation, previous.images[0].bitmap.generation);
+    assert_eq!(latest.pixels, [255, 0, 0, 255].repeat(2));
+    assert!(Arc::ptr_eq(
+        &layered.images[0].bitmap,
+        &replaced.images[0].bitmap
+    ));
+}
+
+#[test]
+fn kitty_indirect_transfers_do_not_read_or_delete_local_files() {
+    use base64::{Engine as _, engine::general_purpose::STANDARD};
+    let mut e = engine();
+    let path = std::env::temp_dir().join(format!("tty-graphics-protocol-{}", Uuid::new_v4()));
+    std::fs::write(&path, [255, 128, 64]).unwrap();
+    let name = STANDARD.encode(path.to_str().unwrap());
+    for medium in ["f", "t", "s"] {
+        e.feed(format!("\x1b_Ga=T,i=8,t={medium},s=1,v=1,f=24;{name}\x1b\\").as_bytes());
+        assert!(e.snapshot().unwrap().images.is_empty());
+        assert!(path.is_file());
+        let replies = String::from_utf8_lossy(e.callbacks.replies.make_contiguous()).into_owned();
+        assert!(!replies.contains(";OK"), "{replies}");
+    }
+    std::fs::remove_file(path).unwrap();
 }

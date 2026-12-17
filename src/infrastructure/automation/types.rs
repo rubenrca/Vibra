@@ -31,6 +31,9 @@ pub enum AutomationCommand {
         /// Vibra must not guess a provider's default model from screen text.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         model: Option<String>,
+        /// A checked Codex result, without the conversation or raw fragment.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        visualization: Option<crate::infrastructure::chat::visualize::CodexArtifact>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session_id: Option<String>,
     },

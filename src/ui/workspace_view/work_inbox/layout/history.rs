@@ -8,7 +8,8 @@ use crate::ui::diff_view::{DiffView, GRAPH_LANE_WIDTH, format_short_date};
 use crate::ui::git_graph::GitGraphRow;
 use crate::ui::theme::MONO_FONT;
 
-const ROW_HEIGHT: f32 = 30.0;
+const ROW_HEIGHT: f32 = 33.0;
+const COMPACT_ROW_HEIGHT: f32 = 48.0;
 const PULL_WIDTH: f32 = 84.0;
 const AUTHOR_WIDTH: f32 = 128.0;
 const DATE_WIDTH: f32 = 96.0;
@@ -62,7 +63,10 @@ impl WorkspaceView {
             .map(|row| row.lane_count)
             .max()
             .unwrap_or(1);
-        let graph_width = (lanes as f32 * GRAPH_LANE_WIDTH + 6.0).clamp(24.0, 240.0);
+        let graph_width = (lanes as f32 * GRAPH_LANE_WIDTH + 6.0).clamp(
+            24.0,
+            (self.center_content_width() * 0.24).clamp(24.0, 240.0),
+        );
         let rows = log.history.commits.len() + usize::from(log.history.truncated);
         view.child(
             div()
@@ -70,7 +74,10 @@ impl WorkspaceView {
                 .min_h(px(0.0))
                 .flex()
                 .flex_col()
-                .child(history_header(graph_width))
+                .child(history_header(
+                    graph_width,
+                    self.compact_history(graph_width),
+                ))
                 .child(
                     gpui::uniform_list(
                         "repository-history",
@@ -116,8 +123,9 @@ impl WorkspaceView {
             .child(
                 div()
                     .id("history-project")
-                    .flex_none()
-                    .max_w(px(240.0))
+                    .debug_selector(|| "history-project".into())
+                    .min_w(px(0.0))
+                    .max_w(px(220.0))
                     .h(px(26.0))
                     .px_2()
                     .rounded(px(6.0))
@@ -132,14 +140,8 @@ impl WorkspaceView {
                     .on_click(cx.listener(|this, event, _, cx| {
                         this.open_inbox_menu(InboxMenu::HistoryProjects, event, cx)
                     }))
-                    .when_some(project, |button, id| {
-                        button.child(
-                            div()
-                                .size(px(10.0))
-                                .flex_none()
-                                .rounded(px(3.0))
-                                .bg(project_color(id)),
-                        )
+                    .when(project.is_some(), |button| {
+                        button.child(ripple_tile(&name, SpaceActivity::Quiet, 14.0))
                     })
                     .child(
                         div()
@@ -159,43 +161,41 @@ impl WorkspaceView {
             )
             .child(
                 segmented_control().children(
-                    [(false, "All branches"), (true, "Current branch")]
-                        .into_iter()
-                        .map(|(current_only, label)| {
-                            segment(
-                                SharedString::from(format!("history-scope-{current_only}")),
-                                label,
-                                history.current_only == current_only,
-                            )
-                            .on_click(cx.listener(
-                                move |this, _, _, cx| this.set_history_scope(current_only, cx),
-                            ))
-                        }),
+                    (if self.center_content_width() < 510.0 {
+                        [(false, "All"), (true, "Current")]
+                    } else {
+                        [(false, "All branches"), (true, "Current branch")]
+                    })
+                    .into_iter()
+                    .map(|(current_only, label)| {
+                        segment(
+                            SharedString::from(format!("history-scope-{current_only}")),
+                            label,
+                            history.current_only == current_only,
+                        )
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_history_scope(current_only, cx)
+                        }))
+                    }),
                 ),
             )
             .child(div().flex_1())
-            .when_some(count, |bar, count| {
-                bar.child(
-                    div()
-                        .flex_none()
-                        .text_size(px(11.5))
-                        .text_color(colors().subtle)
-                        .child(count),
-                )
-            })
-            .child(
-                icon_button(
-                    "history-refresh",
-                    "chrome-icons/refresh.svg",
-                    if history.log.loading {
-                        "Refreshing…"
-                    } else {
-                        "Refresh (R)"
-                    },
-                )
-                .when(history.log.loading, |button| button.opacity(0.4))
-                .on_click(cx.listener(|this, _, _, cx| this.refresh_inbox(cx))),
+            .when_some(
+                count.filter(|_| self.center_content_width() >= 540.0),
+                |bar, count| {
+                    bar.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(11.5))
+                            .text_color(colors().subtle)
+                            .child(count),
+                    )
+                },
             )
+    }
+
+    fn compact_history(&self, graph_width: f32) -> bool {
+        self.center_content_width() - graph_width < 740.0
     }
 
     fn history_rows(
@@ -214,7 +214,11 @@ impl WorkspaceView {
                 let Some(commit) = commits.get(index) else {
                     return log.history.truncated.then(|| {
                         div()
-                            .h(px(ROW_HEIGHT))
+                            .h(px(if self.compact_history(graph_width) {
+                                COMPACT_ROW_HEIGHT
+                            } else {
+                                ROW_HEIGHT
+                            }))
                             .w_full()
                             .flex_none()
                             .px_3()
@@ -267,10 +271,29 @@ impl WorkspaceView {
             };
             (pull.number, pull.merged, color, tooltip)
         });
-        let extra_refs = refs.len().saturating_sub(2);
+        let compact = self.compact_history(graph_width);
+        let row_height = if compact {
+            COMPACT_ROW_HEIGHT
+        } else {
+            ROW_HEIGHT
+        };
+        let shown = if compact || self.center_content_width() < 980.0 {
+            1
+        } else {
+            2
+        };
+        let extra_refs = refs.len().saturating_sub(shown);
+        let title = div()
+            .min_w(px(0.0))
+            .truncate()
+            .text_size(px(12.5))
+            .line_height(px(18.0))
+            .when(is_head, |text| text.font_weight(gpui::FontWeight::MEDIUM))
+            .text_color(colors().foreground)
+            .child(commit.subject.clone());
         div()
             .id(SharedString::from(format!("history-commit-{}", commit.sha)))
-            .h(px(ROW_HEIGHT))
+            .h(px(row_height))
             .w_full()
             .flex_none()
             .px_2()
@@ -291,42 +314,59 @@ impl WorkspaceView {
                 graph,
                 graph_width,
                 is_head,
-                ROW_HEIGHT,
+                row_height,
             ))
-            .child(
-                div()
+            .child({
+                let refs = refs
+                    .iter()
+                    .take(shown)
+                    .enumerate()
+                    .map(|(index, name)| ref_chip(&commit.sha, index, name));
+                let title_cell = div()
                     .flex_1()
                     .min_w(px(0.0))
                     .px_2()
                     .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .overflow_hidden()
-                    .children(
-                        refs.iter()
-                            .take(2)
-                            .enumerate()
-                            .map(|(index, name)| ref_chip(&commit.sha, index, name)),
-                    )
-                    .when(extra_refs > 0, |cell| {
-                        cell.child(
-                            div()
-                                .flex_none()
-                                .text_size(px(10.5))
-                                .text_color(colors().subtle)
-                                .child(format!("+{extra_refs}")),
-                        )
-                    })
-                    .child(
+                    .overflow_hidden();
+                if compact {
+                    title_cell.flex_col().gap(px(2.0)).child(title).child(
                         div()
+                            .flex()
                             .min_w(px(0.0))
-                            .truncate()
-                            .text_size(px(12.5))
-                            .when(is_head, |text| text.font_weight(gpui::FontWeight::MEDIUM))
-                            .text_color(colors().foreground)
-                            .child(commit.subject.clone()),
-                    ),
-            )
+                            .items_center()
+                            .gap(px(7.0))
+                            .text_size(px(11.0))
+                            .text_color(colors().subtle)
+                            .child(
+                                div()
+                                    .flex_none()
+                                    .font_family(MONO_FONT)
+                                    .child(commit.short_sha.clone()),
+                            )
+                            .children(refs)
+                            .child(div().min_w(px(0.0)).truncate().child(format!(
+                                "{} · {}",
+                                commit.author,
+                                format_short_date(&commit.date)
+                            ))),
+                    )
+                } else {
+                    title_cell
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(title)
+                        .children(refs)
+                        .when(extra_refs > 0, |cell| {
+                            cell.child(
+                                div()
+                                    .flex_none()
+                                    .text_size(px(10.5))
+                                    .text_color(colors().subtle)
+                                    .child(format!("+{extra_refs}")),
+                            )
+                        })
+                }
+            })
             .child(div().w(px(PULL_WIDTH)).flex_none().when_some(
                 pull,
                 |cell, (number, merged, color, tooltip)| {
@@ -365,24 +405,26 @@ impl WorkspaceView {
                     )
                 },
             ))
-            .child(history_cell(
-                commit.author.clone(),
-                AUTHOR_WIDTH,
-                colors().muted,
-                false,
-            ))
-            .child(history_cell(
-                format_short_date(&commit.date),
-                DATE_WIDTH,
-                colors().subtle,
-                false,
-            ))
-            .child(history_cell(
-                commit.short_sha.clone(),
-                SHA_WIDTH,
-                colors().subtle,
-                true,
-            ))
+            .when(!compact, |row| {
+                row.child(history_cell(
+                    commit.author.clone(),
+                    AUTHOR_WIDTH,
+                    colors().muted,
+                    false,
+                ))
+                .child(history_cell(
+                    format_short_date(&commit.date),
+                    DATE_WIDTH,
+                    colors().subtle,
+                    false,
+                ))
+                .child(history_cell(
+                    commit.short_sha.clone(),
+                    SHA_WIDTH,
+                    colors().subtle,
+                    true,
+                ))
+            })
             .into_any_element()
     }
 
@@ -406,19 +448,22 @@ impl WorkspaceView {
                     .flex_1()
                     .min_h(px(0.0))
                     .flex()
-                    .when(files > INDEX_MIN_FILES, |row| {
-                        row.when_some(history.index.clone(), |row, index| {
-                            row.child(
-                                div()
-                                    .w(px(FILES_WIDTH))
-                                    .flex_none()
-                                    .h_full()
-                                    .border_r_1()
-                                    .border_color(colors().border_subtle)
-                                    .child(index),
-                            )
-                        })
-                    })
+                    .when(
+                        files > INDEX_MIN_FILES && self.center_content_width() >= 716.0,
+                        |row| {
+                            row.when_some(history.index.clone(), |row, index| {
+                                row.child(
+                                    div()
+                                        .w(px(FILES_WIDTH))
+                                        .flex_none()
+                                        .h_full()
+                                        .border_r_1()
+                                        .border_color(colors().border_subtle)
+                                        .child(index),
+                                )
+                            })
+                        },
+                    )
                     .when_some(history.review.clone(), |row, review| {
                         row.child(div().flex_1().min_w(px(0.0)).h_full().child(review))
                     }),
@@ -665,7 +710,7 @@ fn step_button(
         .child(svg().path(icon).size(px(13.0)).text_color(colors().muted))
 }
 
-fn history_header(graph_width: f32) -> impl IntoElement {
+fn history_header(graph_width: f32, compact: bool) -> impl IntoElement {
     let label = |text: &'static str, width: Option<f32>| {
         div()
             .when_some(width, |cell, width| cell.w(px(width)).flex_none())
@@ -676,7 +721,7 @@ fn history_header(graph_width: f32) -> impl IntoElement {
             .child(text)
     };
     div()
-        .h(px(26.0))
+        .h(px(29.0))
         .flex_none()
         .px_2()
         .flex()
@@ -686,9 +731,11 @@ fn history_header(graph_width: f32) -> impl IntoElement {
         .child(div().w(px(graph_width)).flex_none())
         .child(label("Commit", None))
         .child(label("Pull request", Some(PULL_WIDTH)))
-        .child(label("Author", Some(AUTHOR_WIDTH)))
-        .child(label("Date", Some(DATE_WIDTH)))
-        .child(label("SHA", Some(SHA_WIDTH)))
+        .when(!compact, |row| {
+            row.child(label("Author", Some(AUTHOR_WIDTH)))
+                .child(label("Date", Some(DATE_WIDTH)))
+                .child(label("SHA", Some(SHA_WIDTH)))
+        })
 }
 
 fn history_cell(text: String, width: f32, color: Rgba, mono: bool) -> impl IntoElement {
@@ -769,10 +816,10 @@ fn ref_chip(owner: &str, index: usize, chip: &CommitRef) -> impl IntoElement {
     div()
         .id(SharedString::from(format!("history-ref-{owner}-{index}")))
         .flex_none()
-        .max_w(px(180.0))
+        .max_w(px(132.0))
         .h(px(20.0))
         .px(px(7.0))
-        .rounded_full()
+        .rounded(px(crate::ui::theme::SMALL_CONTROL_RADIUS))
         .flex()
         .items_center()
         .truncate()

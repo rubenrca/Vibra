@@ -615,12 +615,14 @@ impl Default for InboxPreferences {
             tab: RepositoryTab::default(),
             hidden_projects: Vec::new(),
             time: InboxTime::All,
-            list_width: 280.0,
+            list_width: Self::DEFAULT_LIST_WIDTH,
         }
     }
 }
 
 impl InboxPreferences {
+    pub const DEFAULT_LIST_WIDTH: f32 = 280.0;
+
     /// An empty saved selection is the default, including preferences written
     /// before Inbox started hiding completed work. All states are explicit.
     pub fn selected_statuses(&self) -> &[WorkStatus] {
@@ -711,10 +713,9 @@ impl WorkFilter {
         if item
             .project_id
             .is_some_and(|id| preferences.hidden_projects.contains(&id))
-            || !preferences.time.includes(
-                item.updated_at,
-                crate::domain::usage::now_timestamp().max(0) as u64,
-            )
+            || !preferences
+                .time
+                .includes(item.updated_at, crate::domain::clock::unix_now())
         {
             return false;
         }

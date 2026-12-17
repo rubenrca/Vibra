@@ -88,6 +88,7 @@ pub(super) enum PaletteAction {
     NewSpace,
     AddProject,
     SelectProject(Uuid),
+    NewChat,
     NewTerminalTab,
     OpenIde,
     Split(PaneSplitDirection),
@@ -111,6 +112,9 @@ pub(super) struct PaletteItem {
 
 #[derive(Debug, Clone)]
 pub(super) enum ContextMenuKind {
+    NewSession {
+        keyboard: Option<crate::domain::chat::NewSessionMode>,
+    },
     Pane {
         session_id: Uuid,
     },
@@ -121,6 +125,16 @@ pub(super) enum ContextMenuKind {
     Project {
         project_id: Uuid,
     },
+    ChatModels {
+        session_id: Uuid,
+        picker: Box<super::chat::ModelPicker>,
+    },
+    Chat {
+        session_id: Uuid,
+        menu: super::chat::ChatMenu,
+        keyboard: Option<usize>,
+        scroll: gpui::ScrollHandle,
+    },
     SidebarBackground,
 }
 
@@ -129,6 +143,8 @@ pub(super) enum ContextMenuKind {
 pub(super) enum ContextMenuAnchor {
     /// Top-left corner at the pointer.
     Pointer { x: f32, y: f32 },
+    /// Align the menu with the control without obscuring it.
+    Button { left: f32, top: f32, bottom: f32 },
     /// Beside the left sidebar, level with the row that was clicked: the menu's
     /// top meets the row's top when it fits below, otherwise its bottom meets
     /// the row's bottom.
@@ -161,6 +177,8 @@ pub(super) enum ContextMenuAction {
     NewSpace,
     AddProject,
     NewTab,
+    NewChat,
+    Chat(super::chat::ChatChoice),
     RevealProject,
     RemoveProject,
     ToggleProjectPin,
@@ -170,5 +188,6 @@ pub(super) enum ContextMenuAction {
     CloseTool(ToolTab),
     SplitRight,
     SplitDown,
+    SplitChat,
     ToggleZoom,
 }

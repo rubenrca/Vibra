@@ -567,62 +567,6 @@ h1 {
   padding-right: 8px;
   overflow: hidden;
 }
-.m-wtitle {
-  flex: 1;
-  min-width: 0;
-  padding-left: 12px;
-  color: var(--m-muted);
-  font-weight: 500;
-}
-/* The IDE split button: the remembered IDE opens directly, the chevron picks another. */
-.m-ide {
-  display: flex;
-  align-items: center;
-  height: 24px;
-  flex: none;
-  margin: 0 4px;
-  border: 1px solid var(--m-border);
-  border-radius: 12px;
-  color: var(--m-muted);
-}
-.m-ide > i {
-  width: 1px;
-  height: 100%;
-  background: var(--m-border);
-}
-.m-ide-open {
-  display: grid;
-  place-items: center;
-  width: 34px;
-  height: 100%;
-  padding-left: 2px;
-}
-.m-ide-icon {
-  display: grid;
-  place-items: center;
-  width: 16px;
-  height: 16px;
-  border-radius: 4px;
-  background: linear-gradient(180deg, #34343a, #141416);
-  box-shadow: inset 0 0 0 0.5px rgba(255, 255, 255, 0.2);
-  color: #f2f2f2;
-}
-.win .m-ide-icon svg {
-  width: 10px;
-  height: 10px;
-}
-.m-ide-pick {
-  display: grid;
-  place-items: center;
-  width: 22px;
-  height: 100%;
-  padding-right: 2px;
-}
-.win .m-ide-pick svg {
-  width: 12px;
-  height: 12px;
-}
-
 /* Tiles: an agent's mark, or a space's initial, on a rounded tile like an
    app icon. Brand tiles get a soft top-down sheen and a light rim. */
 .m-tile {
@@ -656,11 +600,12 @@ h1 {
   width: calc(var(--sz) * 0.6);
   height: calc(var(--sz) * 0.6);
 }
-.tile-letter {
-  color: #1c1c1f;
-  font-size: calc(var(--sz) * 0.55);
-  font-weight: 700;
-  line-height: 1;
+.tile-space {
+  --sz: 17px;
+  background:
+    radial-gradient(circle at 25% 22%, #fff 0 1px, transparent 1.4px),
+    repeating-radial-gradient(circle at 25% 22%, transparent 0 2px, #ffffff40 2.25px 3px),
+    linear-gradient(160deg, var(--top), var(--c));
 }
 /* A tab's panes as a stack: the focused one in front, the others peeking
    out behind it, smaller and dimmer. */
@@ -803,42 +748,6 @@ h1 {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
-}
-.m-sbranch {
-  flex: 0 1 auto;
-  min-width: 0;
-  max-width: 45%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  color: var(--m-subtle);
-  font-size: 12px;
-  font-weight: 400;
-}
-.m-slot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 8px;
-  min-width: 20px;
-  flex: none;
-  font-weight: 400;
-}
-.m-activity {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 3px;
-  min-width: 20px;
-  color: var(--m-subtle);
-  font-size: 10.5px;
-}
-.m-activity:empty { display: none; }
-.m-activity i {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--dot);
 }
 .m-counts {
   display: flex;
@@ -1111,142 +1020,41 @@ h1 {
 }
 .m-modes {
   display: flex;
-  align-items: center;
-  gap: 4px;
-  height: 38px;
+  align-items: stretch;
+  gap: 12px;
+  height: 40px;
   flex: none;
-  padding: 0 8px;
+  padding: 0 12px;
+  border-bottom: 1px solid var(--m-border);
 }
 .m-modes span {
   display: grid;
   place-items: center;
-  flex: 1;
-  height: 28px;
-  border-radius: 7px;
+  padding: 0 5px;
   color: var(--m-muted);
   font-weight: 500;
 }
 .m-modes .is-on {
-  background: var(--m-lift);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
   color: var(--m-fg);
+  box-shadow: inset 0 -2px currentColor;
 }
-.m-changes-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 40px;
-  flex: none;
-  padding: 0 8px 0 12px;
-}
-.m-changes-head b {
-  flex: 1;
-  font-size: 13px;
-  font-weight: 600;
-}
-.m-branch {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  color: var(--m-muted);
-}
-.win .m-branch svg {
-  width: 13px;
-  height: 13px;
-}
-.m-more {
+.m-scopes {
   display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
-  color: var(--m-muted);
-}
-.m-commit-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   flex: none;
-  padding: 0 12px 12px;
-  border-bottom: 1px solid var(--m-border);
-  font-size: 12.5px;
-}
-.m-input {
-  position: relative;
-  min-height: 34px;
-  padding: 7px 34px 7px 10px;
-  overflow: hidden;
-  border: 1px solid var(--m-border);
-  border-radius: 6px;
+  margin: 12px 12px 6px;
+  padding: 2px;
+  border-radius: 7px;
   background: var(--m-elevated);
-  line-height: 18px;
+  font: 500 11.5px/24px var(--m-ui);
+  text-align: center;
+  color: var(--m-muted);
 }
-.m-input .placeholder { color: var(--m-subtle); }
-.m-input.has-text .placeholder { display: none; }
-.m-spark {
-  position: absolute;
-  top: 3px;
-  right: 3px;
-  display: grid;
-  place-items: center;
-  width: 26px;
-  height: 26px;
+.m-scopes .is-on {
+  color: var(--m-fg);
+  background: var(--m-lift);
   border-radius: 5px;
-  color: var(--m-muted);
-}
-.m-input.is-generating .m-spark { animation: generating 0.7s ease-in-out infinite alternate; }
-@keyframes generating { to { opacity: 0.35; } }
-.m-commit-btn {
-  display: flex;
-  height: 34px;
-  overflow: hidden;
-  border-radius: 6px;
-  background: var(--m-elevated);
-  color: var(--m-muted);
-  font-weight: 500;
-  transition: background 0.35s ease, color 0.35s ease;
-}
-.m-commit-btn.is-ready {
-  background: var(--m-accent);
-  color: var(--m-bg);
-}
-.m-cmain {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex: 1;
-  padding-left: 31px;
-}
-.m-cmain svg {
-  position: absolute;
-  top: 10px;
-  left: 8px;
-}
-.m-cmenu {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  border-left: 1px solid rgba(230, 230, 230, 0.05);
-}
-.win .m-cmenu svg {
-  width: 12px;
-  height: 12px;
-}
-.m-pr-btn {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  height: 34px;
-  border: 1px solid var(--m-border);
-  border-radius: 6px;
-  color: var(--m-muted);
-  font-weight: 500;
-}
-.m-pr-btn svg {
-  position: absolute;
-  top: 9px;
-  left: 8px;
+  box-shadow: inset 0 0 0 1px var(--m-border);
 }
 .m-group {
   display: flex;
@@ -1407,7 +1215,7 @@ h1 {
   height: 10px;
 }
 
-/* Status bar: subscription usage, the branch and Keep Awake, on the frame. */
+/* Project branch and Keep Awake. */
 .m-status {
   display: flex;
   align-items: center;
@@ -1416,35 +1224,6 @@ h1 {
   color: var(--m-muted);
   font-size: 11px;
 }
-.m-usage {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-}
-/* Each provider's mark and the share used of whichever window is closer to its limit. */
-.m-chip {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  height: 22px;
-  padding: 0 6px;
-  border-radius: 6px;
-  color: var(--m-muted);
-  font-size: 11px;
-  transition: background 0.2s ease;
-}
-:is(.win, .u-strip) .m-chip svg {
-  width: 13px;
-  height: 13px;
-}
-.m-chip b {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-/* Only a quota close to blocking work stands out. */
-.m-chip.is-alert { color: var(--m-fg); }
-.m-chip.is-alert b { font-weight: 600; }
-.m-chip.is-hover { background: var(--m-hover-frame); }
 .m-sitem {
   display: flex;
   align-items: center;
@@ -1457,11 +1236,6 @@ h1 {
   width: 14px;
   height: 14px;
 }
-.m-sitem i {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-}
 .m-awake { padding: 0 5px; }
 .m-spacer { flex: 1; }
 .m-divider {
@@ -1471,22 +1245,6 @@ h1 {
   background: var(--m-border);
 }
 
-/* A commit message and a file of the review, for the Changes feature card. */
-.m-commit {
-  position: relative;
-  margin: 10px 12px 8px;
-  padding: 7px 28px 7px 9px;
-  border: 1px solid var(--m-border);
-  border-radius: 6px;
-  background: var(--m-elevated);
-  color: var(--m-subtle);
-}
-.m-commit svg {
-  position: absolute;
-  top: 8px;
-  right: 8px;
-  color: var(--m-muted);
-}
 /* Each file is a card: the folder muted before the name, its counts and a
    GitHub-style diffstat. Changed lines carry a colored edge and a sign, and
    the words that changed get a stronger tint. */
@@ -1929,105 +1687,40 @@ h2 em {
   padding: 0;
   font: 11px/1.75 var(--mono);
 }
-.mini-diff .m-commit {
-  min-height: 3.6em;
-  color: var(--m-fg);
-  font: 12px/1.4 var(--m-ui);
-}
-.mini-diff .m-commit .placeholder { color: var(--m-subtle); }
+.mini-diff .m-scopes { margin: 9px 8px; }
 
-/* The quota card hanging above the status bar's usage, as hovering shows it. */
-.usage-demo {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 8px;
+.chat-demo {
+  display: grid;
+  gap: 0.75rem;
   width: 100%;
-  max-width: 248px;
-  font: 12px/1.35 var(--m-ui);
-  color: var(--m-fg);
-}
-.u-card {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  width: 100%;
-  padding: 14px;
+  padding: 1rem;
   border: 1px solid var(--m-border);
   border-radius: 12px;
-  background: var(--m-elevated);
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.32), 0 20px 50px -8px rgba(0, 0, 0, 0.5);
+  background: var(--m-panel);
+  color: var(--m-fg);
+  font: 13px/1.45 var(--sans);
 }
-.u-head {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.u-head .m-tile {
-  --sz: 28px;
-  transition: opacity 0.2s ease;
-}
-.u-name {
-  font-size: 13px;
-  font-weight: 600;
-}
-.u-detail {
-  margin-top: 1px;
-  color: var(--m-subtle);
-  font-size: 11px;
-}
-.u-quotas {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.u-row {
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-.u-line {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-.u-label {
-  flex: 1;
-  color: var(--m-muted);
-}
-.u-value {
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
-}
-.u-bar {
-  height: 4px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: var(--m-border);
-}
-.u-bar i {
-  display: block;
-  height: 100%;
-  border-radius: 2px;
-  background: var(--m-muted);
-  transition: width 0.4s cubic-bezier(0.2, 0.7, 0.2, 1), background 0.3s ease;
-}
-.u-reset {
-  color: var(--m-subtle);
-  font-size: 11px;
-}
-/* A quota near its limit reads in the text color, its value in semibold. */
-.u-row.is-alert .u-value { font-weight: 600; }
-.u-row.is-alert .u-bar i { background: var(--m-fg); }
-.u-strip {
-  display: flex;
-  gap: 2px;
-  padding: 4px 6px;
+.chat-demo-prompt,
+.chat-demo-composer {
+  padding: 0.6rem 0.8rem;
   border: 1px solid var(--m-border);
-  border-radius: 10px;
-  background: var(--m-frame);
-  box-shadow: 0 20px 50px -20px rgba(0, 0, 0, 0.9);
+  border-radius: 13px;
+  background: var(--m-elevated);
 }
+.chat-demo-prompt {
+  max-width: 85%;
+  justify-self: end;
+}
+.chat-demo-agent {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: -0.35rem;
+  color: var(--m-muted);
+  font-size: 12px;
+}
+.chat-demo-agent .m-tile { --sz: 16px; }
+.chat-demo-composer { color: var(--m-muted); }
 
 .keys {
   display: grid;
@@ -2355,5 +2048,4 @@ h2 em {
     transition: none;
   }
   .release.skeleton .bar { animation: none; }
-  .u-bar i { transition: none; }
 }

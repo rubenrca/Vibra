@@ -114,18 +114,6 @@ pub(super) fn graphql(query: &str, variables: Value) -> Result<Value> {
 }
 
 pub(super) fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
-    // The unfiltered feed does not use the login. Avoid a serial network
-    // round trip before any repository can start loading in that common case.
-    let login = if query.assigned_to_me {
-        let viewer = gh(&["api", "--hostname", "github.com", "user"], None)?;
-        viewer["login"]
-            .as_str()
-            .filter(|s| !s.is_empty())
-            .context("GitHub did not return the active account.")?
-            .to_owned()
-    } else {
-        String::new()
-    };
     let mut repositories = BTreeMap::new();
     for project in &query.projects {
         if let Ok(bytes) = bounded_output(
@@ -146,17 +134,28 @@ pub(super) fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
         }
     }
     if repositories.is_empty() {
-        // There is no search request to validate the local connection in this
-        // case. Keep the sign-in error without making a network round trip.
-        gh_output(&["auth", "token", "--hostname", "github.com"], None)?;
+        // A local-only space has nothing to query. Do not ask the CLI for
+        // credentials or cache this result as a successful GitHub refresh.
         return Ok(WorkItemsPage {
-            connected: true,
+            connected: false,
             warning: Some(
                 "Open a space in a repository with a GitHub remote to see its issues and pull requests.".into(),
             ),
             ..Default::default()
         });
     }
+    // The unfiltered feed does not use the login. Avoid a serial network
+    // round trip before any repository can start loading in that common case.
+    let login = if query.assigned_to_me {
+        let viewer = gh(&["api", "--hostname", "github.com", "user"], None)?;
+        viewer["login"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .context("GitHub did not return the active account.")?
+            .to_owned()
+    } else {
+        String::new()
+    };
     // Both assigned and unassigned views stay scoped to local project remotes.
     // Each repository/kind gets its own quota, so active PRs cannot crowd out issues.
     let searches: Vec<_> = repositories
@@ -458,6 +457,21 @@ mod tests {
         assert_eq!(page.items[0].labels, ["bug"]);
         assert!(page.truncated && page.connected);
         assert!(parse_page(&json!({}), &repositories).is_err());
+    }
+
+    #[test]
+    fn no_remotes_never_require_a_github_account() {
+        for assigned_to_me in [false, true] {
+            let page = list(&WorkQuery {
+                projects: Vec::new(),
+                assigned_to_me,
+                status: None,
+            })
+            .unwrap();
+            assert!(!page.connected);
+            assert!(page.items.is_empty());
+            assert!(page.warning.as_deref().unwrap().contains("GitHub remote"));
+        }
     }
 
     #[test]

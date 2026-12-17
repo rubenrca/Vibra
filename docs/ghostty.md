@@ -34,6 +34,18 @@ Genera `dist/Vibra.app` con slices arm64 y x86_64 y firma ad hoc. El empaquetado
 - Selección normal, rectangular, por palabra y línea; búsqueda literal sensible a mayúsculas; enlaces OSC 8 y URLs visibles; teclado Kitty, ratón, foco y pantalla alternativa.
 - Los helpers de entorno, paleta e inspección de procesos viven en `terminal_support.rs` y no dependen de otro emulador.
 
+## Imágenes y Visualize
+
+El motor procesa transmisiones directas de Kitty Graphics y entrega a GPUI los píxeles y su posición. Los transportes por archivo y memoria compartida quedan desactivados. Si un agente acepta una imagen sin dibujarla, Vibra muestra una miniatura temporal del pegado o del archivo arrastrado. La entrada enviada al PTY no cambia.
+
+Con Codex en primer plano, Vibra reconoce los enlaces OSC 8 del visor y las referencias absolutas de Visualize. Al abrir la vista previa, WebKit recibe el fragmento del hilo correspondiente en un marco aislado. Si Codex indica que el enlace no está disponible, puedes seleccionar el archivo HTML original. No se ejecuta HTML arbitrario impreso en la terminal.
+
+Con el hook opcional instalado, las nuevas terminales zsh de Vibra añaden `--no-daemon` al iniciar una sesión interactiva local de Codex si la CLI lo admite. Así, los hooks heredan el entorno del panel aunque otra terminal haya iniciado el proceso compartido de Codex. El archivo de inicio incluido en la aplicación restaura `ZDOTDIR` antes de cargar los archivos personales. Conserva los permisos de Codex y deja intactos los comandos remotos y no interactivos.
+
+`SessionStart` y las solicitudes de visualización en `UserPromptSubmit` identifican la terminal por `TERM_PROGRAM=Vibra` y los identificadores coincidentes de sesión y panel. `Stop` comunica al panel la referencia validada del resultado. El visor admite el directorio nativo del hilo, `~/.vibra/agent-work/<hilo>/work/` y los directorios de salida `.build/visualize`, `.build/visualizations`, `work`, `output` y `output/visualize` del proyecto activo. Solo admite fragmentos HTML de hasta 1 MB y rechaza enlaces simbólicos y archivos con varios enlaces físicos.
+
+Al reanudar una sesión, Codex puede mostrar el historial antes de ejecutar sus hooks. Si falta el enlace, `View visualization` busca el hilo al hacer clic. Usa el ID del hook, el ID explícito de `codex resume` o un título exacto y único en `session_index.jsonl`. Comprueba el ID y la carpeta del proyecto en la cabecera del registro y busca el último turno completado en los 2 MiB finales. Si la identificación falla, `Choose HTML file…` permite elegir el archivo manualmente.
+
 ## Portapapeles con consentimiento
 
 Ghostty exige contestar su callback dentro de la llamada. Para OSC 52 generamos una respuesta vacía y retenemos sus bytes en vez de escribirlos al PTY. Esto proporciona la selección de portapapeles y el terminador exactos del protocolo. Vibra copia esa plantilla y presenta el diálogo existente sin bloquear el parser.

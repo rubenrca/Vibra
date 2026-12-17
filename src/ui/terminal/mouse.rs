@@ -83,11 +83,20 @@ impl TerminalView {
                 .and_then(|handle| handle.hyperlink_at(point))
                 .filter(|uri| is_safe_hyperlink(uri))
         {
-            cx.open_url(&uri);
+            if !self.open_visual_link(&uri, cx) {
+                cx.open_url(&uri);
+            }
             cx.stop_propagation();
             return;
         }
 
+        if event.button == MouseButton::Left
+            && event.modifiers.platform
+            && self.zoom_terminal_image(event.position, cx)
+        {
+            cx.stop_propagation();
+            return;
+        }
         let Some(handle) = &self.handle else {
             return;
         };
@@ -139,6 +148,10 @@ impl TerminalView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.previewing() {
+            cx.stop_propagation();
+            return;
+        }
         let Some((point, side)) = self.terminal_point(event.position, true) else {
             return;
         };

@@ -32,13 +32,39 @@ impl WorkspaceView {
     ) -> PaneIdentity {
         let alias = self.pane_names.get(&session.id).map(String::as_str);
         let presence = self.resolved_agent_presence(session.id);
+        if let Some(chat) = &session.chat {
+            return PaneIdentity {
+                title: alias
+                    .or(session.agent_task_title.as_deref())
+                    .unwrap_or(&session.title)
+                    .to_owned(),
+                detail: Some(working_directory.to_owned()),
+                agent_kind: Some(chat.agent.label().to_owned()),
+                agent_state: presence.as_ref().map(|p| p.state),
+                agent_attention: None,
+            };
+        }
+        let task = alias.or(session.agent_task_title.as_deref());
+        let title = tab_display_title(
+            task,
+            Some(session.title.as_str()),
+            Some(working_directory),
+            index,
+        );
+        // The space already names the root folder. Give plain shells a
+        // meaningful breadcrumb, retaining cwd labels for subdirectories.
+        let unnamed_shell = task.is_none()
+            && presence.is_none()
+            && self
+                .snapshot
+                .project_for_session(session.id)
+                .is_some_and(|project| project.name == title);
         PaneIdentity {
-            title: tab_display_title(
-                alias.or(session.agent_task_title.as_deref()),
-                Some(session.title.as_str()),
-                Some(working_directory),
-                index,
-            ),
+            title: if unnamed_shell {
+                "Terminal".into()
+            } else {
+                title
+            },
             detail: pane_detail_title(
                 alias,
                 Some(session.title.as_str()),
@@ -99,9 +125,11 @@ impl WorkspaceView {
 
     pub(super) fn reconcile_terminal_views(&mut self, cx: &mut Context<Self>) {
         self.sync_review_docking(cx);
+        self.reconcile_chats(cx);
         let live_ids: HashSet<_> = self
             .snapshot
             .terminal_sessions()
+            .filter(|session| session.chat.is_none())
             .map(|session| session.id)
             .collect();
 
@@ -122,13 +150,15 @@ impl WorkspaceView {
             self.hook_agent_presence.remove(&session_id);
             self.pane_names.remove(&session_id);
             self.agent_activity_seen.remove(&session_id);
+            self.diff_view
+                .update(cx, |view, _| view.mark_turn_finished(session_id));
             self.agent_notification_requests.remove(&session_id);
             self.agent_state_since.remove(&session_id);
         }
         self.work_inbox.forget_closed_discussion_panes(&live_ids);
 
         for session in self.snapshot.terminal_sessions() {
-            if self.terminals.contains_key(&session.id) {
+            if session.chat.is_some() || self.terminals.contains_key(&session.id) {
                 continue;
             }
             let session_id = session.id;
@@ -364,7 +394,11 @@ impl WorkspaceView {
             self.diff_view.read(cx).focus_review(window);
             return;
         }
-        if let Some(terminal) = self
+        if let Some(session) = self.snapshot.selected_session()
+            && let Some(chat) = self.chats.get(&session.id)
+        {
+            chat.composer.read(cx).focus_handle(cx).focus(window);
+        } else if let Some(terminal) = self
             .snapshot
             .selected_session()
             .and_then(|session| self.terminals.get(&session.id))
@@ -385,7 +419,9 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> TerminalInsertStatus {
         let selected = self.snapshot.selected_session().map(|session| session.id);
-        let has_agent = |this: &Self, id: Uuid| this.resolved_agent_presence(id).is_some();
+        let has_agent = |this: &Self, id: Uuid| {
+            this.chats.contains_key(&id) || this.resolved_agent_presence(id).is_some()
+        };
         let target = selected
             .filter(|id| has_agent(self, *id))
             .or_else(|| {
@@ -403,14 +439,23 @@ impl WorkspaceView {
             cx.notify();
             return TerminalInsertStatus::Rejected;
         };
-        let Some(terminal) = self.terminals.get(&target).cloned() else {
+        let status = if self.chats.contains_key(&target) {
+            if !self.append_chat_draft(target, prompt, cx) {
+                self.persistence_error =
+                    Some("Could not paste the review: the chat draft would exceed 64 KiB.".into());
+                cx.notify();
+                return TerminalInsertStatus::Rejected;
+            }
+            TerminalInsertStatus::Accepted
+        } else if let Some(terminal) = self.terminals.get(&target) {
+            terminal.update(cx, |terminal, cx| {
+                terminal.insert_external_text(prompt, token, cx)
+            })
+        } else {
             self.persistence_error = Some("Could not find the terminal to send the review.".into());
             cx.notify();
             return TerminalInsertStatus::Rejected;
         };
-        let status = terminal.update(cx, |terminal, cx| {
-            terminal.insert_external_text(prompt, token, cx)
-        });
         if status == TerminalInsertStatus::Rejected {
             self.persistence_error = Some(
                 concat!(
@@ -464,7 +509,9 @@ impl WorkspaceView {
         {
             return;
         }
-        if let Some(terminal) = self.terminals.get(&session_id) {
+        if let Some(chat) = self.chats.get(&session_id) {
+            chat.composer.read(cx).focus_handle(cx).focus(window);
+        } else if let Some(terminal) = self.terminals.get(&session_id) {
             terminal.read(cx).focus_handle(cx).focus(window);
         }
     }

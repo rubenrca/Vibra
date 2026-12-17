@@ -17,13 +17,11 @@ pub(crate) const PANEL_GAP: f32 = 6.0;
 /// Corner radius of the cards that hold panes and reviews, concentric with the
 /// window's corners when a card reaches one.
 pub(crate) const CARD_RADIUS: f32 = WINDOW_CORNER_RADIUS - PANEL_GAP;
-/// Sidebar rows keep squared-off corners, like the tabs.
-pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::ui::tab_style::TAB_RADIUS;
-// Leave equal room for the status dot and shortcut so tab labels stay centered.
-// Keep project rows aligned with the global navigation.
+/// Space rows, agent cards, drag previews and tabs use the same corners.
+pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::ui::theme::CONTROL_RADIUS;
 /// Horizontal inset of sidebar rows inside the panel.
 pub(crate) const SIDEBAR_ROW_INSET: f32 = 10.0;
-pub(crate) const SIDEBAR_CONTROL_SIZE: f32 = 20.0;
+pub(crate) const SIDEBAR_CONTROL_SIZE: f32 = 16.0;
 
 /// Makes text beside a space's name give way first: it truncates down to
 /// nothing before the name, which only then ends in an ellipsis, loses a letter.
@@ -307,4 +305,103 @@ impl gpui::Render for SidebarTooltip {
 
 pub(crate) fn sidebar_tooltip(label: impl Into<SharedString>, cx: &mut gpui::App) -> gpui::AnyView {
     cx.new(|_| SidebarTooltip(label.into())).into()
+}
+
+/// Repository and Activity share the inspector's underline, type and hit area.
+pub(super) fn tool_header(tool: super::ToolTab, available: f32) -> Div {
+    div()
+        .debug_selector(|| "tool-header".into())
+        .w_full()
+        .flex_none()
+        .h(px(crate::ui::theme::TOOL_HEADER_HEIGHT))
+        .flex()
+        .items_center()
+        .px(px(if available < 440.0 { 8.0 } else { 14.0 }))
+        .gap(px(8.0))
+        .border_b_1()
+        .border_color(colors().border_subtle)
+        .when(available >= 556.0, |bar| {
+            bar.child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .pr(px(8.0))
+                    .child(
+                        svg()
+                            .path(tool.icon())
+                            .size(px(15.0))
+                            .text_color(colors().muted),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(13.0))
+                            .font_weight(gpui::FontWeight::SEMIBOLD)
+                            .text_color(colors().foreground)
+                            .child(tool.label()),
+                    ),
+            )
+            .child(
+                div()
+                    .w(px(1.0))
+                    .h(px(15.0))
+                    .mr(px(7.0))
+                    .bg(colors().border_subtle),
+            )
+        })
+}
+
+/// The border never participates in measurement. Changing the selection
+/// cannot move the group or an adjacent button.
+pub(super) fn navigation_tab(
+    id: &'static str,
+    label: &'static str,
+    icon: Option<&'static str>,
+    selected: bool,
+) -> Stateful<Div> {
+    let tint = if selected {
+        colors().foreground
+    } else {
+        colors().muted
+    };
+    div()
+        .id(id)
+        .debug_selector(move || id.into())
+        .group("navigation-tab")
+        .relative()
+        .h_full()
+        .px(px(5.0))
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0))
+        .cursor_pointer()
+        .text_color(tint)
+        .text_size(px(12.5))
+        .font_weight(gpui::FontWeight::MEDIUM)
+        .hover(|tab| tab.text_color(colors().foreground))
+        .when_some(icon, |tab, icon| {
+            tab.child(
+                svg()
+                    .path(icon)
+                    .size(px(14.0))
+                    .flex_none()
+                    .text_color(tint)
+                    .group_hover("navigation-tab", |i| i.text_color(colors().foreground)),
+            )
+        })
+        .child(label)
+        .when(selected, |tab| {
+            tab.child(
+                div()
+                    .absolute()
+                    .bottom(px(-1.0))
+                    .left_0()
+                    .right_0()
+                    .h(px(2.0))
+                    .rounded(px(1.0))
+                    .bg(colors().foreground),
+            )
+        })
 }

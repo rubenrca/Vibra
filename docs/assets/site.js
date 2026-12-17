@@ -247,7 +247,6 @@
 
   var mock = document.querySelector('[data-mock]');
   var LABELS = { working: 'Working', waiting: 'Waiting', permission: 'Permission', idle: 'Idle' };
-  var URGENCY = ['idle', 'working', 'waiting', 'permission'];
   // The Agents list puts the agents that need you first, then the working ones.
   var GROUP = { permission: 0, waiting: 0, working: 1, idle: 2 };
   var STATE_COLOR = {
@@ -260,14 +259,7 @@
     { name: 'token.rs', dir: 'src/auth', add: 29, del: 9, letter: 'M' },
     { name: 'auth_clock.rs', dir: 'tests', add: 61, del: 0, letter: 'A' }
   ];
-  var COMMIT_MESSAGE = 'fix(auth): inject the clock into token refresh';
   var agentList = mock.querySelector('[data-agent-list]');
-  var commitInput = mock.querySelector('[data-commit-input]');
-  var commitMessage = mock.querySelector('[data-commit-message]');
-  var commitButton = mock.querySelector('[data-commit-button]');
-  var claudeUsage = mock.querySelector('[data-usage="claude"] b');
-  var SPACE = {};
-  all('.m-card', agentList).forEach(function (card) { SPACE[card.dataset.agent] = card.dataset.space; });
   // `since` counts the minutes each agent has spent in its current state.
   var agents, since, files;
 
@@ -281,10 +273,6 @@
     if (minutes < 1) return '<1m';
     if (minutes < 60) return minutes + 'm';
     return Math.floor(minutes / 60) + 'h';
-  }
-
-  function mostUrgent(states) {
-    return states.sort(function (a, b) { return URGENCY.indexOf(b) - URGENCY.indexOf(a); })[0];
   }
 
   // Cards slide to their new place, the most recent change first within a group.
@@ -324,16 +312,6 @@
       var state = agents[dot.dataset.dot];
       dot.style.setProperty('--dot', STATE_COLOR[state]);
       if (dot.classList.contains('m-sdot')) dot.classList.toggle('is-off', state === 'idle');
-    });
-    // A space shows its most urgent active agent, and how many are active.
-    all('.m-space[data-space]', mock).forEach(function (row) {
-      var active = Object.keys(agents).filter(function (name) {
-        return SPACE[name] === row.dataset.space && agents[name] !== 'idle';
-      }).map(function (name) { return agents[name]; });
-      row.querySelector('[data-activity]').innerHTML = active.length
-        ? (active.length > 1 ? '<span>' + active.length + '</span>' : '') +
-          '<i style="--dot:' + STATE_COLOR[mostUrgent(active)] + '"></i>'
-        : '';
     });
   }
 
@@ -412,10 +390,6 @@
     files = BASE_FILES.slice();
     renderFiles();
     renderAgents();
-    commitInput.classList.remove('has-text', 'is-generating');
-    commitMessage.textContent = '';
-    commitButton.classList.remove('is-ready');
-    claudeUsage.textContent = '61%';
     queue = [];
     typing = [];
     spinner = null;
@@ -468,17 +442,7 @@
       claude.line('');
       claude.line('<span class="t-dim">&gt;</span> <span class="t-caret"></span>');
       setAgent('claude', 'idle');
-      // The session used a little more of the week.
-      claudeUsage.textContent = '62%';
     });
-    // ✨ drafts the commit message, and Commit lights up once there is one.
-    at(8300, function () { commitInput.classList.add('is-generating'); });
-    at(9100, function () {
-      commitInput.classList.remove('is-generating');
-      commitInput.classList.add('has-text');
-      typing.push({ el: commitMessage, text: COMMIT_MESSAGE, start: elapsed, speed: 18 });
-    });
-    at(9100 + COMMIT_MESSAGE.length * 18 + 150, function () { commitButton.classList.add('is-ready'); });
   }
 
   var SPIN = '·✢✳✶✻✽✻✶✳✢';
@@ -612,82 +576,6 @@
     var rows = all('.review-row', list);
     cycle(list, 2200, function (n) {
       rows.forEach(function (row, i) { row.classList.toggle('is-selected', i === n % 3); });
-    });
-  })();
-
-  // Changes: ✨ drafts the commit message.
-  (function () {
-    var box = document.querySelector('[data-commit-text]');
-    var message = 'fix(auth): inject the clock into token refresh';
-    var placeholder = '<span class="placeholder">Message</span>';
-    if (calm) {
-      box.textContent = message;
-      return;
-    }
-    var shown = 0, timer = 0;
-    function step() {
-      if (shown === 0) box.innerHTML = placeholder;
-      if (shown < message.length) {
-        box.textContent = message.slice(0, ++shown);
-        timer = setTimeout(step, shown === 1 ? 900 : 32);
-      } else {
-        shown = 0;
-        timer = setTimeout(function () {
-          box.innerHTML = placeholder;
-          timer = setTimeout(step, 900);
-        }, 3200);
-      }
-    }
-    whileVisible(box, function () {
-      clearTimeout(timer);
-      timer = setTimeout(step, 600);
-    }, function () {
-      clearTimeout(timer);
-    });
-  })();
-
-  // Quotas: the card above the status bar follows the provider under the
-  // pointer, its percentages gliding from the last one's.
-  (function () {
-    var demo = document.querySelector('[data-usage-demo]');
-    var chips = all('.m-chip', demo);
-    var tile = demo.querySelector('[data-u-tile]');
-    var name = demo.querySelector('[data-u-name]');
-    var detail = demo.querySelector('[data-u-detail]');
-    var rows = all('.u-row', demo);
-    var PROVIDERS = [
-      { name: 'Claude', tile: 'claude', detail: 'Max · Updated just now',
-        quotas: [[42, 'Resets 3:40 PM'], [61, 'Resets Friday']] },
-      { name: 'Codex', tile: 'codex', detail: 'Plus · Updated 2 min ago',
-        quotas: [[18, 'Resets 5:15 PM'], [84, 'Resets Monday']] },
-      { name: 'Grok', tile: 'grok', detail: 'Updated 1 min ago',
-        quotas: [[7, 'Resets 4:05 PM'], [12, 'Resets Sunday']] }
-    ];
-    var shown = [42, 61], frame = 0;
-    cycle(demo, 2600, function (n) {
-      var provider = PROVIDERS[n % PROVIDERS.length];
-      chips.forEach(function (chip, i) { chip.classList.toggle('is-hover', i === n % PROVIDERS.length); });
-      tile.className = 'm-tile tile-' + provider.tile;
-      tile.innerHTML = '<svg><use href="#m-' + provider.tile + '"/></svg>';
-      name.textContent = provider.name;
-      detail.textContent = provider.detail;
-      var from = shown.slice(), start = performance.now();
-      rows.forEach(function (row, i) {
-        var quota = provider.quotas[i];
-        row.classList.toggle('is-alert', quota[0] >= 80);
-        row.querySelector('.u-bar i').style.width = quota[0] + '%';
-        row.querySelector('.u-reset').textContent = quota[1];
-      });
-      cancelAnimationFrame(frame);
-      (function count(now) {
-        var t = calm ? 1 : Math.min(1, (now - start) / 240);
-        var eased = 1 - Math.pow(1 - t, 3);
-        rows.forEach(function (row, i) {
-          shown[i] = from[i] + (provider.quotas[i][0] - from[i]) * eased;
-          row.querySelector('.u-value').textContent = Math.round(shown[i]) + '%';
-        });
-        if (t < 1) frame = requestAnimationFrame(count);
-      })(start);
     });
   })();
 

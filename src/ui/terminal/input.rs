@@ -195,13 +195,26 @@ impl TerminalView {
     ///    to the PTY so the agent reads the image from the system clipboard.
     /// 2. Otherwise: inject clipboard text, with bracketed paste when enabled.
     pub(crate) fn paste_from_system_clipboard(&mut self, cx: &mut Context<Self>) {
-        let item = cx.read_from_clipboard();
-        let has_image = item.as_ref().is_some_and(clipboard_has_image);
-
-        // Warp: `is_cli_agent_paste && clipboard_content.has_image_data()` then
-        // `write_user_bytes_to_pty(vec![escape_sequences::C0::SYN], …)` on !windows.
-        if has_image && self.has_active_cli_agent() {
-            self.send_protocol(vec![0x16], cx);
+        if self.previewing() {
+            return;
+        }
+        let mut item = cx.read_from_clipboard();
+        let agent = self.has_active_cli_agent();
+        // Browsers can copy an image and its source URL together. Preserve
+        // normal text for tables, rich text, prompts and non-agent shells.
+        if agent
+            && item.as_ref().is_some_and(clipboard_may_pair_with_image)
+            && let Some(image) =
+                cx.read_image_from_clipboard(crate::infrastructure::images::MAX_FILE_BYTES)
+        {
+            item = Some(image);
+        }
+        if agent && item.as_ref().is_some_and(clipboard_has_image) {
+            if self.send(vec![0x16], cx)
+                && let Some(item) = item
+            {
+                self.preview_clipboard(item, cx);
+            }
             self.reset_cursor_blink();
             cx.notify();
             return;
@@ -217,13 +230,24 @@ impl TerminalView {
 
     /// Whether a CLI coding agent is the foreground context for paste routing.
     pub(crate) fn has_active_cli_agent(&self) -> bool {
-        if self.agent_presence.is_some() {
-            return true;
+        let process = self.foreground_process_name();
+        if process
+            .as_deref()
+            .is_some_and(is_interactive_shell_process_name)
+        {
+            return false;
         }
-        self.foreground_process_name()
+        process
             .as_deref()
             .and_then(AgentKind::from_process_name)
             .is_some()
+            || self.agent_presence.is_some()
+                && self.agent_presence_process_id.is_none_or(|owner| {
+                    self.handle
+                        .as_ref()
+                        .and_then(|handle| handle.foreground_process_id())
+                        == Some(owner)
+                })
     }
 
     pub(crate) fn confirm_pending_action(&mut self, cx: &mut Context<Self>) {
@@ -286,6 +310,8 @@ impl TerminalView {
     }
 
     pub(crate) fn start_search(&mut self, cx: &mut Context<Self>) {
+        self.viewer.close();
+        self.previews.close_expanded(cx);
         self.search_active = true;
         self.marked_text.clear();
         if !self.search_query.is_empty() {
@@ -403,6 +429,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !self.search_active {
+            self.viewer.close();
+            self.previews.close_expanded(cx);
             self.search_active = true;
         }
         self.search(TerminalSearchDirection::Next, cx);
@@ -416,6 +444,8 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !self.search_active {
+            self.viewer.close();
+            self.previews.close_expanded(cx);
             self.search_active = true;
         }
         self.search(TerminalSearchDirection::Previous, cx);
@@ -455,6 +485,8 @@ impl TerminalView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.previews.clear(cx);
+        self.viewer = Default::default();
         if let Some(handle) = &self.handle {
             handle.clear_scrollback();
         }
@@ -497,6 +529,22 @@ impl TerminalView {
             return;
         }
 
+        if self.previewing() && !self.search_active {
+            if keystroke.modifiers.platform {
+                return;
+            }
+            match key.as_str() {
+                "escape" | "esc" => {
+                    self.viewer.close();
+                    self.previews.close_expanded(cx);
+                }
+                "left" | "right" => self.previews.step(key == "right"),
+                _ => {}
+            }
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.search_active {
             match key.as_str() {
                 "escape" | "esc" => self.close_search(true, cx),
@@ -558,6 +606,8 @@ impl TerminalView {
                     cx.stop_propagation();
                 }
                 "k" => {
+                    self.previews.clear(cx);
+                    self.viewer = Default::default();
                     if let Some(handle) = &self.handle {
                         handle.clear_scrollback();
                     }
@@ -578,6 +628,18 @@ impl TerminalView {
             TerminalKeyEventType::Press
         };
         if key_event_bytes(keystroke, mode, event_type).is_some() {
+            let modifiers = &keystroke.modifiers;
+            let preview = (key == "v"
+                && modifiers.control
+                && !modifiers.alt
+                && !modifiers.shift
+                && !event.is_held
+                && self.has_active_cli_agent())
+            .then(|| cx.read_image_from_clipboard(crate::infrastructure::images::MAX_FILE_BYTES))
+            .flatten();
+            let end_input = matches!(key.as_str(), "escape" | "esc")
+                || matches!(key.as_str(), "enter" | "return") && !modifiers.shift && !modifiers.alt
+                || modifiers.control && matches!(key.as_str(), "c" | "u" | "d");
             if event_type == TerminalKeyEventType::Press {
                 self.pressed_key_foregrounds.insert(
                     key,
@@ -586,7 +648,14 @@ impl TerminalView {
                         .and_then(|handle| handle.foreground_process_id()),
                 );
             }
-            self.send_key(keystroke, event_type, cx);
+            if self.send_key(keystroke, event_type, cx) {
+                if let Some(item) = preview {
+                    self.preview_clipboard(item, cx);
+                } else if end_input && !self.previews.is_empty() {
+                    self.previews.clear(cx);
+                    cx.notify();
+                }
+            }
             self.reset_cursor_blink();
             cx.stop_propagation();
         }
@@ -601,7 +670,7 @@ impl TerminalView {
         let pressed_foreground = self
             .pressed_key_foregrounds
             .remove(&event.keystroke.key.to_ascii_lowercase());
-        if self.search_active || event.keystroke.modifiers.platform {
+        if self.previewing() || self.search_active || event.keystroke.modifiers.platform {
             return;
         }
         let Some(pressed_foreground) = pressed_foreground else {
@@ -656,6 +725,16 @@ pub(crate) fn clipboard_has_image(item: &ClipboardItem) -> bool {
     item.entries()
         .iter()
         .any(|entry| matches!(entry, ClipboardEntry::Image(_)))
+}
+
+pub(super) fn clipboard_may_pair_with_image(item: &ClipboardItem) -> bool {
+    let [ClipboardEntry::String(value)] = item.entries() else {
+        return false;
+    };
+    let text = value.text().trim();
+    text.is_empty()
+        || (text.starts_with("https://") || text.starts_with("http://"))
+            && !text.contains(char::is_whitespace)
 }
 
 #[cfg(test)]
@@ -755,7 +834,7 @@ impl EntityInputHandler for TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.marked_text.clear();
-        if !new_text.is_empty() {
+        if !new_text.is_empty() && !self.previewing() {
             if self.search_active {
                 self.search_query.push_str(new_text);
                 self.refresh_search(cx);

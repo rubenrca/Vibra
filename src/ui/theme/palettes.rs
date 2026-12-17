@@ -218,17 +218,17 @@ const LIGHT_DIFF_ADDED: u32 = 0x17763f;
 
 pub(crate) fn midnight_dark() -> Theme {
     let mut theme = product_theme(
-        seed(0x0c0c0c, 0xe6e6e6, 0x528bff, 0xdd6b6b, 0x58b87a, 0xd7ad61),
+        seed(0x161617, 0xf5f5f7, 0x77a5ff, 0xf47777, 0x58c781, 0xf2bb56),
         ProductChrome {
-            sidebar: 0x0a0a0a,
-            panel: 0x101010,
-            elevated: 0x191919,
-            hover: 0x1e1e1e,
-            selection: 0x262626,
-            muted: 0x999999,
-            subtle: 0x787878,
-            gutter: 0x0e0e0e,
-            folder: 0x999999,
+            sidebar: 0x0f0f10,
+            panel: 0x1e1e20,
+            elevated: 0x222225,
+            hover: 0x212123,
+            selection: 0x2c2c2f,
+            muted: 0xbdbdc2,
+            subtle: 0x909095,
+            gutter: 0x18181a,
+            folder: 0xaaaab0,
             indent_guide: 0x38383855,
             terminal: None,
         },
@@ -237,7 +237,7 @@ pub(crate) fn midnight_dark() -> Theme {
     theme.diff_added_bg = rgb(0x162f2b);
     theme.diff_deleted = rgb(0xfda4af);
     theme.diff_deleted_bg = rgb(0x381d22);
-    theme.diff_hunk_bg = rgb(0x181818);
+    theme.diff_hunk_bg = rgb(0x222225);
     theme.git_modified = rgb(0xdcb67a);
     theme.git_added = rgb(0x6bcf8e);
     theme.git_deleted = rgb(0xe06c75);
@@ -248,7 +248,7 @@ pub(crate) fn midnight_light() -> Theme {
     let mut theme = product_theme(
         seed(0xfafafa, 0x202020, 0x3b6fd4, 0xc23b3b, 0x219452, 0xad761c),
         ProductChrome {
-            sidebar: 0xf4f4f4,
+            sidebar: 0xf3f3f5,
             panel: 0xffffff,
             elevated: 0xffffff,
             hover: 0xededed,
@@ -258,7 +258,7 @@ pub(crate) fn midnight_light() -> Theme {
             gutter: 0xeeeef1,
             folder: 0x6a6a88,
             indent_guide: 0x9a9aa855,
-            terminal: Some(0xfafafa),
+            terminal: Some(0xffffff),
         },
     );
     theme = with_diff_surfaces(theme, 0xd8f0e0ff, 0xf5d8daff, 0xe8ecf5ff);
@@ -639,8 +639,10 @@ fn product_family(id: &'static str, label: &'static str, light: Theme, dark: The
     ThemeFamily {
         id: id.to_string(),
         label: label.to_string(),
-        light: legible(with_floating_frame(light)),
-        dark: legible(with_floating_frame(dark)),
+        // Product palettes specify the frame explicitly, including its
+        // contrast against the terminal. Only derive it for seeded themes.
+        light: legible(light),
+        dark: legible(dark),
     }
 }
 

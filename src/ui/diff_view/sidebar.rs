@@ -3,24 +3,13 @@
 use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px, svg, uniform_list};
 
 use super::{DiffView, GitFileChange, GitPanelMode, git_status_badge};
-use crate::ports::files::FileEntryKind;
-use crate::ui::theme::{MONO_FONT, colors, frame_hover, frame_selected, surface_tint};
-use crate::ui::workspace_view::{file_tree_icon, file_tree_icon_color};
+use crate::ui::theme::{CONTROL_RADIUS, MONO_FONT, colors, frame_hover, frame_selected};
+use crate::ui::workspace_view::sidebar_tooltip;
 
 const FILE_ROW_HEIGHT: f32 = 28.0;
 
-enum FileIndexRow {
-    Group {
-        label: &'static str,
-        count: usize,
-        /// Working-tree groups: whether this is the staged group.
-        staged: Option<bool>,
-    },
-    File(GitFileChange),
-}
-
 impl DiffView {
-    /// A virtualized navigation list; opening a file never folds the review.
+    /// Browsing files opens a diff without modifying the working tree or the index.
     pub(super) fn compact_file_list(&self, cx: &mut Context<Self>) -> AnyElement {
         let message = self.empty_message().or_else(|| {
             (self.mode == GitPanelMode::History && self.selected_commit.is_none())
@@ -29,130 +18,25 @@ impl DiffView {
         if let Some(message) = message {
             return compact_message(message);
         }
-
         let files = self.ordered_file_refs().cloned().collect::<Vec<_>>();
         if files.is_empty() {
             return compact_message("No file changes.");
         }
-
-        let mut rows = Vec::with_capacity(files.len() + 2);
-        if self.mode == GitPanelMode::Worktree {
-            let staged_count = files.iter().filter(|file| file.staged).count();
-            let unstaged_count = files.len() - staged_count;
-            for (staged, label, count) in [
-                (false, "Changes", unstaged_count),
-                (true, "Staged Changes", staged_count),
-            ] {
-                if count == 0 {
-                    continue;
-                }
-                rows.push(FileIndexRow::Group {
-                    label,
-                    count,
-                    staged: Some(staged),
-                });
-                rows.extend(
-                    files
-                        .iter()
-                        .filter(|file| file.staged == staged)
-                        .cloned()
-                        .map(FileIndexRow::File),
-                );
-            }
-        } else {
-            rows.push(FileIndexRow::Group {
-                label: "Changes",
-                count: files.len(),
-                staged: None,
-            });
-            rows.extend(files.into_iter().map(FileIndexRow::File));
-        }
-
         uniform_list(
             "git-compact-file-rows",
-            rows.len(),
+            files.len(),
             cx.processor(move |this, range: std::ops::Range<usize>, _window, cx| {
                 range
-                    .filter_map(|index| {
-                        let row = rows.get(index)?;
-                        Some(match row {
-                            FileIndexRow::Group {
-                                label,
-                                count,
-                                staged,
-                            } => this.file_group(label, *count, *staged, cx),
-                            FileIndexRow::File(file) => this.compact_file_row(file, cx),
-                        })
-                    })
+                    .filter_map(|index| files.get(index))
+                    .map(|file| this.compact_file_row(file, cx))
                     .collect()
             }),
         )
         .flex_1()
         .min_h(px(0.0))
         .w_full()
+        .px(px(6.0))
         .into_any_element()
-    }
-
-    fn file_group(
-        &self,
-        label: &'static str,
-        count: usize,
-        staged: Option<bool>,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id(SharedString::from(format!("git-file-group-{label}")))
-            .group("git-file-row")
-            .h(px(FILE_ROW_HEIGHT))
-            .w_full()
-            .px_2()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .text_size(px(10.0))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(colors().muted)
-                    .child(label.to_uppercase()),
-            )
-            .child(
-                div()
-                    .min_w(px(16.0))
-                    .h(px(16.0))
-                    .px_1()
-                    .rounded_full()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .bg(surface_tint(colors().elevated, colors().sidebar))
-                    .text_size(px(9.0))
-                    .text_color(colors().muted)
-                    .child(count.to_string()),
-            )
-            .child(div().flex_1())
-            .when_some(staged, |row, staged| {
-                row.child(
-                    stage_button(SharedString::from(format!("git-stage-all-{label}")), staged)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            cx.stop_propagation();
-                            let paths = this
-                                .snapshot
-                                .as_ref()
-                                .map(|snapshot| {
-                                    snapshot
-                                        .changes
-                                        .iter()
-                                        .filter(|change| change.staged == staged)
-                                        .map(|change| change.path.clone())
-                                        .collect()
-                                })
-                                .unwrap_or_default();
-                            this.stage_paths(paths, !staged, cx);
-                        })),
-                )
-            })
-            .into_any_element()
     }
 
     fn compact_file_row(&self, file: &GitFileChange, cx: &mut Context<Self>) -> AnyElement {
@@ -166,7 +50,10 @@ impl DiffView {
 
         div()
             .id(SharedString::from(format!("git-file-index-{}", file.path)))
-            .group("git-file-row")
+            .debug_selector({
+                let path = path.clone();
+                move || format!("git-file-index-{path}")
+            })
             .h(px(FILE_ROW_HEIGHT))
             .w_full()
             .flex()
@@ -175,19 +62,23 @@ impl DiffView {
             .px_2()
             .overflow_hidden()
             .cursor_pointer()
+            .rounded(px(CONTROL_RADIUS))
             .when(selected, |row| row.bg(frame_selected()))
-            .hover(|row| row.bg(frame_hover()))
-            .child({
-                let color = file_tree_icon_color(FileEntryKind::File, &name);
-                div()
-                    .size(px(16.0))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .text_color(color)
-                    .child(file_tree_icon(FileEntryKind::File, false, &name, color))
+            .when(!selected, |row| row.hover(|row| row.bg(frame_hover())))
+            .tooltip({
+                let path = path.clone();
+                move |_, cx| sidebar_tooltip(path.clone(), cx)
             })
+            .child(
+                div()
+                    .w(px(14.0))
+                    .flex_none()
+                    .font_family(MONO_FONT)
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_size(px(11.0))
+                    .text_color(Self::status_color(file.status))
+                    .child(git_status_badge(file.status)),
+            )
             .child(
                 div()
                     .min_w(px(0.0))
@@ -202,8 +93,7 @@ impl DiffView {
                             .overflow_hidden()
                             .whitespace_nowrap()
                             .text_ellipsis()
-                            .text_size(px(13.0))
-                            .font_weight(FontWeight::MEDIUM)
+                            .text_size(px(12.5))
                             .text_color(colors().foreground)
                             .child(name),
                     )
@@ -225,7 +115,8 @@ impl DiffView {
                 row.child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.5))
                         .text_color(colors().diff_added)
                         .child(format!("+{}", counts.0)),
                 )
@@ -234,36 +125,12 @@ impl DiffView {
                 row.child(
                     div()
                         .flex_none()
-                        .text_size(px(10.0))
+                        .font_family(MONO_FONT)
+                        .text_size(px(10.5))
                         .text_color(colors().diff_deleted)
                         .child(format!("−{}", counts.1)),
                 )
             })
-            .when(self.mode == GitPanelMode::Worktree, |row| {
-                let staged = file.staged;
-                let path = file.path.clone();
-                row.child(
-                    stage_button(
-                        SharedString::from(format!("git-stage-{}", file.path)),
-                        staged,
-                    )
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        cx.stop_propagation();
-                        this.stage_paths(vec![path.clone()], !staged, cx);
-                    })),
-                )
-            })
-            .child(
-                div()
-                    .w(px(14.0))
-                    .flex_none()
-                    .text_right()
-                    .font_family(MONO_FONT)
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_size(px(11.0))
-                    .text_color(Self::status_color(file.status))
-                    .child(git_status_badge(file.status)),
-            )
             .on_click(cx.listener(move |this, _, window, cx| {
                 this.open_review_path(path.clone(), window, cx);
             }))
@@ -271,43 +138,54 @@ impl DiffView {
     }
 }
 
-/// `+` stages, `−` unstages; shown on hover so the list stays calm.
-fn stage_button(id: SharedString, staged: bool) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(id)
-        .size(px(20.0))
-        .flex_none()
-        .rounded(px(4.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .opacity(0.0)
-        .group_hover("git-file-row", |button| button.opacity(1.0))
-        .text_color(colors().muted)
-        .hover(|button| button.bg(frame_hover()).text_color(colors().foreground))
-        .child(
-            svg()
-                .path(if staged {
-                    "chrome-icons/minus.svg"
-                } else {
-                    "chrome-icons/plus.svg"
-                })
-                .size(px(13.0)),
-        )
-}
-
 fn compact_message(message: &'static str) -> AnyElement {
+    let clean = message == "No uncommitted changes";
     div()
         .flex_1()
         .min_h(px(0.0))
         .w_full()
-        .px_3()
-        .py_2()
-        .text_size(px(12.0))
-        .line_height(px(18.0))
-        .text_color(colors().subtle)
-        .child(message)
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(7.0))
+        .overflow_hidden()
+        .px(px(18.0))
+        .text_center()
+        .child(
+            svg()
+                .path(if clean {
+                    "chrome-icons/check.svg"
+                } else {
+                    "chrome-icons/git-branch.svg"
+                })
+                .size(px(19.0))
+                .text_color(if clean {
+                    colors().success
+                } else {
+                    colors().subtle
+                }),
+        )
+        .when(clean, |panel| {
+            panel.child(
+                div()
+                    .text_size(px(13.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors().foreground)
+                    .child("No changes"),
+            )
+        })
+        .child(
+            div()
+                .text_size(px(12.0))
+                .line_height(px(18.0))
+                .text_color(colors().subtle)
+                .child(if clean {
+                    "The working tree is clean."
+                } else {
+                    message
+                }),
+        )
         .into_any_element()
 }
 
@@ -338,7 +216,7 @@ impl DiffFileIndexView {
 }
 
 impl gpui::Render for DiffFileIndexView {
-    fn render(&mut self, window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, _window: &mut gpui::Window, cx: &mut Context<Self>) -> impl IntoElement {
         let files_only = self.files_only;
         self.review.update(cx, |review, cx| {
             if files_only {
@@ -350,7 +228,7 @@ impl gpui::Render for DiffFileIndexView {
                     .child(review.compact_file_list(cx))
                     .into_any_element()
             } else {
-                review.changes_panel(window, cx)
+                review.changes_panel(cx)
             }
         })
     }

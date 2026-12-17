@@ -265,6 +265,16 @@ pub(crate) trait Platform: 'static {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     fn read_from_primary(&self) -> Option<ClipboardItem>;
     fn read_from_clipboard(&self) -> Option<ClipboardItem>;
+    fn read_image_from_clipboard(&self, max_bytes: usize) -> Option<ClipboardItem> {
+        self.read_from_clipboard()?
+            .into_entries()
+            .find_map(|entry| match entry {
+                ClipboardEntry::Image(image) if image.bytes.len() <= max_bytes => {
+                    Some(ClipboardItem::from(image))
+                }
+                _ => None,
+            })
+    }
 
     fn write_credentials(&self, url: &str, username: &str, password: &[u8]) -> Task<Result<()>>;
     fn read_credentials(&self, url: &str) -> Task<Result<Option<(String, Vec<u8>)>>>;

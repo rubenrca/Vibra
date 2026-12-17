@@ -883,3 +883,213 @@ fn history_links_commits_to_pull_requests_and_keeps_the_list_task(cx: &mut gpui:
         .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui::test]
+fn repository_and_activity_keep_their_headers_and_restore_the_list_after_resize(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::domain::work_items::pull_fixture;
+    use gpui::{Modifiers, VisualTestContext, px, size};
+    let (root, _, _, window) = open_recording_workspace(cx, "tool-headers");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut pull = pull_fixture();
+    cx.simulate_resize(size(px(1590.), px(820.)));
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.settings.right_sidebar_visible = true;
+            view.right_sidebar_progress = 1.;
+            view.settings.left_sidebar_visible = true;
+            view.left_sidebar_progress = 1.;
+            view.settings.inbox.list_width = 324.;
+            view.select_section(WorkspaceSection::Inbox, window, cx);
+            view.settings.inbox.tab = RepositoryTab::PullRequests;
+            pull.project_id = view.snapshot.selected_project_id;
+            view.work_inbox.github.items = vec![pull.clone()];
+            view.select_work_item(&pull.url, cx);
+            view.work_inbox.detail_open = false;
+            cx.notify();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let list = cx.debug_bounds("inbox-list-pane").unwrap();
+    assert_eq!(list.size.width, px(324.));
+    assert!(list.right() <= cx.debug_bounds("inbox-detail-card").unwrap().left());
+    let item: &'static str = Box::leak(format!("inbox-item-{}", pull.url).into_boxed_str());
+    for width in [940., 1070., 940.] {
+        cx.simulate_resize(size(px(width), px(710.)));
+        cx.run_until_parked();
+        // GPUI can retain selectors of unmounted nodes for an older frame.
+        // Measure the active column against its current parent on every pass.
+        let viewport = cx.debug_bounds("work-inbox").unwrap();
+        let column = cx.debug_bounds("inbox-list-pane").unwrap();
+        assert!(
+            (column.size.width - viewport.size.width).abs() <= px(2.0),
+            "{column:?} {viewport:?} at {width}"
+        );
+        let row = cx.debug_bounds(item).unwrap();
+        cx.simulate_click(row.center(), Modifiers::none());
+        cx.run_until_parked();
+        let detail = cx.debug_bounds("inbox-detail-card").unwrap();
+        assert_eq!(column, detail);
+        let back = cx.debug_bounds("inbox-compact-back").unwrap();
+        let refresh = cx.debug_bounds("inbox-refresh").unwrap();
+        let header = cx.debug_bounds("tool-header").unwrap();
+        let inspector = cx.debug_bounds("inspector-modes").unwrap();
+        assert_eq!(inspector.bottom(), header.bottom());
+        assert!(back.left() >= header.left() && refresh.right() <= header.right());
+        cx.simulate_click(back.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(column, cx.debug_bounds("inbox-list-pane").unwrap());
+        window
+            .update(&mut cx, |view, _, _| assert!(!view.work_inbox.detail_open))
+            .unwrap();
+    }
+    cx.simulate_resize(size(px(1590.), px(820.)));
+    cx.run_until_parked();
+    assert_eq!(cx.debug_bounds("inbox-list-pane").unwrap(), list);
+    let header = cx.debug_bounds("tool-header").unwrap();
+    let activity = cx.debug_bounds("nav-Activity").unwrap();
+    cx.simulate_click(activity.center(), Modifiers::none());
+    cx.run_until_parked();
+    let ids = [
+        "activity-overview",
+        "activity-agents",
+        "activity-servers",
+        "activity-refresh",
+    ];
+    let controls = ids.map(|id| cx.debug_bounds(id).unwrap());
+    for b in &controls[..3] {
+        cx.simulate_click(b.center(), Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(controls, ids.map(|id| cx.debug_bounds(id).unwrap()));
+        assert_eq!(header, cx.debug_bounds("tool-header").unwrap());
+    }
+    window.update(&mut cx, |_, w, _| w.remove_window()).unwrap();
+    cx.run_until_parked();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn pull_detail_targets_stay_in_place_as_results_arrive_and_list_resets(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::domain::work_items::{InboxPreferences, WorkCommits, WorkDiffFile, pull_fixture};
+    use gpui::{
+        Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, VisualTestContext, point, px, size,
+    };
+    let (root, _, _, window) = open_recording_workspace(cx, "pull-detail-targets");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let mut pull = pull_fixture();
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.settings.right_sidebar_visible = true;
+            view.right_sidebar_progress = 1.;
+            view.settings.left_sidebar_visible = true;
+            view.left_sidebar_progress = 1.;
+            view.select_section(WorkspaceSection::Inbox, window, cx);
+            view.settings.inbox.tab = RepositoryTab::PullRequests;
+            pull.project_id = view.snapshot.selected_project_id;
+            view.work_inbox.github.items = vec![pull.clone()];
+            view.select_work_item(&pull.url, cx);
+            view.work_inbox.detail_open = true;
+            cx.notify();
+        })
+        .unwrap();
+    let ids = [
+        "inbox-detail-Conversation",
+        "inbox-detail-Files",
+        "inbox-detail-Commits",
+        "inbox-detail-Checks",
+    ];
+    for width in [900., 1750.] {
+        cx.simulate_resize(size(px(width), px(754.)));
+        window
+            .update(&mut cx, |view, _, cx| {
+                let state = view.work_inbox.details.entry(pull.url.clone()).or_default();
+                state.diff.data = None;
+                state.commits.data = None;
+                state.checks.data = None;
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        let before = ids.map(|id| cx.debug_bounds(id).unwrap());
+        let detail = cx.debug_bounds("inbox-detail-card").unwrap();
+        assert!(before[0].left() >= detail.left() && before[3].right() <= detail.right());
+        assert!(
+            before
+                .windows(2)
+                .all(|pair| pair[0].right() < pair[1].left())
+        );
+        window
+            .update(&mut cx, |view, _, cx| {
+                let state = view.work_inbox.details.get_mut(&pull.url).unwrap();
+                state.diff.data = Some(WorkDiff {
+                    files: vec![WorkDiffFile::default(); 105],
+                    truncated: false,
+                });
+                state.commits.data = Some(WorkCommits {
+                    total: 1280,
+                    ..Default::default()
+                });
+                state.checks.data = Some(vec![WorkCheck {
+                    state: "SUCCESS".into(),
+                    ..Default::default()
+                }]);
+                cx.notify();
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(before, ids.map(|id| cx.debug_bounds(id).unwrap()));
+        for i in [3, 2, 1, 0] {
+            cx.simulate_click(before[i].center(), Modifiers::none());
+            cx.run_until_parked();
+            window
+                .update(&mut cx, |view, _, _| {
+                    assert!(view.work_inbox.detail_tab == DetailTab::ALL[i]);
+                })
+                .unwrap();
+            assert_eq!(before, ids.map(|id| cx.debug_bounds(id).unwrap()));
+        }
+    }
+
+    let default = px(InboxPreferences::default().list_width);
+    let width = |cx: &mut VisualTestContext| cx.debug_bounds("inbox-list-pane").unwrap().size.width;
+    assert_eq!(width(&mut cx), default);
+    let center = cx.debug_bounds("resize-inbox-list").unwrap().center();
+    let to = point(center.x + px(96.), center.y);
+    cx.simulate_mouse_down(center, MouseButton::Left, Modifiers::none());
+    for x in [center.x + px(8.), to.x] {
+        cx.simulate_mouse_move(point(x, center.y), MouseButton::Left, Modifiers::none());
+        cx.run_until_parked();
+    }
+    window
+        .update(&mut cx, |view, _, _| assert!(view.sidebar_resize_dirty))
+        .unwrap();
+    cx.simulate_mouse_up(to, MouseButton::Left, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(width(&mut cx), default + px(96.));
+    window
+        .update(&mut cx, |view, _, _| assert!(!view.sidebar_resize_dirty))
+        .unwrap();
+    let position = cx.debug_bounds("resize-inbox-list").unwrap().center();
+    cx.simulate_event(MouseDownEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+        first_mouse: false,
+    });
+    cx.simulate_event(MouseUpEvent {
+        button: MouseButton::Left,
+        position,
+        modifiers: Modifiers::none(),
+        click_count: 2,
+    });
+    cx.run_until_parked();
+    assert_eq!(width(&mut cx), default);
+    window
+        .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}

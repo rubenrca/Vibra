@@ -3,7 +3,7 @@
 
 use gpui::{
     AnyElement, Context, DragMoveEvent, MouseButton, MouseDownEvent, SharedString, Window, div,
-    prelude::*, px, relative, svg,
+    prelude::*, px, relative,
 };
 use uuid::Uuid;
 
@@ -14,8 +14,8 @@ use crate::ui::theme::{colors, frame, frame_hover, lift};
 use crate::{GoToTab, NavigateBack, NavigateForward};
 
 use super::panes::{
-    PANE_HEADER_HEIGHT, TAB_MAX_WIDTH, TAB_RADIUS, TAB_TEXT_SIZE, TAB_TILE_SIZE,
-    card_header_button, tab_drag_ghost, tab_shortcut, titlebar_tab_style,
+    PANE_HEADER_HEIGHT, TAB_RADIUS, TAB_TEXT_SIZE, TAB_TILE_SIZE, card_header_button,
+    tab_drag_ghost, tab_shortcut, workspace_tab_style,
 };
 use super::{
     ContextMenuKind, DragGhost, PANEL_GAP, ReorderDrag, TabDrag, ToolTab, WorkspaceSection,
@@ -420,14 +420,9 @@ impl WorkspaceView {
             .id("review-tab")
             .relative()
             .group("title-tab")
-            .min_w(px(0.0))
-            .max_w(px(TAB_MAX_WIDTH))
-            .flex_1()
-            .flex()
-            .items_center()
             .overflow_hidden()
             .cursor_move()
-            .map(|tab| titlebar_tab_style(tab, selected))
+            .map(|tab| workspace_tab_style(tab, selected, self.tab_scroll.width))
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
@@ -489,14 +484,9 @@ impl WorkspaceView {
             )))
             .relative()
             .group("title-tab")
-            .min_w(px(0.0))
-            .max_w(px(TAB_MAX_WIDTH))
-            .flex_1()
-            .flex()
-            .items_center()
             .overflow_hidden()
             .cursor_pointer()
-            .map(|tab| titlebar_tab_style(tab, selected))
+            .map(|tab| workspace_tab_style(tab, selected, self.tab_scroll.width))
             // Tabs own their clicks; only the empty bar moves the window.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(move |this, _, window, cx| {
@@ -675,9 +665,11 @@ impl WorkspaceView {
             .flex_none()
             .flex()
             .items_center()
-            .gap(px(6.0))
-            .pl(px(10.0))
-            .pr(px(5.0))
+            .gap(px(8.0))
+            .pl(px(11.0))
+            .pr(px(6.0))
+            .border_b_1()
+            .border_color(colors().border_subtle)
             .cursor_move()
             .text_size(px(12.5))
             .text_color(colors().foreground)
@@ -689,21 +681,14 @@ impl WorkspaceView {
                 }),
             )
             .on_drag(drag, |drag, offset, _, cx| drag.preview(offset, cx))
-            .child(
-                svg()
-                    .path(icon)
-                    .size(px(14.0))
-                    .flex_none()
-                    .text_color(colors().muted),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .truncate()
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .child(title),
-            )
+            .child(icon_tile(icon, TAB_TILE_SIZE))
+            .child(super::panes::pane_title(
+                self.snapshot
+                    .selected_project()
+                    .map(|project| project.name.as_str()),
+                title.to_string(),
+                true,
+            ))
             .child(
                 card_header_button(
                     "review-pane-detach",

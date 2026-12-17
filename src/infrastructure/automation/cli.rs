@@ -4,6 +4,7 @@ use std::io::{Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 
+use super::codex_host;
 use super::hooks::run_agent_setup_cli;
 use super::types::*;
 
@@ -64,7 +65,9 @@ pub fn run_cli(arguments: &[String]) -> Result<bool> {
                 .unwrap_or_else(|| "could not update agent tracking".into())
         );
     }
-    if let Some(data) = response.data {
+    // A hook's stdout is part of the provider protocol. Keep status replies
+    // and activity metadata out of model context.
+    if !detached && let Some(data) = response.data {
         if let Some(text) = data.as_str() {
             println!("{text}");
         } else {
@@ -168,6 +171,7 @@ fn parse_agent_presence(arguments: &[String]) -> Result<AutomationCommand> {
         state,
         attention,
         model: options.model,
+        visualization: None,
         session_id: options.session_id,
     })
 }
@@ -192,6 +196,7 @@ fn parse_agent_attention(arguments: &[String]) -> Result<AutomationCommand> {
         state: AgentRuntimeState::Waiting,
         attention: Some(attention),
         model: options.model,
+        visualization: None,
         session_id: options.session_id,
     })
 }
@@ -224,7 +229,18 @@ fn parse_agent_hook(arguments: &[String]) -> Result<Option<AutomationCommand>> {
     } else {
         serde_json::from_str(&input).context("invalid hook JSON")?
     };
-    agent_hook_command(kind, event, &payload)
+    let mut command = agent_hook_command(kind, event, &payload)?;
+    if kind == AgentKind::Codex && codex_host::in_terminal(|key| std::env::var(key).ok()) {
+        if let Some(output) = codex_host::context(event, &payload) {
+            // SessionStart also runs during compaction, when no agent
+            // activity update needs to be sent to the window.
+            println!("{output}");
+        }
+        if let Some(command) = &mut command {
+            codex_host::attach_result(command, event, &payload);
+        }
+    }
+    Ok(command)
 }
 
 /// The status a hook event reports, or `None` when it changes nothing.
@@ -251,6 +267,7 @@ pub(super) fn agent_hook_command(
         state,
         attention,
         model: model.clone(),
+        visualization: None,
         session_id: session_id.clone(),
     };
     let field = |name| payload.get(name).and_then(Value::as_str);

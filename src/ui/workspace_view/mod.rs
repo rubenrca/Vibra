@@ -6,6 +6,7 @@ mod actions;
 mod activity;
 mod automation;
 mod bootstrap;
+mod chat;
 mod chrome;
 mod context_menu;
 mod drag;
@@ -20,19 +21,18 @@ mod projects;
 mod settings;
 mod spaces;
 mod status_bar;
-use status_bar::{StatusItems, status_layout};
 mod storage;
 mod tab_drag;
+mod tab_scroll;
 mod tabs;
 mod terminals;
 mod titlebar;
 mod types;
-mod usage;
 mod work_inbox;
 
 use automation::HookAgentPresence;
-pub(crate) use chrome::icon_button;
 use chrome::*;
+pub(crate) use chrome::{icon_button, sidebar_tooltip};
 pub(crate) use drag::*;
 pub(crate) use files::{file_tree_icon, file_tree_icon_color};
 use settings::SettingsPage;
@@ -68,16 +68,27 @@ use crate::ui::diff_view::{DiffFileIndexView, DiffView};
 use crate::ui::terminal::TerminalView;
 use crate::ui::theme::{colors, frame_surface, window_surface};
 
-/// Titlebar chrome width when the left sidebar is fully collapsed.
-const TITLEBAR_CHROME_COLLAPSED: f32 = 124.0;
-/// Titlebar chrome width when the right sidebar is fully collapsed (toggle only).
-const TITLEBAR_RIGHT_CHROME_COLLAPSED: f32 = 44.0;
 const TITLEBAR_HEIGHT: f32 = 40.0;
 /// Open/close duration — short enough to feel snappy, long enough to read as motion.
 const SIDEBAR_ANIM_DURATION: Duration = Duration::from_millis(160);
 /// ~60 fps ticks; only runs while a sidebar is mid-animation.
 const SIDEBAR_ANIM_FRAME: Duration = Duration::from_millis(16);
 pub(super) use types::*;
+
+/// Derive narrower display widths without overwriting the widths that
+/// the user dragged to. Restore them as soon as the window has room.
+fn fitted_sidebars(viewport: f32, left: f32, right: f32, lp: f32, rp: f32) -> (f32, f32) {
+    let minimum = MIN_LEFT_SIDEBAR_WIDTH * lp + MIN_RIGHT_SIDEBAR_WIDTH * rp;
+    let extra = (left - MIN_LEFT_SIDEBAR_WIDTH) * lp + (right - MIN_RIGHT_SIDEBAR_WIDTH) * rp;
+    if extra <= 0.0 || minimum + extra + 386.0 <= viewport {
+        return (left, right);
+    }
+    let scale = ((viewport - 386.0 - minimum) / extra).clamp(0.0, 1.0);
+    (
+        MIN_LEFT_SIDEBAR_WIDTH + ((left - MIN_LEFT_SIDEBAR_WIDTH) * scale).floor(),
+        MIN_RIGHT_SIDEBAR_WIDTH + ((right - MIN_RIGHT_SIDEBAR_WIDTH) * scale).floor(),
+    )
+}
 
 pub struct WorkspaceView {
     snapshot: WorkspaceSnapshot,
@@ -93,13 +104,14 @@ pub struct WorkspaceView {
     /// Checked-out branch per project root, shown on its agent cards.
     project_branches: HashMap<PathBuf, String>,
     _status_task: Option<Task<()>>,
-    usage: usage::UsageState,
     keep_awake: KeepAwake,
     keep_awake_error: Option<SharedString>,
     diff_view: Entity<DiffView>,
     diff_file_index: Entity<DiffFileIndexView>,
     _diff_subscription: Subscription,
     pending_focus_session: Option<Uuid>,
+    chats: HashMap<Uuid, chat::ChatPane>,
+    chat_catalog: chat::ChatCatalog,
     terminals: HashMap<Uuid, Entity<TerminalView>>,
     terminal_subscriptions: HashMap<Uuid, Subscription>,
     /// External paste token → destination pane. DiffView owns the comments.
@@ -141,6 +153,9 @@ pub struct WorkspaceView {
     focus_handle: FocusHandle,
     /// Visual open amount for the left sidebar (`0.0` closed … `1.0` open).
     left_sidebar_progress: f32,
+    /// The live width can differ from a restored or full-screen frame.
+    viewport_width: f32,
+    sidebar_layout: navigation::SidebarLayout,
     workspace_section: WorkspaceSection,
     /// The open review's tab is in front of the terminal tabs.
     review_tab_active: bool,
@@ -150,7 +165,7 @@ pub struct WorkspaceView {
     tab_strip_drop: Option<TabStripDrop>,
     tab_motion: SlotMotion<crate::domain::workspace::WorkspaceTabId>,
     /// Width of a tab in the strip, which is the distance a reordered tab slides.
-    tab_width: Rc<Cell<gpui::Pixels>>,
+    tab_scroll: tab_scroll::TabScroll,
     /// The pane each tab shows in front, to animate a change of focus.
     tab_fronts: RefCell<HashMap<Uuid, panes::TabFront>>,
     tab_front_motions: Cell<u64>,
@@ -395,12 +410,47 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    fn left_sidebar_width(&self) -> f32 {
-        self.settings.left_sidebar_width
+    fn sidebar_widths(&self) -> (f32, f32) {
+        fitted_sidebars(
+            self.viewport_width,
+            self.settings.left_sidebar_width,
+            self.settings.right_sidebar_width,
+            self.left_sidebar_progress,
+            if self.right_sidebar_allowed() {
+                self.right_sidebar_progress
+            } else {
+                0.0
+            },
+        )
     }
 
+    /// Use the same available width for inner navigation and responsive
+    /// columns as the workspace uses to lay out its three panels.
+    fn center_content_width(&self) -> f32 {
+        let (left, right) = self.sidebar_widths();
+        let occupied = |w: f32, p: f32| w * p + PANEL_GAP * (1.0 - p);
+        (self.viewport_width
+            - occupied(left, self.left_sidebar_progress)
+            - occupied(right, self.right_sidebar_progress)
+            - 2.0)
+            .max(0.0)
+    }
+
+    fn left_sidebar_width(&self) -> f32 {
+        self.sidebar_widths().0
+    }
     fn right_sidebar_width(&self) -> f32 {
-        self.settings.right_sidebar_width
+        self.sidebar_widths().1
+    }
+
+    // Join the inspector to a single workspace surface. Separate split
+    // cards and the Glass rim keep their own margins.
+    fn joined_inspector(&self, cx: &gpui::App) -> bool {
+        self.right_sidebar_progress > 0.001
+            && self.workspace_section == WorkspaceSection::Workspace
+            && !self.review_visible(cx)
+            && !crate::ui::theme::glass()
+            && (!self.center_has_splits() || self.settings.compact_panes)
     }
 
     fn set_sidebar_width(&mut self, edge: SidebarResizeEdge, width: f32, cx: &mut Context<Self>) {
@@ -451,6 +501,7 @@ impl WorkspaceView {
         let docked_end = matches!(edge, SidebarResizeEdge::Right);
         div()
             .id(id)
+            .debug_selector(move || id.into())
             .absolute()
             .top_0()
             .bottom_0()
@@ -501,40 +552,15 @@ impl WorkspaceView {
             }));
     }
 
-    /// The usage group rides at the foot of the left sidebar while it is on screen.
-    fn usage_in_sidebar(&self) -> bool {
-        self.workspace_section != WorkspaceSection::Settings && self.left_sidebar_progress > 0.001
-    }
-
-    /// The branch and Keep Awake ride at the foot of the right sidebar while it is on screen.
-    fn status_controls_in_sidebar(&self) -> bool {
-        self.right_sidebar_allowed() && self.right_sidebar_progress > 0.001
-    }
-
-    /// The status items at the left sidebar's foot, the right sidebar's foot,
-    /// and under the cards, for the sidebars now on screen.
-    fn status_layout(&self) -> [StatusItems; 3] {
-        status_layout(
-            self.usage_in_sidebar(),
-            self.status_controls_in_sidebar(),
-            self.workspace_section == WorkspaceSection::Workspace,
-        )
-    }
-
     fn sidebar(&mut self, cx: &mut Context<Self>) -> impl IntoElement {
-        let content = div()
-            .size_full()
-            .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(self.global_sidebar_content(cx)),
-            )
-            .child(self.status_row(self.status_layout()[0], cx));
+        let content = div().size_full().flex().flex_col().child(
+            div()
+                .flex_1()
+                .min_h(px(0.0))
+                .flex()
+                .flex_col()
+                .child(self.global_sidebar_content(cx)),
+        );
         let full_width = self.left_sidebar_width();
         let width = full_width * self.left_sidebar_progress;
         let show_handle = self.left_sidebar_progress > 0.99;
@@ -559,7 +585,7 @@ impl WorkspaceView {
                 .text_size(px(12.0))
                 .text_color(colors().muted)
                 .child(if self.snapshot.selected_project().is_some() {
-                    "Open a terminal in this space"
+                    "Start a chat or terminal in this space"
                 } else {
                     "Open a space with ⌘N"
                 })
@@ -571,11 +597,14 @@ impl WorkspaceView {
             }
         };
 
-        let content = div()
-            .size_full()
+        let joined = self.joined_inspector(cx);
+        let content = card(colors().terminal)
+            .when(joined, |panel| panel.rounded_l(px(0.0)))
+            .flex_1()
+            .min_w(px(0.0))
             .flex()
             .flex_col()
-            .child(self.utility_mode_tabs(cx))
+            .child(self.inspector_tabs(cx))
             .child(
                 div()
                     .flex_1()
@@ -584,7 +613,16 @@ impl WorkspaceView {
                     .flex_col()
                     .child(content),
             )
-            .child(self.status_row(self.status_layout()[1], cx));
+            .when(
+                mode == RightSidebarMode::Diff && self.has_project_context(),
+                |panel| panel.child(self.inspector_repository_links(cx)),
+            );
+        let content = div()
+            .size_full()
+            .flex()
+            .pr(px(PANEL_GAP))
+            .when(!joined, |panel| panel.pl(px(PANEL_GAP)))
+            .child(content);
         clipped_width_panel(width, full_width, content).when(show_handle, |sidebar| {
             sidebar.child(self.sidebar_resize_handle(
                 "resize-right-sidebar",
@@ -594,11 +632,7 @@ impl WorkspaceView {
         })
     }
 
-    /// The cards' place on the frame. A gap separates them from each window
-    /// edge; beside an open sidebar, its own row inset is gap enough, so the
-    /// margin follows each sidebar's animation. The status items live at the
-    /// sidebars' feet, so the cards reach down to the window's bottom gap; only
-    /// with the left sidebar hidden do they take a strip under them.
+    /// The outer margin follows each sidebar as it slides away.
     fn floating_area(&self, content: impl IntoElement, cx: &mut Context<Self>) -> gpui::Div {
         let right_progress = if self.right_sidebar_allowed() {
             self.right_sidebar_progress
@@ -606,25 +640,17 @@ impl WorkspaceView {
             0.0
         };
         let margin = |progress: f32| px(PANEL_GAP * (1.0 - progress.clamp(0.0, 1.0)));
-        // Only a hidden left sidebar sends status items under the cards.
-        let strip = self.status_layout()[2];
         div()
+            .debug_selector(|| "workspace-center".into())
             .flex_1()
             .min_w(px(0.0))
             .h_full()
             .flex()
-            .flex_col()
-            .child(
-                div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .flex()
-                    .pl(margin(self.left_sidebar_progress))
-                    .pr(margin(right_progress))
-                    .pb(px(PANEL_GAP))
-                    .child(content),
-            )
-            .when(strip.any(), |area| area.child(self.status_row(strip, cx)))
+            .pl(margin(self.left_sidebar_progress))
+            .when(!self.joined_inspector(cx), |area| {
+                area.pr(margin(right_progress))
+            })
+            .child(content)
     }
 
     fn current_banner_errors(&self) -> Vec<SharedString> {
@@ -669,7 +695,7 @@ impl WorkspaceView {
                 .px_3()
                 .gap_2()
                 .bg(colors().elevated)
-                .border_b_1()
+                .border_t_1()
                 .border_color(colors().danger)
                 .text_size(px(10.5))
                 .text_color(colors().danger)
@@ -710,6 +736,7 @@ impl WorkspaceView {
 
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.viewport_width = window.viewport_size().width.into();
         self.settle_space_front(window, cx);
         self.sync_terminal_surface_visibility(cx);
         self.sync_ripple_clock(cx);
@@ -745,10 +772,6 @@ impl Render for WorkspaceView {
 
         self.record_navigation(cx);
         body = body.child(self.titlebar(cx));
-
-        if let Some(banner) = self.error_banner(cx) {
-            body = body.child(banner);
-        }
 
         let expanded_review = self.has_project_context() && self.review_visible(cx);
         // The frame behind the cards, and behind the status items at the
@@ -837,11 +860,17 @@ impl Render for WorkspaceView {
         }
 
         body = body.child(layout);
+        if self.workspace_section != WorkspaceSection::Settings {
+            body = body.child(self.workspace_footer(cx));
+        }
+        if let Some(banner) = self.error_banner(cx) {
+            body = body.child(banner);
+        }
+        if let Some(suggestions) = self.suggestion_overlay(window, cx) {
+            body = body.child(suggestions);
+        }
         if let Some(popover) = self.inbox_popover(window, cx) {
             body = body.child(popover);
-        }
-        if let Some(card) = self.usage_hover_card() {
-            body = body.child(card);
         }
         if let Some(modal) = self.palette_modal(cx) {
             body = body.child(modal);
@@ -855,6 +884,20 @@ impl Render for WorkspaceView {
             body = body.child(menu);
         }
         body
+    }
+}
+
+impl WorkspaceView {
+    /// Native child views draw above Metal. Yield to GPUI menus and dialogs
+    /// until the user has finished interacting with them.
+    pub(crate) fn visual_covered(&self, window: &Window, cx: &gpui::App) -> bool {
+        self.workspace_section != WorkspaceSection::Workspace
+            || self.context_menu.is_some()
+            || self.palette_mode.is_some()
+            || self.rename_prompt.is_some()
+            || self.ide_menu_open
+            || self.review_covers_terminal(cx)
+            || self.suggestion_target(window, cx).is_some()
     }
 }
 

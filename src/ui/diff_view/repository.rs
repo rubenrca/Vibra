@@ -3,12 +3,14 @@
 use super::external;
 use super::{
     CachedDiffDocument, DiffSource, DiffView, DiffViewEvent, FOLD_DURATION, FileFold, GitPanelMode,
-    HISTORY_PAGE, MAX_EXPANDED_DIFFS, PendingDiffLoad, TurnBaseline,
+    HISTORY_PAGE, MAX_EXPANDED_DIFFS, PendingDiffLoad, TurnBaseline, TurnEnd,
 };
+use crate::domain::chat::{ChatChanges, ChatFileChange};
 use crate::ports::git::{GitCommit, GitDiffRow, GitDiffRowKind, GitRepositorySnapshot};
 use crate::ui::diff_document::DiffDocument;
 use crate::ui::git_graph::assign_commit_lanes;
 use crate::ui::theme::{colors, surface_tint};
+use crate::ui::workspace_view::sidebar_tooltip;
 use gpui::{Context, IntoElement, ListOffset, Task, div, prelude::*, px};
 use std::collections::HashMap;
 use std::future::Future;
@@ -42,45 +44,132 @@ impl DiffView {
         })
     }
 
-    pub fn mark_turn_started(&mut self, cwd: PathBuf, agent: String, cx: &mut Context<Self>) {
+    /// Start and finish captures are serialized per turn, even when a short
+    /// command exits before the first capture finishes. Chat workers use the
+    /// returned signal to wait for their baseline before starting the CLI.
+    pub fn mark_turn_started(
+        &mut self,
+        pane: uuid::Uuid,
+        cwd: PathBuf,
+        agent: String,
+        cx: &mut Context<Self>,
+    ) -> (
+        async_channel::Receiver<()>,
+        async_channel::Receiver<ChatChanges>,
+    ) {
+        let (ready, ready_rx) = async_channel::bounded(1);
+        let (summary, summary_rx) = async_channel::bounded(1);
+        let (stop, stopped) = async_channel::bounded(1);
+        self.turn_stops.insert(pane, stop);
         let port = self.git_port.clone();
         let started = Instant::now();
-        let task = cx.background_spawn(async move { port.capture_worktree(&cwd) });
-        self._baseline_tasks.push(cx.spawn(async move |this, cx| {
+        let task = cx.background_spawn(async move {
+            let capture = port.capture_worktree(&cwd);
+            let _ = ready.try_send(());
+            capture
+        });
+        let port = self.git_port.clone();
+        cx.spawn(async move |this, cx| {
             let Ok(Some(capture)) = task.await else {
                 return;
             };
-            let _ = this.update(cx, |this, cx| {
-                // A later turn in the same repository may already have landed.
+            let root = capture.root;
+            let recorded = this.update(cx, |this, cx| {
                 if this
                     .turn_baselines
-                    .get(&capture.root)
-                    .is_some_and(|baseline| baseline.started > started)
+                    .get(&root)
+                    .is_some_and(|turn| turn.started > started)
                 {
-                    return;
+                    return false;
                 }
                 this.turn_baselines.insert(
-                    capture.root,
+                    root.clone(),
                     TurnBaseline {
-                        tree: capture.tree,
+                        tree: capture.tree.clone(),
+                        end: TurnEnd::Live,
                         started,
                         agent,
                     },
                 );
-                if this.mode == GitPanelMode::LatestTurn {
-                    this.refresh_turn(false, cx);
-                }
-                cx.notify();
+                this.turn_updated(&root, cx);
+                true
             });
-        }));
-        if self._baseline_tasks.len() > 8 {
-            for task in self
-                ._baseline_tasks
-                .drain(0..self._baseline_tasks.len() - 4)
-            {
-                task.detach();
+            if !matches!(recorded, Ok(true)) && summary.is_closed() {
+                return;
             }
+            // Dropping the sender also closes a superseded pane's turn.
+            let _ = stopped.recv().await;
+            let directory = root.clone();
+            let result = cx
+                .background_spawn(async move {
+                    let result = port.capture_worktree(&directory);
+                    // Chat keeps a comparison for each response, even if a
+                    // newer turn now owns the repository-wide Last turn.
+                    if !summary.is_closed()
+                        && let Ok(Some(end)) = &result
+                        && end.root == directory
+                        && end.tree != capture.tree
+                        && let Ok(diff) = port.tree_changes(&directory, &capture.tree, &end.tree)
+                    {
+                        let snapshot = diff.snapshot;
+                        if !snapshot.changes.is_empty() {
+                            let _ = summary.try_send(ChatChanges {
+                                base: diff.base_revision,
+                                head: diff.revision,
+                                files: snapshot.changes.len(),
+                                additions: snapshot.additions,
+                                deletions: snapshot.deletions,
+                                preview: snapshot
+                                    .changes
+                                    .into_iter()
+                                    .take(6)
+                                    .map(|file| ChatFileChange {
+                                        path: file.path,
+                                        additions: file.additions.unwrap_or(0),
+                                        deletions: file.deletions.unwrap_or(0),
+                                    })
+                                    .collect(),
+                            });
+                        }
+                    }
+                    result
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                let Some(turn) = this.turn_baselines.get_mut(&root) else {
+                    return;
+                };
+                if turn.started != started {
+                    return;
+                }
+                turn.end = match result {
+                    Ok(Some(end)) if end.root == root => TurnEnd::Frozen(end.tree),
+                    _ => TurnEnd::Unavailable,
+                };
+                this.turn_updated(&root, cx);
+            });
+        })
+        .detach();
+        (ready_rx, summary_rx)
+    }
+
+    pub fn mark_turn_finished(&mut self, pane: uuid::Uuid) {
+        self.turn_stops.remove(&pane);
+    }
+
+    fn turn_updated(&mut self, root: &std::path::Path, cx: &mut Context<Self>) {
+        if self.mode != GitPanelMode::LatestTurn
+            || self.snapshot.as_ref().is_none_or(|s| s.root != root)
+        {
+            return;
         }
+        // A live comparison might still be in flight. It cannot supersede
+        // the final snapshot, nor can a previous turn populate a newer one.
+        self.turn_request_id = self.turn_request_id.wrapping_add(1);
+        self._turn_task = None;
+        self.turn_refreshing = false;
+        self.refresh_turn(true, cx);
+        cx.notify();
     }
 
     pub fn set_root(&mut self, root: PathBuf, cx: &mut Context<Self>) {
@@ -91,7 +180,7 @@ impl DiffView {
         self.clear_commit();
         self.clear_turn();
         self.forget_scroll();
-        self.changes.reset_project(cx);
+        self.changes.reset_project();
         self.context_root = root;
         self.selected_review_path = None;
         self.clear_review_comments();
@@ -118,7 +207,6 @@ impl DiffView {
         self.history = None;
         self.history_graph = Arc::new(Vec::new());
         self.error = None;
-        self.mode_menu_open = false;
         self.h_offset = 0.0;
         cx.emit(DiffViewEvent::Changed);
         cx.notify();
@@ -146,10 +234,15 @@ impl DiffView {
             return;
         }
         self.refresh(notify_loading, cx);
+        if self.mode != GitPanelMode::History || self.return_to_scope.is_some() {
+            self.refresh_graph(notify_loading, cx);
+        }
         match self.mode {
-            GitPanelMode::Worktree => self.refresh_graph(notify_loading, cx),
+            GitPanelMode::Worktree => {}
             GitPanelMode::Branch => self.refresh_branch(notify_loading, cx),
-            GitPanelMode::LatestTurn => self.refresh_turn(notify_loading, cx),
+            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => {
+                self.refresh_turn(notify_loading, cx)
+            }
             GitPanelMode::History => {
                 if self.selected_commit.is_none() {
                     self.refresh_history(notify_loading, cx);
@@ -160,11 +253,16 @@ impl DiffView {
         }
     }
 
+    pub(crate) fn show_branch_comparison(&mut self, cx: &mut Context<Self>) {
+        self.return_to_scope = None;
+        self.changes.graph_expanded = false;
+        self.set_mode(GitPanelMode::Branch, cx);
+    }
+
     pub(super) fn set_mode(&mut self, mode: GitPanelMode, cx: &mut Context<Self>) {
         if self.mode != mode {
             self.selected_review_path = None;
         }
-        self.mode_menu_open = false;
         self.branch_picker = None;
         if self.mode == mode {
             if mode == GitPanelMode::History && self.selected_commit.is_some() {
@@ -180,7 +278,7 @@ impl DiffView {
         self.clear_review_comments();
         self.h_offset = 0.0;
         match mode {
-            GitPanelMode::Worktree => {}
+            GitPanelMode::Worktree | GitPanelMode::ChatTurn => {}
             GitPanelMode::Branch => self.refresh_branch(true, cx),
             GitPanelMode::LatestTurn => self.refresh_turn(true, cx),
             GitPanelMode::History => self.refresh_history(true, cx),
@@ -238,6 +336,10 @@ impl DiffView {
                         changed = true;
                     }
                 }
+                if matches!(this.mode, GitPanelMode::LatestTurn | GitPanelMode::ChatTurn) && changed
+                {
+                    this.refresh_turn(false, cx);
+                }
                 if changed {
                     cx.notify();
                 }
@@ -269,118 +371,170 @@ impl DiffView {
     }
 
     pub(super) fn branch_controls(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        // Use two equal tracks even for long remote refs. The full reference is
+        // still available on hover and in the picker.
+        let default_label = |base| if base { "Auto base" } else { "Working tree" };
         div()
             .flex_none()
             .w_full()
-            .px_3()
-            .py_2()
+            .px(px(12.0))
+            .pt(px(2.0))
+            .pb(px(10.0))
             .flex()
             .flex_col()
-            .gap_2()
+            .gap(px(6.0))
             .border_b_1()
             .border_color(colors().border_subtle)
-            .child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap_2()
-                    .children([true, false].into_iter().map(|is_base| {
-                        let selected = if is_base {
-                            &self.selected_base
-                        } else {
-                            &self.selected_head
-                        };
-                        let label = selected
-                            .as_ref()
-                            .map(|reference| {
-                                self.branches
-                                    .iter()
-                                    .find(|branch| &branch.reference == reference)
-                                    .map(|branch| branch.name.as_str())
-                                    .unwrap_or(reference)
-                            })
-                            .unwrap_or(if is_base { "Auto" } else { "Working tree" });
-                        div()
-                            .id(if is_base {
-                                "branch-base"
-                            } else {
-                                "branch-head"
-                            })
-                            .px_2()
-                            .py_1()
-                            .rounded(px(5.0))
-                            .bg(colors().elevated)
-                            .text_size(px(11.0))
-                            .text_color(colors().foreground)
-                            .cursor_pointer()
-                            .hover(|view| view.bg(colors().hover))
-                            .child(format!(
-                                "{}: {} ▾",
-                                if is_base { "Base" } else { "Compare" },
-                                label
-                            ))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.branch_picker = if this.branch_picker == Some(is_base) {
-                                    None
-                                } else {
-                                    Some(is_base)
-                                };
-                                cx.notify();
-                            }))
-                    })),
-            )
-            .when_some(self.branch_picker, |view, is_base| {
-                let options = std::iter::once((
-                    None,
-                    if is_base {
-                        "Auto base".to_owned()
+            .child(div().flex().min_w(px(0.0)).gap(px(8.0)).children(
+                [true, false].into_iter().map(|is_base| {
+                    let (id, title, selected) = if is_base {
+                        ("branch-base", "Base", &self.selected_base)
                     } else {
-                        "Working tree".to_owned()
-                    },
-                ))
-                .chain(self.branches.iter().map(|branch| {
-                    (
-                        Some(branch.reference.clone()),
-                        format!(
-                            "{} · {}",
-                            branch.name,
-                            if branch.remote { "Remote" } else { "Local" }
-                        ),
-                    )
-                }));
+                        ("branch-head", "Compare", &self.selected_head)
+                    };
+                    let label = selected
+                        .as_ref()
+                        .map(|reference| {
+                            self.branches
+                                .iter()
+                                .find(|branch| &branch.reference == reference)
+                                .map(|branch| branch.name.as_str())
+                                .unwrap_or(reference)
+                        })
+                        .unwrap_or(default_label(is_base));
+                    let hint = match selected {
+                        Some(reference) => format!("{title} · {reference}"),
+                        None if is_base => "Use the common ancestor of both branches".into(),
+                        None => "Include local changes on the current branch".into(),
+                    };
+                    let active = self.branch_picker == Some(is_base);
+                    div()
+                        .flex_1()
+                        .flex_basis(px(0.0))
+                        .min_w(px(0.0))
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(11.0))
+                                .text_color(colors().subtle)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .id(id)
+                                .debug_selector(move || id.into())
+                                .w_full()
+                                .h(px(26.0))
+                                .px(px(7.0))
+                                .rounded(px(crate::ui::theme::CONTROL_RADIUS))
+                                .border_1()
+                                .border_color(if active {
+                                    colors().subtle
+                                } else {
+                                    colors().border_subtle
+                                })
+                                .bg(colors().elevated)
+                                .flex()
+                                .items_center()
+                                .gap(px(4.0))
+                                .text_size(px(11.5))
+                                .text_color(colors().foreground)
+                                .cursor_pointer()
+                                .hover(|view| view.bg(colors().hover))
+                                .tooltip(move |_, cx| sidebar_tooltip(hint.clone(), cx))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w(px(0.0))
+                                        .truncate()
+                                        .child(label.to_owned()),
+                                )
+                                .child(
+                                    gpui::svg()
+                                        .path("chrome-icons/chevron-down.svg")
+                                        .size(px(11.0))
+                                        .flex_none()
+                                        .text_color(colors().muted),
+                                )
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.branch_picker = (!active).then_some(is_base);
+                                    cx.notify();
+                                })),
+                        )
+                }),
+            ))
+            .when_some(self.branch_picker, |view, is_base| {
+                let selected = if is_base {
+                    &self.selected_base
+                } else {
+                    &self.selected_head
+                };
+                let options = std::iter::once((None, default_label(is_base), "")).chain(
+                    self.branches.iter().map(|branch| {
+                        (
+                            Some(branch.reference.clone()),
+                            branch.name.as_str(),
+                            if branch.remote { "Remote" } else { "Local" },
+                        )
+                    }),
+                );
                 view.child(
                     div()
                         .id("branch-options")
-                        .max_h(px(180.0))
+                        .max_h(px(156.0))
                         .overflow_y_scroll()
                         .flex()
                         .flex_col()
-                        .children(options.enumerate().map(|(index, (reference, label))| {
-                            div()
-                                .id(("branch-option", index))
-                                .px_2()
-                                .py_1()
-                                .flex_none()
-                                .cursor_pointer()
-                                .text_size(px(11.0))
-                                .text_color(colors().foreground)
-                                .hover(|row| row.bg(surface_tint(colors().hover, colors().panel)))
-                                .child(label)
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.change_branch_selection(is_base, reference.clone(), cx);
-                                }))
-                        })),
+                        .children(
+                            options
+                                .enumerate()
+                                .map(|(index, (reference, label, kind))| {
+                                    let hint = reference.clone().unwrap_or_else(|| label.into());
+                                    div()
+                                        .id(("branch-option", index))
+                                        .px_2()
+                                        .h(px(26.0))
+                                        .flex_none()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(6.0))
+                                        .rounded(px(crate::ui::theme::CONTROL_RADIUS))
+                                        .when(*selected == reference, |row| {
+                                            row.bg(colors().elevated)
+                                        })
+                                        .cursor_pointer()
+                                        .text_size(px(11.5))
+                                        .text_color(colors().foreground)
+                                        .hover(|row| {
+                                            row.bg(surface_tint(colors().hover, colors().panel))
+                                        })
+                                        .tooltip(move |_, cx| sidebar_tooltip(hint.clone(), cx))
+                                        .child(
+                                            div()
+                                                .flex_1()
+                                                .min_w(px(0.0))
+                                                .truncate()
+                                                .child(label.to_owned()),
+                                        )
+                                        .child(
+                                            div()
+                                                .flex_none()
+                                                .text_color(colors().subtle)
+                                                .child(kind),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.change_branch_selection(
+                                                is_base,
+                                                reference.clone(),
+                                                cx,
+                                            );
+                                        }))
+                                }),
+                        ),
                 )
             })
-            .child(div().text_size(px(10.0)).text_color(colors().subtle).child(
-                if self.selected_head.is_some() {
-                    "Saved branch versions · remote refs from last fetch"
-                } else if self.selected_base.is_some() {
-                    "Working tree vs selected base · includes uncommitted changes"
-                } else {
-                    "Working tree vs common ancestor · includes uncommitted changes"
-                },
-            ))
     }
 
     fn refresh_branch(&mut self, notify_loading: bool, cx: &mut Context<Self>) {
@@ -496,11 +650,83 @@ impl DiffView {
         self.turn_error = None;
     }
 
-    /// Capture the tree as it is now and compare it with the latest baseline
-    /// recorded for this repository.
+    /// Open the immutable comparison belonging to a single chat response,
+    /// without replacing this repository's most recent agent baseline.
+    pub(crate) fn open_chat_diff(
+        &mut self,
+        changes: &ChatChanges,
+        path: Option<String>,
+        window: &mut gpui::Window,
+        cx: &mut Context<Self>,
+    ) {
+        let scope = self.return_to_scope.unwrap_or(match self.mode {
+            GitPanelMode::History | GitPanelMode::ChatTurn => GitPanelMode::Worktree,
+            other => other,
+        });
+        self.file_preview = None;
+        if self.mode == GitPanelMode::ChatTurn {
+            self.clear_commit();
+            self.clear_turn();
+            self.clear_review_comments();
+            self.forget_scroll();
+        }
+        self.set_mode(GitPanelMode::ChatTurn, cx);
+        self.return_to_scope = Some(scope);
+        self.turn_baseline = Some(TurnBaseline {
+            tree: changes.base.clone(),
+            end: TurnEnd::Frozen(changes.head.clone()),
+            started: Instant::now(),
+            agent: String::new(),
+        });
+        self.pending_reveal = path.clone();
+        self.selected_review_path = path;
+        self.changes.graph_expanded = false;
+        self.set_review_focused(true, cx);
+        self.set_review_expanded(true, cx);
+        self.refresh_turn(true, cx);
+        self.focus_handle.focus(window);
+        cx.emit(DiffViewEvent::ReviewOpened);
+        cx.notify();
+    }
+
+    /// While the agent works the right side follows the worktree. Once the
+    /// turn ends both sides are immutable, including when the user changes
+    /// files, changes branch, or opens another space.
     fn refresh_turn(&mut self, notify_loading: bool, cx: &mut Context<Self>) {
         if self.turn_refreshing {
             return;
+        }
+        let Some(root) = self.snapshot.as_ref().map(|s| s.root.clone()) else {
+            self.turn_settled = self.snapshot_settled;
+            return;
+        };
+        let baseline = if self.mode == GitPanelMode::ChatTurn {
+            self.turn_baseline.clone()
+        } else {
+            self.turn_baselines.get(&root).cloned()
+        };
+        let Some(baseline) = baseline else {
+            self.turn_settled = true;
+            return;
+        };
+        if baseline.end != TurnEnd::Live
+            && self.turn_changes.is_some()
+            && self
+                .turn_baseline
+                .as_ref()
+                .is_some_and(|b| b.started == baseline.started && b.end == baseline.end)
+        {
+            return;
+        }
+        if self
+            .turn_baseline
+            .as_ref()
+            .is_some_and(|b| b.started != baseline.started)
+        {
+            self.clear_turn();
+            self.forget_scroll();
+            self.selected_review_path = None;
+            self.clear_review_comments();
         }
         self.turn_refreshing = true;
         if notify_loading {
@@ -509,60 +735,60 @@ impl DiffView {
         }
         self.turn_request_id = self.turn_request_id.wrapping_add(1);
         let request_id = self.turn_request_id;
-        let root = self.context_root.clone();
         let port = self.git_port.clone();
-        let baselines = self.turn_baselines.clone();
         self._turn_task = Some(self.spawn_query(
             cx,
             request_id,
             |this| this.turn_request_id,
             async move {
-                let Some(current) = port.capture_worktree(&root)? else {
-                    return Ok::<_, anyhow::Error>(None);
+                let head = match &baseline.end {
+                    TurnEnd::Frozen(head) => head.clone(),
+                    TurnEnd::Live => {
+                        let Some(current) = port.capture_worktree(&root)? else {
+                            anyhow::bail!("The repository is no longer available.");
+                        };
+                        anyhow::ensure!(current.root == root, "The repository has changed.");
+                        current.tree
+                    }
+                    TurnEnd::Unavailable => anyhow::bail!("The final snapshot is unavailable."),
                 };
-                let Some(baseline) = baselines.get(&current.root).cloned() else {
-                    return Ok(Some((None, None)));
-                };
-                let changes = port.tree_changes(&current.root, &baseline.tree, &current.tree)?;
-                Ok(Some((Some(baseline), Some(changes))))
+                let changes = port.tree_changes(&root, &baseline.tree, &head)?;
+                Ok::<_, anyhow::Error>((baseline, changes))
             },
             |this, result, cx| {
                 this.turn_refreshing = false;
                 this.turn_settled = true;
                 match result {
-                    Ok(Some((baseline, changes))) => {
+                    Ok((baseline, changes)) => {
                         this.turn_error = None;
-                        if let Some(changes) = &changes
-                            && this.mode == GitPanelMode::LatestTurn
+                        this.reconcile_documents(
+                            &changes.snapshot,
+                            Some(&changes.base_revision),
+                            Some(&changes.revision),
+                        );
+                        if this.turn_changes.is_none()
+                            && this.expanded.is_empty()
+                            && let Some(first) = changes
+                                .snapshot
+                                .changes
+                                .iter()
+                                .find(|file| {
+                                    this.selected_review_path.as_deref() == Some(&file.path)
+                                })
+                                .or_else(|| changes.snapshot.changes.first())
                         {
-                            this.reconcile_documents(
-                                &changes.snapshot,
-                                Some(&changes.base_revision),
-                                Some(&changes.revision),
-                            );
+                            this.expanded.insert(first.path.clone());
                         }
-                        let first_load = this.turn_changes.is_none();
-                        this.turn_baseline = baseline;
-                        this.turn_changes = changes;
-                        if this.mode == GitPanelMode::LatestTurn {
-                            if first_load
-                                && this.expanded.is_empty()
-                                && let Some(first) = this
-                                    .turn_changes
-                                    .as_ref()
-                                    .and_then(|changes| changes.snapshot.changes.first())
-                            {
-                                this.expanded.insert(first.path.clone());
-                            }
-                            this.load_missing_expanded(cx);
-                        }
+                        this.turn_baseline = Some(baseline);
+                        this.turn_changes = Some(changes);
+                        this.load_missing_expanded(cx);
                     }
-                    Ok(None) => {
-                        this.turn_baseline = None;
+                    Err(error) => {
                         this.turn_changes = None;
+                        this.turn_error = Some(format!("Git: {error:#}").into());
                     }
-                    Err(error) => this.turn_error = Some(format!("Git: {error:#}").into()),
                 }
+                cx.emit(DiffViewEvent::Changed);
                 cx.notify();
             },
         ));
@@ -841,7 +1067,9 @@ impl DiffView {
                 .branch_changes
                 .as_ref()
                 .map(|changes| &changes.snapshot),
-            GitPanelMode::LatestTurn => self.turn_changes.as_ref().map(|changes| &changes.snapshot),
+            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => {
+                self.turn_changes.as_ref().map(|changes| &changes.snapshot)
+            }
             GitPanelMode::History => self
                 .commit_changes
                 .as_ref()
@@ -863,7 +1091,7 @@ impl DiffView {
                     )
                 })
                 .unwrap_or_default(),
-            GitPanelMode::LatestTurn => self
+            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => self
                 .turn_changes
                 .as_ref()
                 .map(|changes| {

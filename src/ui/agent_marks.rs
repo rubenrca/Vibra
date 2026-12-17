@@ -68,6 +68,7 @@ bundled_assets! {
     ("chrome-icons/prompt.svg", "ChromeIcons/prompt.svg"),
     ("chrome-icons/folder.svg", "ChromeIcons/folder.svg"),
     ("chrome-icons/plus.svg", "ChromeIcons/plus.svg"),
+    ("chrome-icons/paperclip.svg", "ChromeIcons/paperclip.svg"),
     ("chrome-icons/ellipsis.svg", "ChromeIcons/ellipsis.svg"),
     ("chrome-icons/git-branch.svg", "ChromeIcons/git-branch.svg"),
     ("chrome-icons/open-external.svg", "ChromeIcons/open-external.svg"),
@@ -114,6 +115,7 @@ bundled_assets! {
     ("chrome-icons/worktree.svg", "ChromeIcons/worktree.svg"),
     ("chrome-icons/repository.svg", "ChromeIcons/repository.svg"),
     ("chrome-icons/activity.svg", "ChromeIcons/activity.svg"),
+    ("chrome-icons/arrow-up.svg", "ChromeIcons/arrow-up.svg"),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

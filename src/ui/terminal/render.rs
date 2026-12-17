@@ -51,6 +51,7 @@ pub(super) fn selection_corners(
 }
 
 struct TerminalPaintState {
+    images: graphics::Images,
     lines: Vec<ShapedLine>,
     /// Adjacent cells share a tint quad, including selections and TUI fills.
     backgrounds: Vec<TerminalBackgroundRun>,
@@ -74,8 +75,11 @@ impl TerminalPaintState {
         context: &TerminalShapeContext<'_>,
     ) -> Self {
         let cell_width = context.cell_width;
-        let line_height = bounds.size.height / snapshot.rows.max(1) as f32;
+        let line_height = context.line_height;
         Self {
+            images: cache
+                .textures
+                .for_frame(&snapshot, bounds, cell_width, line_height),
             lines: shape_snapshot_cached(cache, snapshot.clone(), context),
             backgrounds: collect_background_runs(&snapshot),
             grid_bounds: bounds,
@@ -97,6 +101,7 @@ impl TerminalPaintState {
     }
 
     fn paint_cells(&mut self, window: &mut Window, cx: &mut App) {
+        self.images.paint(1, window);
         if let Some(cursor) = self.cursor.take() {
             window.paint_quad(cursor);
         }
@@ -107,6 +112,8 @@ impl TerminalPaintState {
             );
             let _ = line.paint(origin, self.line_height, window, cx);
         }
+        self.images.paint(2, window);
+        self.images.retire(window, cx);
     }
 
     /// `corners`: which corners round off with the card; the others meet
@@ -149,6 +156,7 @@ impl TerminalPaintState {
                 }),
             );
         }
+        self.images.paint(0, window);
         let scale = window.scale_factor();
         // Shared edges land on the same physical pixel, preventing translucent
         // seams when pane dimensions are not divisible by the terminal grid.
@@ -159,8 +167,18 @@ impl TerminalPaintState {
             }
             let left = snap(grid.left() + self.cell_width * run.columns.start);
             let top = snap(grid.top() + self.line_height * run.row);
-            let width = snap(grid.left() + self.cell_width * run.columns.end) - left;
-            let height = snap(grid.top() + self.line_height * (run.row + 1)) - top;
+            // While the PTY catches up after a pane grows, continue a TUI's
+            // outermost fills to the edge without stretching selected text.
+            let mut right = grid.left() + self.cell_width * run.columns.end;
+            let mut bottom = grid.top() + self.line_height * (run.row + 1);
+            if !run.selected && run.columns.end == self.grid_size.0 {
+                right = right.max(grid.right());
+            }
+            if !run.selected && run.row + 1 == self.grid_size.1 {
+                bottom = bottom.max(grid.bottom());
+            }
+            let width = snap(right) - left;
+            let height = snap(bottom) - top;
             if width > px(0.0) && height > px(0.0) {
                 let mut quad = fill(
                     Bounds::new(point(left, top), size(width, height)),
@@ -263,6 +281,7 @@ fn terminal_grid_bounds(bounds: Bounds<Pixels>) -> Bounds<Pixels> {
 
 #[derive(Default)]
 pub(crate) struct TerminalRenderCache {
+    pub(super) textures: graphics::Textures,
     snapshot: Option<Arc<TerminalSnapshot>>,
     lines: Vec<ShapedLine>,
     font_size: f32,
@@ -272,10 +291,22 @@ pub(crate) struct TerminalRenderCache {
     theme_generation: u64,
 }
 
+impl TerminalRenderCache {
+    pub(super) fn drag_copy(&self) -> Self {
+        // A scaled drag image must not replace the live pane's shaped rows
+        // or its click targets. The underlying immutable textures can be shared.
+        Self {
+            textures: self.textures.clone(),
+            ..Self::default()
+        }
+    }
+}
+
 struct TerminalShapeContext<'a> {
     base_font: &'a gpui::Font,
     font_size: Pixels,
     cell_width: Pixels,
+    line_height: Pixels,
     focused: bool,
     cursor_visible: bool,
     window: &'a Window,
@@ -549,17 +580,16 @@ impl Render for TerminalView {
                                 }
                             }
                             let snapshot = entity.read(cx).snapshot();
-                            // Stretch paint metrics to the *live* snapshot grid so every
-                            // cell covers the pane. Using target_* while the PTY still has
-                            // fewer columns/rows left a gray strip where full-screen TUIs
-                            // looked cut off (cols_snap * width/cols_target < width).
-                            let paint_columns = snapshot.columns.max(1) as f32;
-                            let cell_width = px(width / paint_columns);
+                            // Size cells from this frame, even if the PTY still
+                            // reports an older grid. Otherwise opening a split
+                            // can squeeze 120 columns into a 30-column pane.
+                            let cell_width = px(width / f32::from(target_columns));
                             let focused = entity.read(cx).focus_handle.is_focused(window);
                             let shape_context = TerminalShapeContext {
                                 base_font: &base_font,
                                 font_size,
                                 cell_width,
+                                line_height: px(height / f32::from(target_rows)),
                                 focused,
                                 cursor_visible,
                                 window,
@@ -600,11 +630,13 @@ impl Render for TerminalView {
                             window.request_animation_frame();
                         }
                         let bounds = state.grid_bounds;
-                        window.handle_input(
-                            &entity.read(cx).focus_handle,
-                            ElementInputHandler::new(bounds, entity.clone()),
-                            cx,
-                        );
+                        if !entity.read(cx).previewing() {
+                            window.handle_input(
+                                &entity.read(cx).focus_handle,
+                                ElementInputHandler::new(bounds, entity.clone()),
+                                cx,
+                            );
+                        }
                         state.paint_cells(window, cx);
                         if let (Some(composition), Some(cursor_bounds)) =
                             (state.composition, state.cursor_bounds)
@@ -647,6 +679,12 @@ impl Render for TerminalView {
                     },
                 )
                 .size_full(),
+            )
+            .when(
+                !search_active && pending_confirmation.is_none(),
+                |terminal| {
+                    terminal.children(self.visual_overlay(cx).or_else(|| self.preview_overlay(cx)))
+                },
             )
             .when(search_active, |terminal| {
                 terminal.child(search_overlay(
@@ -741,6 +779,7 @@ impl Render for TerminalDragPreview {
                             base_font: &base_font,
                             font_size,
                             cell_width,
+                            line_height: bounds.size.height / snapshot.rows.max(1) as f32,
                             focused,
                             cursor_visible,
                             window,
@@ -941,7 +980,11 @@ fn snapshot_surface_color(snapshot: &TerminalSnapshot) -> Hsla {
 }
 
 fn display_text(cell: &TerminalCell) -> &str {
-    if cell.hidden || cell.wide_spacer || cell.text().contains('\n') {
+    if cell.hidden
+        || cell.wide_spacer
+        || cell.text().contains('\n')
+        || cell.text().starts_with('\u{10eeee}')
+    {
         " "
     } else {
         cell.text()

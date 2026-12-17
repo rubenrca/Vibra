@@ -18,6 +18,7 @@ _Static_assert(sizeof(GhosttyColorRgb) == 3, "RGB ABI must match the Rust bridge
 typedef struct {
     GhosttyTerminal term;
     GhosttyRenderState render;
+    GhosttyRenderStateImageIterator images;
     GhosttySelectionGesture gesture;
     GhosttySearch search;
     VgEvent event;
@@ -145,6 +146,8 @@ void vg_free(void *p) {
         ghostty_search_free(v->search);
     if (v->gesture)
         ghostty_selection_gesture_free(v->gesture, v->term);
+    if (v->images)
+        ghostty_render_state_image_iterator_free(v->images);
     if (v->render)
         ghostty_render_state_free(v->render);
     if (v->term)
@@ -183,18 +186,113 @@ void *vg_new(uint16_t cols, uint16_t rows, VgEvent event, void *userdata) {
     GhosttyString name = {(const uint8_t *)"xterm-256color", 14};
     if (ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_TERMINFO_NAME, &name) != GHOSTTY_SUCCESS)
         goto fail;
-    size_t history_bytes = 64u * 1024u * 1024u, history_lines = 10000, no_images = 0;
+    size_t history_bytes = 64u * 1024u * 1024u, history_lines = 10000;
+    // Only pixels sent through the PTY. An escape sequence must not give
+    // a program a file reader, temporary-file deletion or shared memory.
+    uint64_t image_limit = 32u * 1024u * 1024u;
+    bool disabled = false;
     if (ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_BYTES, &history_bytes) !=
             GHOSTTY_SUCCESS ||
         ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_SCROLLBACK_MAX_LINES, &history_lines) !=
             GHOSTTY_SUCCESS ||
-        ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &no_images) !=
-            GHOSTTY_SUCCESS)
+        ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_FILE, &disabled) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_TEMP_FILE, NULL) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_MEDIUM_SHARED_MEM, &disabled) != GHOSTTY_SUCCESS ||
+        ghostty_terminal_set(v->term, GHOSTTY_TERMINAL_OPT_KITTY_IMAGE_STORAGE_LIMIT, &image_limit) != GHOSTTY_SUCCESS ||
+        ghostty_render_state_image_iterator_new(NULL, &v->images) != GHOSTTY_SUCCESS)
         goto fail;
     return v;
 fail:
     vg_free(v);
     return NULL;
+}
+
+// Keep the Ghostty allocator and its image ABI on this side of the bridge.
+typedef struct {
+    const GhosttyAllocator *allocator;
+    GhosttySysImage *out;
+} VgPng;
+static VgDecodePng decode_png;
+
+static bool vg_decode_png(void *user, const GhosttyAllocator *allocator,
+                          const uint8_t *bytes, size_t len, GhosttySysImage *out) {
+    (void)user;
+    VgPng target = {allocator, out};
+    return out && decode_png && decode_png(bytes, len, &target);
+}
+
+void vg_install_png_decoder(VgDecodePng decode) {
+    decode_png = decode;
+    GhosttySysDecodePngFn callback = vg_decode_png;
+    ghostty_sys_set(GHOSTTY_SYS_OPT_DECODE_PNG, (const void *)callback);
+}
+
+bool vg_png_pixels(void *p, uint32_t width, uint32_t height, const uint8_t *rgba, size_t len) {
+    VgPng *target = p;
+    if (!target || !rgba || !width || !height || width > 8192 || height > 8192 ||
+        len > 32 * 1024 * 1024 || len != (size_t)width * height * 4) return false;
+    uint8_t *data = ghostty_alloc(target->allocator, len);
+    if (!data) return false;
+    memcpy(data, rgba, len);
+    *target->out = (GhosttySysImage){
+        .width = width, .height = height, .data = data, .data_len = len
+    };
+    return true;
+}
+
+// Called after vg_snapshot while the engine lock is held. Use the resolved
+// render list, which includes Unicode placeholders and clipped placements.
+void vg_images(void *p, VgPaintImage paint, void *userdata) {
+    VgTerminal *v = p;
+    GhosttyKittyGraphics storage = NULL;
+    if (ghostty_terminal_get(v->term, GHOSTTY_TERMINAL_DATA_KITTY_GRAPHICS, &storage) != GHOSTTY_SUCCESS ||
+        !storage || ghostty_render_state_get(v->render, GHOSTTY_RENDER_STATE_DATA_IMAGE_ITERATOR,
+                                            &v->images) != GHOSTTY_SUCCESS)
+        return;
+    for (int i = 0; i < 512 && ghostty_render_state_image_iterator_next(v->images); ++i) {
+        VgImage out = {0};
+        uint32_t id;
+        GhosttyImageProtocol protocol;
+        GhosttyRenderStateImageLayer layer;
+#define PLACEMENT(field, target) \
+        if (ghostty_render_state_image_get(v->images, GHOSTTY_RENDER_STATE_IMAGE_DATA_##field, \
+                                            &(target)) != GHOSTTY_SUCCESS) continue
+        PLACEMENT(PROTOCOL, protocol);
+        if (protocol != GHOSTTY_IMAGE_PROTOCOL_KITTY) continue;
+        PLACEMENT(IMAGE_ID, id);
+        PLACEMENT(IMAGE_GENERATION, out.generation);
+        PLACEMENT(LAYER, layer);
+        out.layer = (uint32_t)layer;
+        PLACEMENT(Z, out.z);
+        PLACEMENT(VIEWPORT_COL, out.column);
+        PLACEMENT(VIEWPORT_ROW, out.row);
+        PLACEMENT(CELL_OFFSET_X, out.offset[0]);
+        PLACEMENT(CELL_OFFSET_Y, out.offset[1]);
+        PLACEMENT(PIXEL_WIDTH, out.size[0]);
+        PLACEMENT(PIXEL_HEIGHT, out.size[1]);
+        PLACEMENT(SOURCE_X, out.source[0]);
+        PLACEMENT(SOURCE_Y, out.source[1]);
+        PLACEMENT(SOURCE_WIDTH, out.source[2]);
+        PLACEMENT(SOURCE_HEIGHT, out.source[3]);
+#undef PLACEMENT
+        GhosttyKittyGraphicsImage image = ghostty_kitty_graphics_image(storage, id);
+        if (!image) continue;
+        GhosttyKittyImageFormat format;
+        const uint8_t *pixels = NULL;
+        size_t length = 0;
+#define BITMAP(field, target) \
+        if (ghostty_kitty_graphics_image_get(image, GHOSTTY_KITTY_IMAGE_DATA_##field, \
+                                             &(target)) != GHOSTTY_SUCCESS) continue
+        BITMAP(WIDTH, out.width);
+        BITMAP(HEIGHT, out.height);
+        BITMAP(FORMAT, format);
+        BITMAP(DATA_PTR, pixels);
+        BITMAP(DATA_LEN, length);
+#undef BITMAP
+        out.format = (uint32_t)format;
+        if (pixels && length)
+            paint(userdata, &out, pixels, length);
+    }
 }
 
 void vg_feed(void *p, const uint8_t *s, size_t n) {

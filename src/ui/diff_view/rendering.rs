@@ -1,185 +1,86 @@
 //! Review toolbar, metadata, empty states, and scroll container.
 
-use super::{DiffView, GitPanelMode, elapsed_label};
+use super::{DiffView, GitPanelMode};
 use crate::ui::diff_rows::DiffLayout;
-use crate::ui::theme::{colors, floating_surface};
+use crate::ui::theme::{TOOL_HEADER_HEIGHT, colors, floating_surface};
+use crate::ui::workspace_view::sidebar_tooltip;
 use gpui::{
     Context, DispatchPhase, Div, IntoElement, ScrollWheelEvent, Stateful, Window, canvas, div,
     list, prelude::*, px,
 };
 
+/// The review can occupy either a full tab or half of a split. Use the
+/// actual pane width, so a large window with a narrow split stays usable.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) enum ToolbarLayout {
+    Wide,
+    #[default]
+    Compact,
+    Icons,
+}
+
+impl ToolbarLayout {
+    fn for_width(width: f32, comments: bool) -> Self {
+        if width >= if comments { 694.0 } else { 496.0 } {
+            Self::Wide
+        } else if width >= if comments { 420.0 } else { 340.0 } {
+            Self::Compact
+        } else {
+            Self::Icons
+        }
+    }
+}
+
 impl DiffView {
-    pub(super) fn header_meta(&self, loading: bool) -> (String, Vec<Div>) {
-        let mut meta = Vec::new();
-        let branch = match self.mode {
-            GitPanelMode::Worktree => self
-                .snapshot
-                .as_ref()
-                .map(|snapshot| snapshot.branch.clone()),
-            GitPanelMode::Branch => self
-                .branch_changes
-                .as_ref()
-                .map(|changes| changes.snapshot.branch.clone()),
-            GitPanelMode::LatestTurn => self
-                .turn_baseline
-                .as_ref()
-                .map(|baseline| baseline.agent.clone()),
-            GitPanelMode::History if self.selected_commit.is_some() => self
-                .selected_commit
-                .as_ref()
-                .map(|commit| commit.short_sha.clone()),
-            GitPanelMode::History => self.history.as_ref().map(|history| {
-                format!(
-                    "{} commit{}",
-                    history.total,
-                    if history.total == 1 { "" } else { "s" }
-                )
-            }),
-        }
-        .unwrap_or_else(|| {
-            if loading {
-                "…".to_owned()
-            } else {
-                "no git".to_owned()
-            }
-        });
-
-        match self.mode {
-            GitPanelMode::Worktree => {
-                if let Some(snapshot) = &self.snapshot {
-                    Self::push_change_meta(
-                        &mut meta,
-                        snapshot.changes.len(),
-                        snapshot.additions,
-                        snapshot.deletions,
-                    );
-                }
-            }
-            GitPanelMode::Branch => {
-                if let Some(changes) = &self.branch_changes {
-                    if !changes.base.is_empty() {
-                        meta.push(
-                            div()
-                                .truncate()
-                                .text_size(px(11.0))
-                                .text_color(colors().subtle)
-                                .child(format!("vs {}", changes.base)),
-                        );
-                    }
-                    if changes.commits_ahead > 0 {
-                        meta.push(
-                            div()
-                                .text_size(px(11.0))
-                                .text_color(colors().accent)
-                                .child(format!("+{}", changes.commits_ahead)),
-                        );
-                    }
-                    Self::push_change_meta(
-                        &mut meta,
-                        changes.snapshot.changes.len(),
-                        changes.snapshot.additions,
-                        changes.snapshot.deletions,
-                    );
-                }
-            }
-            GitPanelMode::LatestTurn => {
-                if let Some(baseline) = &self.turn_baseline {
-                    meta.push(
-                        div()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(colors().subtle)
-                            .child(format!(
-                                "{} · {}",
-                                baseline.agent,
-                                elapsed_label(baseline.started.elapsed())
-                            )),
-                    );
-                }
-                if let Some(changes) = &self.turn_changes {
-                    Self::push_change_meta(
-                        &mut meta,
-                        changes.snapshot.changes.len(),
-                        changes.snapshot.additions,
-                        changes.snapshot.deletions,
-                    );
-                }
-            }
-            GitPanelMode::History => {
-                if let Some(changes) = &self.commit_changes {
-                    Self::push_change_meta(
-                        &mut meta,
-                        changes.snapshot.changes.len(),
-                        changes.snapshot.additions,
-                        changes.snapshot.deletions,
-                    );
-                } else if self.selected_commit.is_none()
-                    && let Some(history) = &self.history
-                {
-                    meta.push(
-                        div()
-                            .truncate()
-                            .text_size(px(11.0))
-                            .text_color(colors().subtle)
-                            .child(history.branch.clone()),
-                    );
-                }
-            }
-        }
-
-        (branch, meta)
-    }
-
-    fn push_change_meta(meta: &mut Vec<Div>, files: usize, additions: usize, deletions: usize) {
-        if files == 0 {
-            return;
-        }
-        meta.push(
-            div()
-                .text_size(px(11.0))
-                .text_color(colors().subtle)
-                .child(format!("{files} file{}", if files == 1 { "" } else { "s" })),
-        );
-        if additions > 0 {
-            meta.push(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(colors().diff_added)
-                    .child(format!("+{additions}")),
-            );
-        }
-        if deletions > 0 {
-            meta.push(
-                div()
-                    .text_size(px(11.0))
-                    .text_color(colors().diff_deleted)
-                    .child(format!("−{deletions}")),
-            );
-        }
-    }
-
-    /// Layout, wrap, and review controls above the file list.
     pub(super) fn review_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
         let comments = self.comments.len();
         let split = self.layout.is_split();
+        let layout = self.toolbar_layout;
+        let labels = layout == ToolbarLayout::Wide;
+        let entity = cx.weak_entity();
         div()
+            .id("review-toolbar")
+            .debug_selector(|| "review-toolbar".into())
+            .relative()
             .w_full()
+            .overflow_x_scroll()
             .flex_none()
-            .h(px(32.0))
+            .h(px(TOOL_HEADER_HEIGHT))
+            .child(
+                canvas(
+                    move |bounds, window, cx| {
+                        let next = ToolbarLayout::for_width(bounds.size.width.into(), comments > 0);
+                        if next != layout {
+                            window.defer(cx, move |_, cx| {
+                                let _ = entity.update(cx, |view, cx| {
+                                    view.toolbar_layout = next;
+                                    cx.notify();
+                                });
+                            });
+                        }
+                    },
+                    |_, _, _, _| {},
+                )
+                .absolute()
+                .inset_0(),
+            )
             .flex()
             .items_center()
             .gap_1()
             .px_2()
             .border_b_1()
             .border_color(colors().border_subtle)
-            .child(self.review_summary())
-            .child(div().w(px(8.0)).flex_none())
+            .when(layout != ToolbarLayout::Icons, |bar| {
+                bar.child(self.review_summary())
+            })
+            .when(labels, |bar| bar.child(div().w(px(8.0)).flex_none()))
             .child(
                 crate::ui::tab_style::track(colors().panel)
                     .child(Self::segment_button(
                         "diff-layout-unified",
                         "chrome-icons/diff-unified.svg",
                         "Unified",
+                        labels,
                         !split,
                         cx.listener(|this, _, _, cx| this.set_layout(DiffLayout::Unified, cx)),
                     ))
@@ -187,6 +88,7 @@ impl DiffView {
                         "diff-layout-split",
                         "chrome-icons/diff-split.svg",
                         "Split",
+                        labels,
                         split,
                         cx.listener(|this, _, _, cx| this.set_layout(DiffLayout::Split, cx)),
                     )),
@@ -203,6 +105,7 @@ impl DiffView {
                 "diff-wrap",
                 "chrome-icons/wrap.svg",
                 "Wrap",
+                labels,
                 self.wrap,
                 cx.listener(|this, _, _, cx| this.toggle_wrap(cx)),
             ))
@@ -210,12 +113,14 @@ impl DiffView {
             .child(Self::toolbar_icon_button(
                 "diff-expand-all",
                 "chrome-icons/unfold-vertical.svg",
+                "Expand all files",
                 true,
                 cx.listener(|this, _, _, cx| this.expand_all(cx)),
             ))
             .child(Self::toolbar_icon_button(
                 "diff-collapse-all",
                 "chrome-icons/fold-vertical.svg",
+                "Collapse all files",
                 !self.expanded.is_empty(),
                 cx.listener(|this, _, _, cx| this.collapse_all(cx)),
             ))
@@ -225,6 +130,7 @@ impl DiffView {
                     bar.child(Self::toolbar_icon_button(
                         "review-show-beside-terminal",
                         "chrome-icons/split-view.svg",
+                        "Show beside the current tab",
                         true,
                         cx.listener(|this, _, _, cx| this.set_review_focused(false, cx)),
                     ))
@@ -234,6 +140,7 @@ impl DiffView {
                 bar.child(
                     div()
                         .id("review-clear-comments")
+                        .tooltip(|_, cx| sidebar_tooltip("Clear review comments", cx))
                         .flex_none()
                         .size(px(24.0))
                         .flex()
@@ -256,6 +163,7 @@ impl DiffView {
                 .child(
                     div()
                         .id("review-send")
+                        .tooltip(|_, cx| sidebar_tooltip("Send review comments to agent", cx))
                         .flex_none()
                         .h(px(24.0))
                         .px_2()
@@ -274,10 +182,12 @@ impl DiffView {
                                 .size(px(11.0))
                                 .text_color(colors().background),
                         )
-                        .child(format!(
-                            "Send {comments} comment{} to agent",
-                            if comments == 1 { "" } else { "s" }
-                        ))
+                        .when(labels, |b| {
+                            b.child(format!(
+                                "Send {comments} comment{} to agent",
+                                if comments == 1 { "" } else { "s" }
+                            ))
+                        })
                         .on_click(cx.listener(|this, _, _, cx| this.send_review(cx))),
                 )
             })
@@ -286,12 +196,15 @@ impl DiffView {
     fn toolbar_icon_button(
         id: &'static str,
         icon: &'static str,
+        hint: &'static str,
         enabled: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> Stateful<Div> {
         div()
             .id(id)
             .group(id)
+            .tooltip(move |_, cx| sidebar_tooltip(hint, cx))
+            .debug_selector(move || id.into())
             .flex_none()
             .size(px(26.0))
             .flex()
@@ -320,6 +233,7 @@ impl DiffView {
         id: &'static str,
         icon: &'static str,
         label: &'static str,
+        show_label: bool,
         active: bool,
         on_click: impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static,
     ) -> Stateful<Div> {
@@ -334,7 +248,8 @@ impl DiffView {
             } else {
                 colors().muted
             }))
-            .child(label)
+            .when(show_label, |b| b.child(label))
+            .tooltip(move |_, cx| sidebar_tooltip(label, cx))
             .on_click(on_click)
     }
 
@@ -493,6 +408,15 @@ impl DiffView {
                     None
                 }
             }
+            GitPanelMode::ChatTurn => {
+                if self.turn_error.is_some() || (self.turn_settled && self.turn_changes.is_none()) {
+                    Some("The saved Git snapshots for this response are no longer available.")
+                } else if self.turn_changes.is_none() {
+                    Some("Loading changes from this response…")
+                } else {
+                    None
+                }
+            }
             GitPanelMode::LatestTurn => {
                 if !self.turn_settled {
                     Some("Reading the latest agent turn…")
@@ -501,16 +425,23 @@ impl DiffView {
                 } else if self.turn_baseline.is_none() && self.snapshot.is_none() {
                     Some("No Git repository in this space.")
                 } else if self.turn_baseline.is_none() {
-                    Some(
-                        "No agent turn recorded here yet. When an agent starts working in this \
-                         repository, its changes appear here.",
-                    )
+                    Some("Changes will appear when an agent works in this repository.")
                 } else if self
                     .turn_changes
                     .as_ref()
                     .is_none_or(|changes| changes.snapshot.changes.is_empty())
                 {
-                    Some("No changes since the latest turn started.")
+                    Some(
+                        if self
+                            .turn_baseline
+                            .as_ref()
+                            .is_some_and(|turn| turn.end == super::TurnEnd::Live)
+                        {
+                            "The agent hasn’t changed any files yet."
+                        } else {
+                            "No files changed during this turn."
+                        },
+                    )
                 } else {
                     None
                 }

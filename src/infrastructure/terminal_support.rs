@@ -252,6 +252,26 @@ fn process_arguments(_: u32) -> Option<Vec<String>> {
     None
 }
 
+/// A resumed Codex TUI may render its history before dispatching any hooks.
+/// Only use an explicit local resume id, never a title or a positional prompt.
+pub(super) fn codex_resume_id(process_id: u32) -> Option<Uuid> {
+    let args = process_arguments(process_id)?;
+    let name = path_basename(args.first()?)?;
+    if AgentKind::from_process_name(&name) != Some(AgentKind::Codex) {
+        return None;
+    }
+    let mut args = args.iter().skip(1);
+    for arg in args.by_ref() {
+        match arg.as_str() {
+            "resume" => break,
+            "--no-daemon" | "--approve-for-me" | "--yolo" | "--no-alt-screen" => (),
+            _ => return None,
+        }
+    }
+    let id = Uuid::parse_str(args.next()?).ok()?;
+    (id.get_version_num() == 7).then_some(id)
+}
+
 /// Executable basename of a process (e.g. `codex`, `claude`, `grok`).
 #[cfg(target_os = "macos")]
 fn process_executable_name(process_id: u32) -> Option<String> {
@@ -344,6 +364,61 @@ fn is_color_suppressing_env(key: &str) -> bool {
     COLOR_SUPPRESSING_ENV
         .iter()
         .any(|candidate| candidate.eq_ignore_ascii_case(key))
+}
+
+/// Zsh loads this bootstrap only in the pane's initial login shell. It puts
+/// the original ZDOTDIR back before sourcing any of the user's own files.
+/// No global shell files or paths are installed.
+pub(super) fn configure_codex_shell(
+    command: &mut std::process::Command,
+    program: &str,
+    extra: &HashMap<String, String>,
+) {
+    if Path::new(program).file_name().is_none_or(|n| n != "zsh")
+        || !["VIBRA_PANE_ID", "VIBRA_AUTOMATION_SOCKET", "VIBRA_CLI"]
+            .iter()
+            .all(|k| extra.get(*k).is_some_and(|v| !v.is_empty()))
+    {
+        return;
+    }
+    let inherited = |name: &str| {
+        extra
+            .get(name)
+            .map(std::ffi::OsString::from)
+            .or_else(|| std::env::var_os(name))
+    };
+    let Some(home) = inherited("HOME") else {
+        return;
+    };
+    if !Path::new(&home)
+        .join(".vibra/agent-hooks/vibra-codex.sh")
+        .is_file()
+    {
+        return;
+    }
+    let Some(bootstrap) = shell_bootstrap() else {
+        return;
+    };
+    command.env_remove("VIBRA_ORIGINAL_ZDOTDIR");
+    if let Some(original) = inherited("ZDOTDIR") {
+        if Path::new(&original) == bootstrap {
+            return;
+        }
+        command.env("VIBRA_ORIGINAL_ZDOTDIR", original);
+    }
+    command.env("ZDOTDIR", bootstrap);
+}
+
+fn shell_bootstrap() -> Option<PathBuf> {
+    let executable = std::env::current_exe().ok()?;
+    let contents = executable.parent()?.parent()?;
+    let resources = if contents.file_name().is_some_and(|n| n == "Contents") {
+        contents.join("Resources")
+    } else {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("Resources")
+    };
+    let dir = resources.join("ShellIntegration/zsh");
+    dir.join(".zshenv").is_file().then_some(dir)
 }
 
 pub(super) fn terminal_child_environment(

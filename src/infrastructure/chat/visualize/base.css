@@ -1,0 +1,28 @@
+/* Fallback tokens for installations without a local Visualize stylesheet. */
+:root {
+  font: 14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;
+  --font-size-base: 14px;
+  --card: color-mix(in srgb, var(--foreground) 6%,var(--background));
+  --muted-foreground:color-mix(in srgb,var(--foreground) 70%,var(--background));
+  --border: color-mix(in srgb,var(--foreground) 18%,var(--background));
+  --card-foreground:var(--foreground);
+  --accent:var(--card);
+  --accent-foreground:var(--foreground);
+  --viz-series-1:var(--primary);
+  --viz-series-2:light-dark(#118673,#51c4a4);
+  --viz-series-3:light-dark(#bc6215,#e5a256);
+  --viz-series-4:light-dark(#9553c4,#ba93f9);
+  --viz-series-5:light-dark(#bc4653,#ef859a);
+  --viz-series-6:light-dark(#218995,#54cfdf);
+}
+body{color:var(--foreground);background:var(--background)}
+*,*::before,*::after{box-sizing:border-box}
+button,input,select,textarea{font:inherit;accent-color:var(--primary)}
+.viz-row,.viz-controls{display:flex;align-items:center;gap:.75rem;flex-wrap:wrap}
+.viz-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(14rem,100%),1fr));gap:1rem}
+.card{padding:1rem;background:var(--card);border-radius:10px}
+.btn{padding:.4rem .7rem;border:1px solid var(--border);color:inherit;background:var(--card);border-radius:7px}
+.text-small{font-size:12px}
+.text-muted{color:var(--muted-foreground)}
+.tabular-nums{font-variant-numeric:tabular-nums}
+canvas,svg,img{max-width:100%}

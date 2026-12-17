@@ -1,5 +1,5 @@
-//! Keyboard editing for the review comment and commit message fields. Like the review
-//! comment drafts, text is edited at its end; there is no caret to move.
+//! Keyboard editing for review comments, filters and simple text fields.
+//! Text is edited at its end.
 
 use gpui::Modifiers;
 

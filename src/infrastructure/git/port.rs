@@ -8,9 +8,9 @@ use std::time::Instant;
 use anyhow::{Context as _, Result, bail};
 
 use crate::ports::git::{
-    GitBranchChanges, GitBranchRef, GitCommitChanges, GitCommitOptions, GitDiff, GitDiffRow,
-    GitDiffRowKind, GitDiffSources, GitFileChange, GitFileStatus, GitHistory, GitPort,
-    GitRefAction, GitRepositoryRefs, GitRepositorySnapshot, GitSyncOperation, GitWorktreeCapture,
+    GitBranchChanges, GitBranchRef, GitCommitChanges, GitDiff, GitDiffRow, GitDiffRowKind,
+    GitDiffSources, GitFileChange, GitFileStatus, GitHistory, GitPort, GitRefAction,
+    GitRepositoryRefs, GitRepositorySnapshot, GitSyncOperation, GitWorktreeCapture,
 };
 
 use super::parsing::{
@@ -19,40 +19,9 @@ use super::parsing::{
 use super::*;
 
 impl GitPort for GitCliPort {
-    fn commit(&self, root: &Path, message: &str, options: GitCommitOptions) -> Result<String> {
-        let root = repository_root(root)?.context("this project is not a Git repository")?;
-        let message = message.trim();
-        if message.is_empty() && !options.amend {
-            bail!("enter a commit message");
-        }
-        if index_is_clean(&root) && !options.amend {
-            run_git_write(&root, &["add", "--all"], "git add")?;
-            if index_is_clean(&root) {
-                bail!("there are no changes to commit");
-            }
-        }
-        let mut arguments = vec!["commit"];
-        if options.amend {
-            arguments.push("--amend");
-            if message.is_empty() {
-                arguments.push("--no-edit");
-            }
-        }
-        if !message.is_empty() {
-            arguments.extend(["-m", message]);
-        }
-        run_git_write(&root, &arguments, "git commit")?;
-        self.forget_branch_summary(&root);
-        let short = run_git_write(&root, &["rev-parse", "--short", "HEAD"], "git rev-parse")?;
-        Ok(git_stdout(&short))
-    }
-
     fn sync(&self, root: &Path, operation: GitSyncOperation) -> Result<()> {
         let root = repository_root(root)?.context("this project is not a Git repository")?;
         match operation {
-            GitSyncOperation::Fetch => {
-                run_git_write(&root, &["fetch", "--prune"], "git fetch")?;
-            }
             GitSyncOperation::Pull => {
                 run_git_write(&root, &["pull", "--ff-only"], "git pull")?;
             }
@@ -75,105 +44,6 @@ impl GitPort for GitCliPort {
         }
         self.forget_branch_summary(&root);
         Ok(())
-    }
-
-    fn stage(&self, root: &Path, paths: &[String]) -> Result<()> {
-        let root = repository_root(root)?.context("this project is not a Git repository")?;
-        if paths.is_empty() {
-            return Ok(());
-        }
-        for path in paths {
-            validate_relative_path(path)?;
-        }
-        let mut arguments = vec!["--literal-pathspecs", "add", "--all", "--"];
-        arguments.extend(paths.iter().map(String::as_str));
-        run_git_write(&root, &arguments, "git add")?;
-        Ok(())
-    }
-
-    fn unstage(&self, root: &Path, paths: &[String]) -> Result<()> {
-        let root = repository_root(root)?.context("this project is not a Git repository")?;
-        if paths.is_empty() {
-            return Ok(());
-        }
-        for path in paths {
-            validate_relative_path(path)?;
-        }
-        let has_head = rev_parse(&root, "HEAD")?.is_some();
-        let mut arguments = if has_head {
-            vec!["--literal-pathspecs", "restore", "--staged", "--"]
-        } else {
-            // With no HEAD, unstaging removes only the index entry. Force is
-            // needed when the file was edited again after staging it.
-            vec![
-                "--literal-pathspecs",
-                "rm",
-                "--cached",
-                "-f",
-                "-r",
-                "-q",
-                "--",
-            ]
-        };
-        arguments.extend(paths.iter().map(String::as_str));
-        run_git_write(&root, &arguments, "git restore")?;
-        Ok(())
-    }
-
-    fn commit_message_context(&self, root: &Path) -> Result<String> {
-        const LIMIT: usize = 48 * 1024;
-        let root = repository_root(root)?.context("this project is not a Git repository")?;
-        let has_head = rev_parse(&root, "HEAD")?.is_some();
-        let staged = !index_is_clean(&root);
-        let range = if !staged && has_head {
-            "HEAD"
-        } else {
-            "--cached"
-        };
-        let mut context = String::new();
-        if has_head {
-            let log = run_git(&root, ["log", "-8", "--format=%s"])?;
-            context.push_str("Recent commit subjects:\n");
-            context.push_str(&String::from_utf8_lossy(&log.stdout));
-            context.push('\n');
-        }
-        context.push_str("Changes:\n");
-        context.push_str(&String::from_utf8_lossy(
-            &run_git(&root, ["diff", "--stat", range])?.stdout,
-        ));
-        if !staged {
-            let untracked = untracked_paths(&root)?;
-            if !untracked.is_empty() {
-                context.push_str("\nNew files:\n");
-                for path in untracked.iter().take(50) {
-                    context.push_str(path);
-                    context.push('\n');
-                }
-            }
-        }
-        let patch = run_git_diff(
-            &root,
-            [
-                "diff",
-                "--no-color",
-                "--no-ext-diff",
-                "--no-textconv",
-                range,
-            ],
-            "git diff commit context",
-            false,
-        )?;
-        context.push_str("\nPatch:\n");
-        context.push_str(&String::from_utf8_lossy(&patch));
-        if context.len() > LIMIT {
-            let mut end = LIMIT;
-            while !context.is_char_boundary(end) {
-                end -= 1;
-            }
-            context.truncate(end);
-            context.push_str("\n[patch truncated]\n");
-        }
-        Ok(context)
     }
 
     fn repository_refs(&self, root: &Path) -> Result<Option<GitRepositoryRefs>> {
@@ -767,7 +637,9 @@ fn log_history(root: &Path, limit: usize, revisions: &[&str]) -> Result<Option<G
         "--topo-order",
         "-z",
         "--decorate=short",
-        "--pretty=tformat:%H%x00%h%x00%s%x00%an%x00%as%x00%P%x00%D",
+        // Older versions of Apple Git print the unsupported %as literally.
+        "--date=short",
+        "--pretty=tformat:%H%x00%h%x00%s%x00%an%x00%ad%x00%P%x00%D",
     ];
     arguments.extend(revisions);
     arguments.push("--");

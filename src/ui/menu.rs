@@ -51,8 +51,14 @@ pub fn menu_panel() -> Div {
         .child(rim(MENU_RADIUS, 1.0))
 }
 
+enum MenuIcon {
+    Symbol(&'static str),
+    Agent(&'static str),
+    Space,
+}
+
 pub struct MenuRow {
-    pub icon: Option<&'static str>,
+    icon: Option<MenuIcon>,
     pub label: SharedString,
     pub shortcut: Option<&'static str>,
     pub danger: bool,
@@ -71,7 +77,17 @@ impl MenuRow {
     }
 
     pub fn icon(mut self, icon: &'static str) -> Self {
-        self.icon = Some(icon);
+        self.icon = Some(MenuIcon::Symbol(icon));
+        self
+    }
+
+    pub fn agent(mut self, name: &'static str) -> Self {
+        self.icon = Some(MenuIcon::Agent(name));
+        self
+    }
+
+    pub fn space(mut self) -> Self {
+        self.icon = Some(MenuIcon::Space);
         self
     }
 
@@ -105,6 +121,7 @@ impl MenuRow {
         div()
             .id(id)
             .h(px(ROW_HEIGHT))
+            .flex_none()
             .px(px(8.0))
             .rounded(px(6.0))
             .flex()
@@ -122,14 +139,22 @@ impl MenuRow {
                     row.bg(menu_hover())
                 }
             })
-            .when_some(self.icon, |row, icon| {
-                row.child(
+            .when_some(self.icon, |row, icon| match icon {
+                MenuIcon::Symbol(path) => row.child(
                     svg()
-                        .path(icon)
+                        .path(path)
                         .size(px(15.0))
                         .flex_none()
                         .text_color(icon_color),
-                )
+                ),
+                MenuIcon::Agent(name) => {
+                    row.child(crate::ui::agent_marks::agent_tile(Some(name), 16.0))
+                }
+                MenuIcon::Space => row.child(crate::ui::space_marks::ripple_tile(
+                    self.label.as_ref(),
+                    crate::ui::space_marks::SpaceActivity::Quiet,
+                    16.0,
+                )),
             })
             .child(div().flex_1().min_w(px(0.0)).truncate().child(self.label))
             .when(self.checked, |row| {
