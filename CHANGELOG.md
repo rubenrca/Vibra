@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.3.56 — 2026-12-17
+
+- Press ⌘T to open your usual shell or ⇧⌘T to start a chat with Codex, Claude Code, or Gemini. Choose a model and access level, attach files, and review the changes from each reply.
+- Keep project folders in Spaces and running sessions in Agents. Drag the Agents divider even when the list is empty. Tabs stay above the workspace as you resize or hide either sidebar.
+- Review the last agent turn, local edits, or a branch comparison in Changes. Open commits from the graph or jump to the current pull request. The panel no longer stages, commits, or pushes files.
+- Preview images pasted or dropped into an agent terminal. Click a thumbnail to enlarge it and use the arrow keys to browse recent images. Terminals also support direct Kitty graphics.
+- View Codex Visualize results in chat and in the terminal. Click View visualization to reopen a result from the current conversation even when the CLI hides its link.
+- Browse history, pull requests, and issues in Repository. Use Activity to find agents waiting for input, inspect local servers, and track memory and context. Vibra no longer polls subscription quotas.
+- Choose Glass in Appearance for a frosted window, or use compact splits to share a single frame. The focused pane stands out, and terminal background colors now extend to the pane edges.
+
 ## 0.3.55 — 2026-12-05
 
 - Let Activity scroll to its end, so the sections below Subscriptions can be reached when they do not fit the window.
