@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.3.57 — 2026-12-17
+
+- Look for the new handwritten V on a black background in the Dock and Finder.
+- Explore chat, terminals, and code review in the interactive workspace demo at tryvibra.dev.
+
 ## 0.3.56 — 2026-12-17
 
 - Press ⌘T to open your usual shell or ⇧⌘T to start a chat with Codex, Claude Code, or Gemini. Choose a model and access level, attach files, and review the changes from each reply.
