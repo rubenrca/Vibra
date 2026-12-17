@@ -3,470 +3,378 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Vibra — the terminal you need for vibe coding</title>
-<meta name="description" content="The terminal you need for vibe coding. A native macOS app: terminals, spaces and agents in one place.">
-<meta name="theme-color" content="#050505">
+<title>Vibra — A native Mac workspace for coding agents</title>
+<meta name="description" content="Run coding agents side by side, follow their terminals and review each change in one native macOS workspace.">
+<meta name="theme-color" content="#101113" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fdfdfd" media="(prefers-color-scheme: light)">
 <meta property="og:title" content="Vibra">
-<meta property="og:description" content="The terminal you need for vibe coding.">
+<meta property="og:description" content="Coding agents, terminals and code review in one native Mac app.">
 <link rel="canonical" href="https://tryvibra.dev/">
-<meta property="og:image" content="https://tryvibra.dev/hero.jpg">
+<meta property="og:image" content="https://tryvibra.dev/vibra-workspace.png">
 <meta property="og:url" content="https://tryvibra.dev/">
 <meta property="og:type" content="website">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="icon.png" type="image/png">
 <link rel="apple-touch-icon" href="icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300..700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="assets/site.css">
-<script>document.documentElement.classList.add('js');</script>
-<noscript><style>.fallback { display: block; }</style></noscript>
+<noscript><style>.skeleton, .hint, [data-open-diff] { display: none; }</style></noscript>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true">
-<symbol id="i-search" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></g></symbol>
-<symbol id="i-inbox" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></g></symbol>
-<symbol id="i-terminal" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="5"/><path d="m7 8 3 3-3 3m6 1h4"/></g></symbol>
-<symbol id="i-git-branch" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></g></symbol>
-<symbol id="i-coffee" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5.5a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-8a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></g></symbol>
-<symbol id="i-panel-left" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M8 7.5v9"/></g></symbol>
-<symbol id="i-panel-right" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="4.5"/><path d="M16 7.5v9"/></g></symbol>
-<symbol id="i-plus" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></g></symbol>
-<symbol id="i-split" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M12 3v18"/></g></symbol>
-<symbol id="i-rows" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/></g></symbol>
-<symbol id="i-maximize" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="m21 3-7 7"/><path d="m3 21 7-7"/><path d="M9 21H3v-6"/></g></symbol>
-<symbol id="i-close" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></g></symbol>
-<symbol id="i-sparkles" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></g></symbol>
-<symbol id="i-git-pull-request" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></g></symbol>
-<symbol id="i-issue-open" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2" fill="currentColor" stroke="none"/></g></symbol>
-<symbol id="i-send" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.536 21.686a.5.5 0 0 0 .937-.024l6.5-19a.496.496 0 0 0-.635-.635l-19 6.5a.5.5 0 0 0-.024.937l7.93 3.18a2 2 0 0 1 1.112 1.11z"/><path d="m21.854 2.147-10.94 10.939"/></g></symbol>
-<symbol id="i-github" viewBox="0 0 24 24"><g fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></g></symbol>
-<symbol id="i-ellipsis" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></g></symbol>
-<symbol id="i-check" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 6 9 17l-5-5"/></g></symbol>
-<symbol id="i-chevron-down" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></g></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/> </symbol>
+<symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M12 20V4M4.5 11.5 12 4l7.5 7.5"/> </symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m6 9 6 6 6-6"/> </symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m9 18 6-6-6-6"/> </symbol>
+<symbol id="i-diff-split" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/> </symbol>
+<symbol id="i-diff-unified" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M3 12h18"/> </symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></g></symbol>
+<symbol id="i-files" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M20 7h-3a2 2 0 0 1-2-2V2"/> <path d="M9 18a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7l4 4v10a2 2 0 0 1-2 2Z"/> <path d="M3 7.6v12.8A1.6 1.6 0 0 0 4.6 22h9.8"/> </symbol>
+<symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/> </symbol>
+<symbol id="i-folder-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M12 10v6"/> <path d="M9 13h6"/> <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/> </symbol>
+<symbol id="i-git-branch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M6 3v12"/> <circle cx="18" cy="6" r="3"/> <circle cx="6" cy="18" r="3"/> <path d="M18 9a9 9 0 0 1-9 9"/> </symbol>
+<symbol id="i-github" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></symbol>
+<symbol id="i-maximize" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M15 3h6v6"/> <path d="m21 3-7 7"/> <path d="m3 21 7-7"/> <path d="M9 21H3v-6"/> </symbol>
+<symbol id="i-panel-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"> <rect x="3" y="4" width="18" height="16" rx="3"/> <path d="M9 4.5v15"/> </symbol>
+<symbol id="i-panel-right" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"> <rect x="3" y="4" width="18" height="16" rx="3"/> <path d="M15 4.5v15"/> </symbol>
+<symbol id="i-paperclip" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"> <path d="M20.5 11 11 20.5a6 6 0 0 1-8.5-8.5l10-10a4 4 0 0 1 5.7 5.7l-10 10a2 2 0 0 1-2.8-2.8l9.1-9.1"/> </symbol>
+<symbol id="i-pencil" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/> <path d="m15 5 4 4"/> </symbol>
+<symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"> <path d="M5 12h14"/> <path d="M12 5v14"/> </symbol>
+<symbol id="i-refresh" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/> <path d="M21 3v5h-5"/> </symbol>
+<symbol id="i-repository" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M22 12h-6l-2 3h-4l-2-3H2"/> <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/> </symbol>
+<symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"> <circle cx="10.5" cy="10.5" r="6.75"/> <path d="m15.5 15.5 5 5"/> </symbol>
+<symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/> <circle cx="12" cy="12" r="3"/> </symbol>
+<symbol id="i-shield" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 3v6c0 4-5 8-8 9-3-1-8-5-8-9V6l8-3Z"/><path d="m8 12 3 3 5-6"/></symbol>
+<symbol id="i-split-view" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M12 3v18"/> </symbol>
+<symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect x="3" y="3" width="18" height="18" rx="5"/> <path d="m7 8 3 3-3 3m6 1h4"/> </symbol>
+<symbol id="i-wrap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="M3 6h18"/> <path d="M3 12h15a3 3 0 1 1 0 6h-4"/> <path d="m16 16-2 2 2 2"/> <path d="M3 18h7"/> </symbol>
+<symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></symbol>
+<symbol id="i-rows" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <rect width="18" height="18" x="3" y="3" rx="2"/> <path d="M3 12h18"/> </symbol>
+<symbol id="i-prompt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <path d="m5 7 5 5-5 5m8 0h6"/> </symbol>
+<symbol id="i-git-pull-request" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <circle cx="18" cy="18" r="3"/> <circle cx="6" cy="6" r="3"/> <path d="M13 6h3a2 2 0 0 1 2 2v7"/> <path d="M6 9v12"/> </symbol>
+<symbol id="i-git-commit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"> <circle cx="12" cy="12" r="3"/> <path d="M3 12h6"/> <path d="M15 12h6"/> </symbol>
+<symbol id="i-coffee" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 5.5a1 1 0 0 1 1 1v8a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4v-8a1 1 0 0 1 1-1h14a4 4 0 1 1 0 8h-1"/></symbol>
 <symbol id="m-claude" viewBox="0 0 24 24"><g fill="currentColor"><path d="m4.7144 15.9555 4.7174-2.6471.079-.2307-.079-.1275h-.2307l-.7893-.0486-2.6956-.0729-2.3375-.0971-2.2646-.1214-.5707-.1215-.5343-.7042.0546-.3522.4797-.3218.686.0608 1.5179.1032 2.2767.1578 1.6514.0972 2.4468.255h.3886l.0546-.1579-.1336-.0971-.1032-.0972L6.973 9.8356l-2.55-1.6879-1.3356-.9714-.7225-.4918-.3643-.4614-.1578-1.0078.6557-.7225.8803.0607.2246.0607.8925.686 1.9064 1.4754 2.4893 1.8336.3643.3035.1457-.1032.0182-.0728-.164-.2733-1.3539-2.4467-1.445-2.4893-.6435-1.032-.17-.6194c-.0607-.255-.1032-.4674-.1032-.7285L6.287.1335 6.6997 0l.9957.1336.419.3642.6192 1.4147 1.0018 2.2282 1.5543 3.0296.4553.8985.2429.8318.091.255h.1579v-.1457l.1275-1.706.2368-2.0947.2307-2.6957.0789-.7589.3764-.9107.7468-.4918.5828.2793.4797.686-.0668.4433-.2853 1.8517-.5586 2.9021-.3643 1.9429h.2125l.2429-.2429.9835-1.3053 1.6514-2.0643.7286-.8196.85-.9046.5464-.4311h1.0321l.759 1.1293-.34 1.1657-1.0625 1.3478-.8804 1.1414-1.2628 1.7-.7893 1.36.0729.1093.1882-.0183 2.8535-.607 1.5421-.2794 1.8396-.3157.8318.3886.091.3946-.3278.8075-1.967.4857-2.3072.4614-3.4364.8136-.0425.0304.0486.0607 1.5482.1457.6618.0364h1.621l3.0175.2247.7892.522.4736.6376-.079.4857-1.2142.6193-1.6393-.3886-3.825-.9107-1.3113-.3279h-.1822v.1093l1.0929 1.0686 2.0035 1.8092 2.5075 2.3314.1275.5768-.3218.4554-.34-.0486-2.2039-1.6575-.85-.7468-1.9246-1.621h-.1275v.17l.4432.6496 2.3436 3.5214.1214 1.0807-.17.3521-.6071.2125-.6679-.1214-1.3721-1.9246L14.38 17.959l-1.1414-1.9428-.1397.079-.674 7.2552-.3156.3703-.7286.2793-.6071-.4614-.3218-.7468.3218-1.4753.3886-1.9246.3157-1.53.2853-1.9004.17-.6314-.0121-.0425-.1397.0182-1.4328 1.9672-2.1796 2.9446-1.7243 1.8456-.4128.164-.7164-.3704.0667-.6618.4008-.5889 2.386-3.0357 1.4389-1.882.929-1.0868-.0062-.1579h-.0546l-6.3385 4.1164-1.1293.1457-.4857-.4554.0608-.7467.2307-.2429 1.9064-1.3114Z"/></g></symbol>
 <symbol id="m-codex" viewBox="0 0 24 24"><g fill="currentColor"><path d="M22.2819 9.8211a5.9847 5.9847 0 0 0-.5157-4.9108 6.0462 6.0462 0 0 0-6.5098-2.9A6.0651 6.0651 0 0 0 4.9807 4.1818a5.9847 5.9847 0 0 0-3.9977 2.9 6.0462 6.0462 0 0 0 .7427 7.0966 5.98 5.98 0 0 0 .511 4.9107 6.051 6.051 0 0 0 6.5146 2.9001A5.9847 5.9847 0 0 0 13.2599 24a6.0557 6.0557 0 0 0 5.7718-4.2058 5.9894 5.9894 0 0 0 3.9977-2.9001 6.0557 6.0557 0 0 0-.7475-7.0729zm-9.022 12.6081a4.4755 4.4755 0 0 1-2.8764-1.0408l.1419-.0804 4.7783-2.7582a.7948.7948 0 0 0 .3927-.6813v-6.7369l2.02 1.1686a.071.071 0 0 1 .038.052v5.5826a4.504 4.504 0 0 1-4.4945 4.4944zm-9.6607-4.1254a4.4708 4.4708 0 0 1-.5346-3.0137l.142.0852 4.783 2.7582a.7712.7712 0 0 0 .7806 0l5.8428-3.3685v2.3324a.0804.0804 0 0 1-.0332.0615L9.74 19.9502a4.4992 4.4992 0 0 1-6.1408-1.6464zM2.3408 7.8956a4.485 4.485 0 0 1 2.3655-1.9728V11.6a.7664.7664 0 0 0 .3879.6765l5.8144 3.3543-2.0201 1.1685a.0757.0757 0 0 1-.071 0l-4.8303-2.7865A4.504 4.504 0 0 1 2.3408 7.872zm16.5963 3.8558L13.1038 8.364 15.1192 7.2a.0757.0757 0 0 1 .071 0l4.8303 2.7913a4.4944 4.4944 0 0 1-.6765 8.1042v-5.6772a.79.79 0 0 0-.407-.667zm2.0107-3.0231l-.142-.0852-4.7735-2.7818a.7759.7759 0 0 0-.7854 0L9.409 9.2297V6.8974a.0662.0662 0 0 1 .0284-.0615l4.8303-2.7866a4.4992 4.4992 0 0 1 6.6802 4.66zM8.3065 12.863l-2.02-1.1638a.0804.0804 0 0 1-.038-.0567V6.0742a4.4992 4.4992 0 0 1 7.3757-3.4537l-.142.0805L8.704 5.459a.7948.7948 0 0 0-.3927.6813zm1.0976-2.3654l2.602-1.4998 2.6069 1.4998v2.9994l-2.5974 1.4997-2.6067-1.4997Z"/></g></symbol>
 <symbol id="m-gemini" viewBox="0 0 24 24"><g fill="currentColor"><path d="M11.04 19.32Q12 21.51 12 24q0-2.49.93-4.68.96-2.19 2.58-3.81t3.81-2.55Q21.51 12 24 12q-2.49 0-4.68-.93a12.3 12.3 0 0 1-3.81-2.58 12.3 12.3 0 0 1-2.58-3.81Q12 2.49 12 0q0 2.49-.96 4.68-.93 2.19-2.55 3.81a12.3 12.3 0 0 1-3.81 2.58Q2.49 12 0 12q2.49 0 4.68.96 2.19.93 3.81 2.55t2.55 3.81"/></g></symbol>
 <symbol id="m-grok" viewBox="56 56 400 400"><g fill="currentColor"><path d="M210.484 312.759L343.465 210.383C349.984 205.364 359.302 207.322 362.408 215.117C378.758 256.231 371.454 305.64 338.925 339.563C306.397 373.487 261.137 380.927 219.768 363.983L174.577 385.803C239.394 432.008 318.104 420.581 367.289 369.251C406.303 328.564 418.386 273.104 407.088 223.091L407.19 223.198C390.807 149.726 411.218 120.359 453.03 60.3072C454.02 58.8833 455.01 57.4595 456 56L400.978 113.382V113.204L210.45 312.794"/><path d="M183.042 337.641C136.519 291.294 144.54 219.567 184.236 178.203C213.59 147.59 261.683 135.096 303.666 153.464L348.755 131.75C340.632 125.627 330.221 119.042 318.275 114.414C264.277 91.2407 199.63 102.774 155.735 148.516C113.513 192.549 100.236 260.254 123.036 318.027C140.069 361.206 112.148 391.748 84.0229 422.575C74.0561 433.503 64.0553 444.431 56 456L183.007 337.677"/></g></symbol>
 <symbol id="m-cursor" viewBox="0 0 24 24"><g fill="currentColor"><path d="M11.503.131 1.891 5.678a.84.84 0 0 0-.42.726v11.188c0 .3.162.575.42.724l9.609 5.55a1 1 0 0 0 .998 0l9.61-5.55a.84.84 0 0 0 .42-.724V6.404a.84.84 0 0 0-.42-.726L12.497.131a1.01 1.01 0 0 0-.996 0M2.657 6.338h18.55c.263 0 .43.287.297.515L12.23 22.918c-.062.107-.229.064-.229-.06V12.335a.59.59 0 0 0-.295-.51l-9.11-5.257c-.109-.063-.064-.23.061-.23"/></g></symbol>
-<symbol id="m-aider" viewBox="0 0 436.000000 436.000000"><g fill="currentColor"><g transform="translate(0.000000,436.000000) scale(0.100000,-0.100000)"fill="currentColor" stroke="none"><path d="M0 2180 l0 -2180 2180 0 2180 0 0 2180 0 2180 -2180 0 -2180 0 0-2180z m2705 1818 c20 -20 28 -121 30 -398 l2 -305 216 -5 c118 -3 218 -8 222-12 3 -3 10 -46 15 -95 5 -48 16 -126 25 -172 17 -86 17 -81 -17 -233 -14 -67-13 -365 2 -438 21 -100 22 -159 5 -247 -24 -122 -24 -363 1 -458 23 -88 23-213 1 -330 -9 -49 -17 -109 -17 -132 l0 -43 203 0 c111 0 208 -4 216 -9 10-6 18 -51 27 -148 8 -76 16 -152 20 -168 7 -39 -23 -361 -37 -387 -10 -18 -21-19 -214 -16 -135 2 -208 7 -215 14 -22 22 -33 301 -21 501 6 102 8 189 5 194-8 13 -417 12 -431 -2 -12 -12 -8 -146 8 -261 8 -55 8 -95 1 -140 -6 -35 -14-99 -17 -143 -9 -123 -14 -141 -41 -154 -18 -8 -217 -11 -679 -11 l-653 0 -1133 c-31 97 -43 336 -27 533 5 56 6 113 2 128 l-6 26 -194 0 c-211 0 -252 4-261 28 -12 33 -17 392 -6 522 15 186 -2 174 260 180 115 3 213 8 217 12 4 41 52 -5 105 -7 54 -17 130 -22 168 -7 56 -5 91 11 171 10 55 22 130 26 166 436 10 72 15 79 7 12 128 15 665 19 l658 5 8 30 c5 18 4 72 -3 130 -12 115 -7346 11 454 10 61 10 75 -1 82 -8 5 -300 9 -650 9 l-636 0 -27 25 c-18 16 -2634 -26 57 0 18 -5 87 -10 153 -10 128 5 449 22 472 5 7 26 13 46 15 78 6 12813 1287 -4z"/><path d="M1360 1833 c0 -5 -1 -164 -3 -356 l-2 -347 625 -1 c704 -1 708 -1722 7 5 4 7 20 4 38 -29 141 -32 491 -6 595 9 38 8 45 -7 57 -15 11 -139 13-675 14 -362 0 -658 -3 -658 -7z"/></g></g></symbol>
+<symbol id="m-aider" viewBox="0 0 436.000000 436.000000"><g fill="currentColor"><g transform="translate(0.000000,436.000000) scale(0.100000,-0.100000)" fill="currentColor" stroke="none"><path d="M0 2180 l0 -2180 2180 0 2180 0 0 2180 0 2180 -2180 0 -2180 0 0-2180z m2705 1818 c20 -20 28 -121 30 -398 l2 -305 216 -5 c118 -3 218 -8 222-12 3 -3 10 -46 15 -95 5 -48 16 -126 25 -172 17 -86 17 -81 -17 -233 -14 -67-13 -365 2 -438 21 -100 22 -159 5 -247 -24 -122 -24 -363 1 -458 23 -88 23-213 1 -330 -9 -49 -17 -109 -17 -132 l0 -43 203 0 c111 0 208 -4 216 -9 10-6 18 -51 27 -148 8 -76 16 -152 20 -168 7 -39 -23 -361 -37 -387 -10 -18 -21-19 -214 -16 -135 2 -208 7 -215 14 -22 22 -33 301 -21 501 6 102 8 189 5 194-8 13 -417 12 -431 -2 -12 -12 -8 -146 8 -261 8 -55 8 -95 1 -140 -6 -35 -14-99 -17 -143 -9 -123 -14 -141 -41 -154 -18 -8 -217 -11 -679 -11 l-653 0 -1133 c-31 97 -43 336 -27 533 5 56 6 113 2 128 l-6 26 -194 0 c-211 0 -252 4-261 28 -12 33 -17 392 -6 522 15 186 -2 174 260 180 115 3 213 8 217 12 4 41 52 -5 105 -7 54 -17 130 -22 168 -7 56 -5 91 11 171 10 55 22 130 26 166 436 10 72 15 79 7 12 128 15 665 19 l658 5 8 30 c5 18 4 72 -3 130 -12 115 -7346 11 454 10 61 10 75 -1 82 -8 5 -300 9 -650 9 l-636 0 -27 25 c-18 16 -2634 -26 57 0 18 -5 87 -10 153 -10 128 5 449 22 472 5 7 26 13 46 15 78 6 12813 1287 -4z"/><path d="M1360 1833 c0 -5 -1 -164 -3 -356 l-2 -347 625 -1 c704 -1 708 -1722 7 5 4 7 20 4 38 -29 141 -32 491 -6 595 9 38 8 45 -7 57 -15 11 -139 13-675 14 -362 0 -658 -3 -658 -7z"/></g></g></symbol>
 <symbol id="m-amp" viewBox="0 0 24 24"><g fill="currentColor"><path d="M12 0c6.628 0 12 5.373 12 12s-5.372 12-12 12C5.373 24 0 18.627 0 12S5.373 0 12 0zm-.92 19.278l5.034-8.377a.444.444 0 00.097-.268.455.455 0 00-.455-.455l-2.851.004.924-5.468-.927-.003-5.018 8.367s-.1.183-.1.291c0 .251.204.455.455.455l2.831-.004-.901 5.458z"/></g></symbol>
 <symbol id="m-goose" viewBox="3 2.613125 195 195"><g fill="currentColor"><g fill="none" fill-rule="evenodd"><path fill="currentColor" d="M99 52h84v34H99z"/><path d="M23 163c-7.398 0-13.843-4.027-17.303-10A19.886 19.886 0 0 0 3 163c0 11.046 8.954 20 20 20h20v-20H23z" fill="currentColor"/><path d="M112.98 57.376L183 53V43c0-11.046-8.954-20-20-20H73l-2.5-4.33c-1.112-1.925-3.889-1.925-5 0L63 23l-2.5-4.33c-1.111-1.925-3.889-1.925-5 0L53 23l-2.5-4.33c-1.111-1.925-3.889-1.925-5 0L43 23c-.022 0-.042.003-.065.003l-4.142-4.141c-1.57-1.571-4.252-.853-4.828 1.294l-1.369 5.104-5.192-1.392c-2.148-.575-4.111 1.389-3.535 3.536l1.39 5.193-5.102 1.367c-2.148.576-2.867 3.259-1.296 4.83l4.142 4.142c0 .021-.003.042-.003.064l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 53l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 63l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 73l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 83l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 93l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 103l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 113l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 123l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 133l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 143l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 153l-4.33 2.5c-1.925 1.111-1.925 3.889 0 5L23 163c0 11.046 8.954 20 20 20h120c11.046 0 20-8.954 20-20V83l-70.02-4.376A10.645 10.645 0 0 1 103 68c0-5.621 4.37-10.273 9.98-10.624" fill="currentColor"/><path fill="currentColor" d="M143 183h30v-40h-30z"/><path d="M193 158c-.219 0-.428.037-.639.064-.038-.15-.074-.301-.116-.451A5 5 0 0 0 190.32 148a4.96 4.96 0 0 0-3.016 1.036 26.531 26.531 0 0 0-.335-.336 4.955 4.955 0 0 0 1.011-2.987 5 5 0 0 0-9.599-1.959c-.148-.042-.297-.077-.445-.115.027-.211.064-.42.064-.639a5 5 0 0 0-5-5 5 5 0 0 0-5 5c0 .219.037.428.064.639-.148.038-.297.073-.445.115a4.998 4.998 0 0 0-9.599 1.959c0 1.125.384 2.151 1.011 2.987-3.717 3.632-6.031 8.693-6.031 14.3 0 11.046 8.954 20 20 20 9.339 0 17.16-6.41 19.361-15.064.211.027.42.064.639.064a5 5 0 0 0 5-5 5 5 0 0 0-5-5" fill="currentColor"/><path fill="currentColor" d="M153 123h30v-20h-30z"/><path d="M193 115.5a2.5 2.5 0 1 0 0-5c-.109 0-.214.019-.319.032-.02-.075-.037-.15-.058-.225a2.501 2.501 0 0 0-.963-4.807c-.569 0-1.088.197-1.508.518a6.653 6.653 0 0 0-.168-.168c.314-.417.506-.931.506-1.494a2.5 2.5 0 0 0-4.8-.979A9.987 9.987 0 0 0 183 103c-5.522 0-10 4.478-10 10s4.478 10 10 10c.934 0 1.833-.138 2.69-.377a2.5 2.5 0 0 0 4.8-.979c0-.563-.192-1.077-.506-1.494.057-.055.113-.111.168-.168.42.321.939.518 1.508.518a2.5 2.5 0 0 0 .963-4.807c.021-.074.038-.15.058-.225.105.013.21.032.319.032" fill="currentColor"/><path d="M63 55.5a2.5 2.5 0 0 1-2.5-2.5c0-4.136-3.364-7.5-7.5-7.5s-7.5 3.364-7.5 7.5a2.5 2.5 0 1 1-5 0c0-6.893 5.607-12.5 12.5-12.5S65.5 46.107 65.5 53a2.5 2.5 0 0 1-2.5 2.5" fill="currentColor"/><path d="M103 183h60c11.046 0 20-8.954 20-20V93h-60c-11.046 0-20 8.954-20 20v70z" fill="currentColor"/><path d="M168.02 124h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2m0 20h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2m0 20h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2m0-49.814h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2m0 19.814h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2m0 20h-50.04a1 1 0 1 1 0-2h50.04a1 1 0 1 1 0 2M183 61.611c-.012 0-.022-.006-.034-.005-3.09.105-4.552 3.196-5.842 5.923-1.346 2.85-2.387 4.703-4.093 4.647-1.889-.068-2.969-2.202-4.113-4.46-1.314-2.594-2.814-5.536-5.963-5.426-3.046.104-4.513 2.794-5.807 5.167-1.377 2.528-2.314 4.065-4.121 3.994-1.927-.07-2.951-1.805-4.136-3.813-1.321-2.236-2.848-4.75-5.936-4.664-2.994.103-4.465 2.385-5.763 4.4-1.373 2.13-2.335 3.428-4.165 3.351-1.973-.07-2.992-1.51-4.171-3.177-1.324-1.873-2.816-3.993-5.895-3.89-2.928.1-4.399 1.97-5.696 3.618-1.232 1.564-2.194 2.802-4.229 2.724a1 1 0 0 0-.072 2c3.017.101 4.545-1.8 5.872-3.487 1.177-1.496 2.193-2.787 4.193-2.855 1.926-.082 2.829 1.115 4.195 3.045 1.297 1.834 2.769 3.914 5.731 4.021 3.103.104 4.596-2.215 5.918-4.267 1.182-1.834 2.202-3.417 4.15-3.484 1.793-.067 2.769 1.35 4.145 3.681 1.297 2.197 2.766 4.686 5.787 4.796 3.125.108 4.634-2.62 5.949-5.035 1.139-2.088 2.214-4.06 4.119-4.126 1.793-.042 2.728 1.595 4.111 4.33 1.292 2.553 2.757 5.445 5.825 5.556l.169.003c3.064 0 4.518-3.075 5.805-5.794 1.139-2.41 2.217-4.68 4.067-4.773v-2z" fill="currentColor"/><path fill="currentColor" d="M83 183h40v-40H83z"/><path d="M143 158c-.219 0-.428.037-.639.064-.038-.15-.074-.301-.116-.451A5 5 0 0 0 140.32 148a4.96 4.96 0 0 0-3.016 1.036 26.531 26.531 0 0 0-.335-.336 4.955 4.955 0 0 0 1.011-2.987 5 5 0 0 0-9.599-1.959c-.148-.042-.297-.077-.445-.115.027-.211.064-.42.064-.639a5 5 0 0 0-5-5 5 5 0 0 0-5 5c0 .219.037.428.064.639-.148.038-.297.073-.445.115a4.998 4.998 0 0 0-9.599 1.959c0 1.125.384 2.151 1.011 2.987-3.717 3.632-6.031 8.693-6.031 14.3 0 11.046 8.954 20 20 20 9.339 0 17.16-6.41 19.361-15.064.211.027.42.064.639.064a5 5 0 0 0 5-5 5 5 0 0 0-5-5" fill="currentColor"/><path fill="currentColor" d="M83 123h40v-20H83z"/><path d="M133 115.5a2.5 2.5 0 1 0 0-5c-.109 0-.214.019-.319.032-.02-.075-.037-.15-.058-.225a2.501 2.501 0 0 0-.963-4.807c-.569 0-1.088.197-1.508.518a6.653 6.653 0 0 0-.168-.168c.314-.417.506-.931.506-1.494a2.5 2.5 0 0 0-4.8-.979A9.987 9.987 0 0 0 123 103c-5.522 0-10 4.478-10 10s4.478 10 10 10c.934 0 1.833-.138 2.69-.377a2.5 2.5 0 0 0 4.8-.979c0-.563-.192-1.077-.506-1.494.057-.055.113-.111.168-.168.42.321.939.518 1.508.518a2.5 2.5 0 0 0 .963-4.807c.021-.074.038-.15.058-.225.105.013.21.032.319.032" fill="currentColor"/><path d="M143 41.75c-.16 0-.33-.02-.49-.05a2.52 2.52 0 0 1-.47-.14c-.15-.06-.29-.14-.431-.23-.13-.09-.259-.2-.38-.31-.109-.12-.219-.24-.309-.38s-.17-.28-.231-.43a2.619 2.619 0 0 1-.189-.96c0-.16.02-.33.05-.49.03-.16.08-.31.139-.47.061-.15.141-.29.231-.43.09-.13.2-.26.309-.38.121-.11.25-.22.38-.31.141-.09.281-.17.431-.23.149-.06.31-.11.47-.14.32-.07.65-.07.98 0 .159.03.32.08.47.14.149.06.29.14.43.23.13.09.259.2.38.31.11.12.22.25.31.38.09.14.17.28.23.43.06.16.11.31.14.47.029.16.05.33.05.49 0 .66-.271 1.31-.73 1.77-.121.11-.25.22-.38.31-.14.09-.281.17-.43.23a2.565 2.565 0 0 1-.96.19m20-1.25c-.66 0-1.3-.27-1.771-.73a3.802 3.802 0 0 1-.309-.38c-.09-.14-.17-.28-.231-.43a2.619 2.619 0 0 1-.189-.96c0-.66.27-1.3.729-1.77.121-.11.25-.22.38-.31.141-.09.281-.17.431-.23.149-.06.31-.11.47-.14.32-.07.66-.07.98 0 .159.03.32.08.47.14.149.06.29.14.43.23.13.09.259.2.38.31.459.47.73 1.11.73 1.77 0 .16-.021.33-.05.49-.03.16-.08.32-.14.47-.07.15-.14.29-.23.43-.09.13-.2.26-.31.38-.121.11-.25.22-.38.31-.14.09-.281.17-.43.23a2.565 2.565 0 0 1-.96.19" fill="currentColor"/></g></g></symbol>
 <symbol id="m-opencode" viewBox="0 0 24 24"><g fill="currentColor"><path d="M22 24H2V0h20zM17 4.8H7v14.4h10z"/></g></symbol>
 <symbol id="m-pi" viewBox="3.1 4.3 17.8 17.8"><g fill="currentColor"><path fill="currentColor" d="M4.2 6.1h15.6c.6 0 1.1.5 1.1 1.1s-.5 1.1-1.1 1.1h-2.15v8.9c0 1.15-.7 2.05-1.95 2.05s-1.95-.9-1.95-2.05v-8.9H10.4l-.75 10.35c-.08.95-.8 1.65-1.75 1.65H6.4c-.7 0-1.2-.6-1.14-1.3L6.4 8.3H4.2c-.6 0-1.1-.5-1.1-1.1s.5-1.1 1.1-1.1z"/></g></symbol>
-<symbol id="vibra" viewBox="80 140 352 255"><g fill="currentColor"><rect x="84" y="143.5" width="64" height="17" rx="8.5"/><rect x="364" y="143.5" width="64" height="17" rx="8.5"/><rect x="97" y="174.5" width="79" height="17" rx="8.5"/><rect x="336" y="174.5" width="79" height="17" rx="8.5"/><rect x="116" y="208.5" width="81" height="17" rx="8.5"/><rect x="315" y="208.5" width="81" height="17" rx="8.5"/><rect x="134" y="241.5" width="87" height="17" rx="8.5"/><rect x="291" y="241.5" width="87" height="17" rx="8.5"/><rect x="152" y="275.5" width="88" height="17" rx="8.5"/><rect x="272" y="275.5" width="88" height="17" rx="8.5"/><rect x="173" y="308.5" width="79" height="17" rx="8.5"/><rect x="260" y="308.5" width="79" height="17" rx="8.5"/><rect x="198" y="341.5" width="114" height="17" rx="8.5"/><rect x="226" y="374.5" width="59" height="17" rx="8.5"/></g></symbol>
+<defs><path id="vibra" fill="none" stroke="currentColor" stroke-width="59" stroke-linecap="round" stroke-linejoin="round" d="M279 624 C307 449 349 300 465 300 C532 300 560 354 560 440 C560 564 508 727 508 838 C508 913 526 953 576 953 C689 953 834 665 834 477 C834 375 795 303 736 303 C695 303 663 335 663 374 C663 413 695 437 750 437 C839 437 936 378 994 304"/></defs>
 </svg>
 
+<a class="skip" href="#product">Skip to workspace</a>
 <header class="topbar" data-topbar>
   <div class="topbar-inner">
     <a class="mark-link" href="#" aria-label="Vibra, back to top">
-      <svg class="mark" viewBox="80 140 352 255" aria-hidden="true">
-        <rect style="--i:0" x="84" y="143.5" width="64" height="17" rx="8.5"/>
-        <rect style="--i:0" x="364" y="143.5" width="64" height="17" rx="8.5"/>
-        <rect style="--i:1" x="97" y="174.5" width="79" height="17" rx="8.5"/>
-        <rect style="--i:1" x="336" y="174.5" width="79" height="17" rx="8.5"/>
-        <rect style="--i:2" x="116" y="208.5" width="81" height="17" rx="8.5"/>
-        <rect style="--i:2" x="315" y="208.5" width="81" height="17" rx="8.5"/>
-        <rect style="--i:3" x="134" y="241.5" width="87" height="17" rx="8.5"/>
-        <rect style="--i:3" x="291" y="241.5" width="87" height="17" rx="8.5"/>
-        <rect style="--i:4" x="152" y="275.5" width="88" height="17" rx="8.5"/>
-        <rect style="--i:4" x="272" y="275.5" width="88" height="17" rx="8.5"/>
-        <rect style="--i:5" x="173" y="308.5" width="79" height="17" rx="8.5"/>
-        <rect style="--i:5" x="260" y="308.5" width="79" height="17" rx="8.5"/>
-        <rect style="--i:6" x="198" y="341.5" width="114" height="17" rx="8.5"/>
-        <rect style="--i:7" x="226" y="374.5" width="59" height="17" rx="8.5"/>
-      </svg>
+      <svg class="mark" viewBox="242 264 788 726" aria-hidden="true"><use href="#vibra"/></svg>Vibra
     </a>
-    <nav class="nav" aria-label="Sections">
-      <a href="#about">About</a>
+    <button class="menu-toggle" type="button" aria-expanded="false" aria-controls="sections" aria-label="Navigation">
+      <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" stroke="currentColor" stroke-width="1.5" stroke-linecap="round">
+        <path d="M2 7h16"/><path d="M2 13h16"/>
+      </svg>
+    </button>
+    <nav class="nav" id="sections" aria-label="Sections">
+      <a href="#product">Workspace</a>
       <a href="#features">Features</a>
-      <a href="#changelog">Changelog <span class="nav-version" data-version></span></a>
+      <a href="#changelog">Changelog</a>
+      <a href="#faq">FAQ</a>
     </nav>
     <div class="topbar-actions">
       <a class="icon-link" href="https://github.com/rubenrca/Vibra" aria-label="Vibra source on GitHub">
         <svg aria-hidden="true"><use href="#i-github"/></svg>
       </a>
-      <a class="button" data-download href="https://github.com/rubenrca/Vibra/releases/latest" tabindex="-1">Download</a>
+      <a class="button" data-download href="https://github.com/rubenrca/Vibra/releases/latest">Download</a>
     </div>
   </div>
 </header>
 
 <main>
-  <section class="hero" aria-labelledby="hero-title">
-    <canvas class="field" id="hero-field" aria-hidden="true"></canvas>
-    <div class="fallback" aria-hidden="true"></div>
-    <div class="hero-copy">
-      <h1 id="hero-title">The terminal you need<br>for vibe coding.</h1>
-      <p class="lede">A native macOS app. Terminals, chats and agents in one workspace.</p>
-      <div class="hero-actions">
-        <a class="button button-large" id="download" data-download href="https://github.com/rubenrca/Vibra/releases/latest">
-          <span data-download-label>Download for macOS</span>
-          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
-        </a>
-        <a class="button-ghost" href="https://github.com/rubenrca/Vibra"><svg aria-hidden="true"><use href="#i-github"/></svg>View source</a>
+  <div class="opening">
+    <canvas class="wave" aria-hidden="true"></canvas>
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <h1 id="hero-title">Code in parallel.</h1>
+      <p>Run Claude Code, Codex and Gemini in one native Mac workspace. Chat, open a terminal and review the diff without switching apps.</p>
+      <div class="actions">
+        <a class="button" data-download href="https://github.com/rubenrca/Vibra/releases/latest"><svg class="icon download" aria-hidden="true"><use href="#i-download"/></svg> Download for macOS</a>
+        <a class="secondary" href="https://github.com/rubenrca/Vibra"><svg class="icon github" aria-hidden="true"><use href="#i-github"/></svg> View source</a>
       </div>
-      <span class="meta" data-meta>Universal · macOS 14+ · Signed &amp; notarized</span>
+      <a class="version" href="#changelog">What’s new<span data-version></span> <svg class="icon chevron-right" aria-hidden="true"><use href="#i-chevron-right"/></svg></a>
+    </section>
+
+    <section class="wrap" id="product" tabindex="-1" aria-label="Interactive sample workspace">
+      <div class="window" data-workspace>
+        <div class="titlebar">
+          <div class="left-toggle" aria-hidden="true"><svg class="icon panel-left" aria-hidden="true"><use href="#i-panel-left"/></svg></div>
+          <div class="tabs" role="group" aria-label="Sample workspace tabs">
+            <button type="button" data-view="terminal" aria-pressed="false"><svg class="icon prompt" aria-hidden="true"><use href="#i-prompt"/></svg> <span>Terminal</span><small>Terminal</small></button>
+            <button type="button" data-view="chat" aria-pressed="true"><svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg> <span>Fix calendar dates</span><small>Chat</small></button>
+            <button type="button" data-view="diff" aria-pressed="false"><svg class="icon diff-unified" aria-hidden="true"><use href="#i-diff-unified"/></svg> <span>Changes</span><small>Diff</small></button>
+            <span aria-hidden="true"><svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></span>
+          </div>
+          <div class="right-toggle" aria-hidden="true"><svg class="icon panel-right" aria-hidden="true"><use href="#i-panel-right"/></svg></div>
+        </div>
+        <aside class="sidebar" aria-label="Sample project sidebar">
+          <div class="row"><svg class="icon search" aria-hidden="true"><use href="#i-search"/></svg> Search… <kbd>⇧⌘P</kbd></div>
+          <div class="row"><svg class="icon repository" aria-hidden="true"><use href="#i-repository"/></svg> Repository</div>
+          <div class="row"><svg class="icon activity" aria-hidden="true"><use href="#i-activity"/></svg> Activity</div>
+          <div class="label">Spaces <span></span><svg class="icon folder-plus" aria-hidden="true"><use href="#i-folder-plus"/></svg> <svg class="icon plus" aria-hidden="true"><use href="#i-plus"/></svg></div>
+          <div class="row current"><i class="avatar" aria-hidden="true"></i>Orbit</div>
+          <div class="row"><i class="avatar grape" aria-hidden="true"></i>Studio</div>
+          <div class="row"><i class="avatar moss" aria-hidden="true"></i>Atlas</div>
+          <div class="row"><i class="avatar sand" aria-hidden="true"></i>Docs</div>
+          <div class="sessions">
+            <div class="label">Agents</div>
+            <div class="session waiting"><svg class="icon m-claude" aria-hidden="true"><use href="#m-claude"/></svg> <div>Refresh tokens <small>Permission · Studio <svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> auth</small></div><time>2m</time></div>
+            <div class="session working"><svg class="icon m-gemini" aria-hidden="true"><use href="#m-gemini"/></svg> <div>Audit redirects <small>Working · Docs <svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> main</small></div><time>4m</time></div>
+            <div class="session current"><svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg> <div>Fix calendar dates <small>Idle · Orbit <svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> calendar</small></div><time>1m</time></div>
+          </div>
+        </aside>
+
+        <div class="pane" data-pane="chat">
+          <div class="timeline">
+            <div class="question">Why do evening meetings show up a day early in Tokyo? Fix it and add a regression test.</div>
+            <div class="message-time">10:32 <svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg></div>
+            <details class="work">
+              <summary><svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg> Worked for 42s <svg class="icon chevron-right" aria-hidden="true"><use href="#i-chevron-right"/></svg> <span></span><svg class="icon copy" aria-hidden="true"><use href="#i-copy"/></svg></summary>
+              <div><svg class="icon search" aria-hidden="true"><use href="#i-search"/></svg> Searched for the calendar date formatter</div>
+              <div><svg class="icon pencil" aria-hidden="true"><use href="#i-pencil"/></svg> Updated day.ts and day.test.ts</div>
+              <div><svg class="icon terminal" aria-hidden="true"><use href="#i-terminal"/></svg> Ran npm test</div>
+            </details>
+            <p>The calendar grouped meetings by UTC date. A Monday meeting at 9:30 PM UTC is already Tuesday morning in Tokyo.</p>
+            <ul>
+              <li><strong>Group by local date.</strong> The <code>dayKey</code> helper now uses the calendar’s time zone.</li>
+              <li><strong>Test the boundary.</strong> I added a case that crosses midnight in Tokyo.</li>
+            </ul>
+            <table>
+              <thead><tr><th>Check</th><th>Result</th></tr></thead>
+              <tbody><tr><td>Calendar tests</td><td>12 passed</td></tr>
+                <tr><td>Date tests</td><td>6 passed</td></tr></tbody>
+            </table>
+            <div class="response-files">
+              <details open>
+                <summary><svg class="icon chevron-right" aria-hidden="true"><use href="#i-chevron-right"/></svg> 2 changed files <ins>+9</ins> <del>−1</del></summary>
+                <div class="file"><svg class="icon files" aria-hidden="true"><use href="#i-files"/></svg> src/calendar/day.ts <ins>+1</ins> <del>−1</del></div>
+                <div class="file"><svg class="icon files" aria-hidden="true"><use href="#i-files"/></svg> tests/day.test.ts <ins>+8</ins></div>
+              </details>
+              <button type="button" data-open-diff><svg class="icon diff-unified" aria-hidden="true"><use href="#i-diff-unified"/></svg> Open diff</button>
+            </div>
+          </div>
+          <div class="composer">
+            <span>Ask anything…</span>
+            <div><svg class="icon paperclip" aria-hidden="true"><use href="#i-paperclip"/></svg> <svg class="icon pencil" aria-hidden="true"><use href="#i-pencil"/></svg> Allow edits <svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> <span></span><svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg> Codex <small>High</small> <svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> <svg class="icon arrow-up" aria-hidden="true"><use href="#i-arrow-up"/></svg></div>
+          </div>
+        </div>
+
+        <div class="pane" data-pane="terminal" hidden>
+          <pre class="shell"><b>~/Orbit</b> <i>calendar</i>  $ git status --short
+ M src/calendar/day.ts
+ A tests/day.test.ts
+
+<b>~/Orbit</b> <i>calendar</i>  $ npm test
+
+<span> RUN </span>  vitest  ~/Orbit
+
+<ins> ✓</ins> tests/calendar.test.ts (12 tests)
+<ins> ✓</ins> tests/day.test.ts (6 tests)
+
+ Test Files  <ins>2 passed</ins> (2)
+      Tests  <ins>18 passed</ins> (18)
+   Duration  382ms
+
+<b>~/Orbit</b> <i>calendar</i>  $ <u></u></pre>
+        </div>
+
+        <div class="pane" data-pane="diff" hidden>
+          <div class="diff-title">Files in this response <span></span><svg class="icon diff-unified" aria-hidden="true"><use href="#i-diff-unified"/></svg><svg class="icon diff-split" aria-hidden="true"><use href="#i-diff-split"/></svg><svg class="icon wrap-lines" aria-hidden="true"><use href="#i-wrap"/></svg></div>
+          <div class="patches">
+            <div class="patch">
+              <div class="file"><svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> src/calendar/day.ts <ins>+1</ins> <del>−1</del></div>
+              <pre>  export function dayKey(date, zone) {
+<del>−   return date.toISOString().slice(0, 10)</del>
+<ins>+   return formatInTimeZone(date, zone, 'yyyy-MM-dd')</ins>
+  }</pre>
+            </div>
+            <div class="patch">
+              <div class="file"><svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> tests/day.test.ts <ins>+8</ins></div>
+              <pre><ins>+ import { dayKey } from '../src/calendar/day'
++
++ it('uses the calendar time zone', () =&gt; {
++   const date = new Date('2026-03-02T21:30:00Z')
++   const day = dayKey(date, 'Asia/Tokyo')
++
++   expect(day).toBe('2026-03-03')
++ })</ins></pre>
+            </div>
+          </div>
+        </div>
+
+        <aside class="inspector" aria-label="Sample changes panel">
+          <div class="modes"><svg class="icon files" aria-hidden="true"><use href="#i-files"/></svg> Files <b><svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> Changes <small>2</small></b> <svg class="icon refresh" aria-hidden="true"><use href="#i-refresh"/></svg></div>
+          <div class="scopes"><span>Last turn</span><b>Local</b><span>Branch</span></div>
+          <div class="file"><strong>Changed files</strong> <ins>+9</ins> <del>−1</del></div>
+          <div class="file"><b>M</b>day.ts <small>src/calendar</small> <ins>+1</ins> <del>−1</del></div>
+          <div class="file"><b class="untracked">?</b>day.test.ts <small>tests</small> <ins>+8</ins></div>
+          <div class="history">
+            <div class="label"><svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> Commit graph <span></span><svg class="icon maximize" aria-hidden="true"><use href="#i-maximize"/></svg></div>
+            <div>Keep event times in sync<small>3be2f1a · Mia <b>calendar</b></small></div>
+            <div>Show local time in the header<small>a25bac2 · Rui <b>main</b></small></div>
+            <div>Support shared calendars<small>c5fc021 · Mia</small></div>
+            <div>Update reminder settings<small>f3bd7da · Sam</small></div>
+            <div>Test recurring events<small>ea4205b · Rui</small></div>
+            <div>Use shared date helpers<small>90d120a · Mia</small></div>
+          </div>
+          <div class="history-foot"><span><svg class="icon git-commit" aria-hidden="true"><use href="#i-git-commit"/></svg> History</span><span><svg class="icon git-pull-request" aria-hidden="true"><use href="#i-git-pull-request"/></svg> PR #38</span></div>
+        </aside>
+        <div class="status"><svg class="icon settings" aria-hidden="true"><use href="#i-settings"/></svg> <svg class="icon folder" aria-hidden="true"><use href="#i-folder"/></svg> Orbit <span></span><svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> calendar <ins>+9</ins> <del>−1</del> <svg class="icon coffee" aria-hidden="true"><use href="#i-coffee"/></svg></div>
+      </div>
+      <p class="hint" aria-live="polite">Try the tabs above to explore a sample session.</p>
+    </section>
+  </div>
+  <div class="wrap" id="about">
+    <div class="agents-strip">
+      <span>Tracks sessions from</span>
+      <ul>
+        <li class="is-claude"><svg aria-hidden="true"><use href="#m-claude"/></svg>Claude</li>
+        <li><svg aria-hidden="true"><use href="#m-codex"/></svg>Codex</li>
+        <li><svg aria-hidden="true"><use href="#m-gemini"/></svg>Gemini</li>
+        <li><svg aria-hidden="true"><use href="#m-grok"/></svg>Grok</li>
+        <li><svg aria-hidden="true"><use href="#m-cursor"/></svg>Cursor</li>
+        <li><svg aria-hidden="true"><use href="#m-aider"/></svg>Aider</li>
+        <li><svg aria-hidden="true"><use href="#m-amp"/></svg>Amp</li>
+        <li><svg aria-hidden="true"><use href="#m-goose"/></svg>Goose</li>
+        <li><svg aria-hidden="true"><use href="#m-opencode"/></svg>OpenCode</li>
+        <li><svg aria-hidden="true"><use href="#m-pi"/></svg>Pi</li>
+      </ul>
     </div>
-  </section>
+  </div>
 
-  <section class="product" id="product" aria-label="Vibra in action">
-    <div class="mock-stage" data-mock-stage>
-      <div class="mock-viewport">
-        <div class="win" data-mock role="img" aria-label="The Vibra window: spaces and every agent in the sidebar, Claude, Codex and a shell as cards in one tab, and the Changes panel filling up as files change.">
-          <div class="m-cols m-titlebar">
-            <div class="m-tleft">
-              <div class="m-lights"><i></i><i></i><i></i></div>
-              <span class="m-ibtn m-ibtn-panel"><svg><use href="#i-panel-left"/></svg></span>
+  <section class="wrap" id="features" aria-label="Features">
+    <article class="feature">
+      <div>
+        <h2>Choose how to start.</h2>
+        <p>Press <kbd>⇧⌘T</kbd> for a native chat. Pick your model, set its reasoning level and decide whether it can edit files.</p>
+        <p>Prefer the CLI? <kbd>⌘T</kbd> opens your own shell with your prompt and startup files.</p>
+      </div>
+      <div class="sample picker" aria-label="Sample model picker">
+        <div class="picker-popover">
+          <div class="picker-grid">
+            <div role="group" aria-label="Sample agent">
+              <button type="button" data-agent="Codex" aria-label="Codex" title="Codex" aria-pressed="true"><svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg></button>
+              <button type="button" data-agent="Claude" aria-label="Claude" title="Claude" aria-pressed="false"><svg class="icon m-claude" aria-hidden="true"><use href="#m-claude"/></svg></button>
+              <button type="button" data-agent="Gemini" aria-label="Gemini" title="Gemini" aria-pressed="false"><svg class="icon m-gemini" aria-hidden="true"><use href="#m-gemini"/></svg></button>
             </div>
-            <div class="m-tabs">
-              <div class="m-tab is-selected">
-                <span class="m-stack" style="--n:3">
-                  <span class="m-tile tile-neutral is-behind" style="--slot:2"><svg><use href="#i-terminal"/></svg></span>
-                  <span class="m-tile tile-codex is-behind" style="--slot:1"><svg><use href="#m-codex"/></svg></span>
-                  <span class="m-tile tile-claude"><svg><use href="#m-claude"/></svg></span>
-                  <i class="m-sdot" data-dot="claude"></i>
-                </span>
-                <span class="m-tab-title">Fix flaky auth test</span>
-                <span class="m-tab-key">⌘1</span>
-                <span class="m-tab-btn"><svg><use href="#i-ellipsis"/></svg></span>
-              </div>
-              <div class="m-tab">
-                <span class="m-stack"><span class="m-tile tile-neutral"><svg><use href="#i-terminal"/></svg></span></span>
-                <span class="m-tab-title">Vibra</span>
-                <span class="m-tab-key">⌘2</span>
-                <span class="m-tab-btn is-hidden"><svg><use href="#i-close"/></svg></span>
-              </div>
-              <span class="m-tab-end"><span class="m-ibtn"><svg><use href="#i-plus"/></svg></span></span>
+            <div class="model-column">
+              <div class="picker-search"><svg class="icon search" aria-hidden="true"><use href="#i-search"/></svg> <input data-model-search type="search" aria-label="Search example models" placeholder="Search models or enter an ID" maxlength="64" autocomplete="off" spellcheck="false"></div>
+              <div data-models role="group" aria-label="Sample models">Default</div>
             </div>
-            <div class="m-tright">
-              <span class="m-spacer"></span>
-              <span class="m-ibtn m-ibtn-panel"><svg><use href="#i-panel-right"/></svg></span>
+            <div class="reasoning" role="group" aria-label="Sample reasoning level"><small>Reasoning</small>
+              <button type="button" data-effort="Default" aria-pressed="true">Default</button>
+              <button type="button" data-effort="Low" aria-pressed="false">Low</button>
+              <button type="button" data-effort="Medium" aria-pressed="false">Medium</button>
+              <button type="button" data-effort="High" aria-pressed="false">High</button>
+              <button type="button" data-effort="Extra high" data-extended aria-pressed="false" hidden>Extra high</button>
+              <button type="button" data-effort="Max" data-extended aria-pressed="false" hidden>Max</button>
+              <small data-managed hidden>Managed by the model</small>
             </div>
           </div>
+        </div>
+        <div class="picker-foot" aria-live="polite"><svg class="icon paperclip" aria-hidden="true"><use href="#i-paperclip"/></svg> <button type="button" data-access aria-pressed="false"><svg class="icon shield" aria-hidden="true"><use href="#i-shield"/></svg> <span>Read only</span></button> <svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> <span></span><svg class="icon m-codex" data-provider-icon aria-hidden="true"><use href="#m-codex"/></svg> <b data-provider>Codex</b> <svg class="icon chevron-down" aria-hidden="true"><use href="#i-chevron-down"/></svg> <svg class="icon arrow-up" aria-hidden="true"><use href="#i-arrow-up"/></svg></div>
+      </div>
+    </article>
 
-          <div class="m-cols m-body">
-            <div class="m-sidebar">
-              <div class="m-nav">
-                <div class="m-search"><svg><use href="#i-search"/></svg><span>Search</span><span class="m-keys"><b>⇧</b><b>⌘</b><b>P</b></span></div>
-                <div class="m-row"><svg><use href="#i-inbox"/></svg>Repository</div>
-                <div class="m-row"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M1 12h5l3-9 6 18 3-9h5"/></svg>Activity</div>
-              </div>
-              <div class="m-spaces">
-                <div class="m-label">Spaces<span class="m-lbtn"><svg><use href="#i-plus"/></svg></span></div>
-                <div class="m-space is-selected">
-                  <span class="m-tile tile-space" style="--c:#58b87a;--top:#73c38f"></span><span class="m-sname">Vibra</span>
-                </div>
-                <div class="m-space">
-                  <span class="m-tile tile-space" style="--c:#528bff;--top:#6e9eff"></span><span class="m-sname">web</span>
-                </div>
-                <div class="m-space">
-                  <span class="m-tile tile-space" style="--c:#e06c75;--top:#e5848b"></span><span class="m-sname">design</span>
-                </div>
-                <div class="m-space">
-                  <span class="m-tile tile-space" style="--c:#d7ad61;--top:#ddba7a"></span><span class="m-sname">~</span>
-                </div>
-              </div>
-              <div class="m-agents-panel">
-                <div class="m-label">Agents</div>
-                <div class="m-agent-list" data-agent-list>
-                  <div class="m-card" data-agent="gemini" data-state="waiting">
-                    <span class="m-stack"><span class="m-tile tile-gemini"><svg><use href="#m-gemini"/></svg></span><i class="m-sdot"></i></span>
-                    <span class="m-card-text">
-                      <span class="m-card-top"><span class="m-card-title">Explain this diff</span><span class="m-ago" data-ago>4m</span></span>
-                      <span class="m-card-meta"><span class="m-state">Waiting</span><span>·</span><span class="m-cspace">web</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">redesign</span></span>
-                    </span>
-                  </div>
-                  <div class="m-card" data-agent="codex" data-state="working">
-                    <span class="m-stack"><span class="m-tile tile-codex"><svg><use href="#m-codex"/></svg></span><i class="m-sdot"></i></span>
-                    <span class="m-card-text">
-                      <span class="m-card-top"><span class="m-card-title">Dark mode toggle</span><span class="m-ago" data-ago>&lt;1m</span></span>
-                      <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                    </span>
-                  </div>
-                  <div class="m-card is-selected" data-agent="claude" data-state="working">
-                    <span class="m-stack"><span class="m-tile tile-claude"><svg><use href="#m-claude"/></svg></span><i class="m-sdot"></i></span>
-                    <span class="m-card-text">
-                      <span class="m-card-top"><span class="m-card-title">Fix flaky auth test</span><span class="m-ago" data-ago>1m</span></span>
-                      <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                    </span>
-                  </div>
-                  <div class="m-card" data-agent="grok" data-state="idle">
-                    <span class="m-stack"><span class="m-tile tile-grok"><svg><use href="#m-grok"/></svg></span><i class="m-sdot"></i></span>
-                    <span class="m-card-text">
-                      <span class="m-card-top"><span class="m-card-title">Release checklist</span><span class="m-ago" data-ago>1h</span></span>
-                      <span class="m-card-meta"><span class="m-state">Idle</span><span>·</span><span class="m-cspace">design</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                    </span>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div class="m-center">
-              <div class="m-pane is-focused">
-                <div class="m-pane-head">
-                  <span class="m-badge"><span class="m-bmark"><svg class="t-claude"><use href="#m-claude"/></svg></span><i data-dot="claude"></i></span>
-                  <span class="m-ptitle"><b>Fix flaky auth test</b><span>~/Dev/Vibra</span></span>
-                  <span class="m-pbtn"><svg><use href="#i-split"/></svg></span><span class="m-pbtn"><svg><use href="#i-rows"/></svg></span><span class="m-pbtn"><svg><use href="#i-maximize"/></svg></span><span class="m-pbtn"><svg><use href="#i-close"/></svg></span>
-                </div>
-                <div class="m-term" data-term="claude"></div>
-              </div>
-              <div class="m-vsplit">
-                <div class="m-pane">
-                  <div class="m-pane-head">
-                    <span class="m-badge"><span class="m-bmark"><svg><use href="#m-codex"/></svg></span><i data-dot="codex"></i></span>
-                    <span class="m-ptitle"><b>Dark mode toggle</b><span>~/Dev/Vibra</span></span>
-                    <span class="m-pbtn"><svg><use href="#i-split"/></svg></span><span class="m-pbtn"><svg><use href="#i-rows"/></svg></span><span class="m-pbtn"><svg><use href="#i-maximize"/></svg></span><span class="m-pbtn"><svg><use href="#i-close"/></svg></span>
-                  </div>
-                  <div class="m-term" data-term="codex"></div>
-                </div>
-                <div class="m-pane">
-                  <div class="m-pane-head">
-                    <span class="m-badge"><span class="m-bmark is-term"><svg><use href="#i-terminal"/></svg></span></span>
-                    <span class="m-ptitle"><b>cargo watch -x check</b><span>~/Dev/Vibra</span></span>
-                    <span class="m-pbtn"><svg><use href="#i-split"/></svg></span><span class="m-pbtn"><svg><use href="#i-rows"/></svg></span><span class="m-pbtn"><svg><use href="#i-maximize"/></svg></span><span class="m-pbtn"><svg><use href="#i-close"/></svg></span>
-                  </div>
-                  <div class="m-term" data-term="shell"></div>
-                </div>
-              </div>
-            </div>
-
-            <div class="m-right">
-              <div class="m-modes"><span>Files</span><span class="is-on">Changes</span></div>
-              <div class="m-scopes"><span>Last turn</span><span class="is-on">Local</span><span>Branch</span></div>
-              <div class="m-group"><span>Local changes</span><span class="m-count" data-file-total>2</span></div>
-              <div class="m-files" data-files>
-                <div class="m-file"><span class="m-ficon">Rs</span><span class="m-fname">token.rs</span><span class="m-dir">src/auth</span><span class="m-add">+29</span><span class="m-del">−9</span><span class="m-letter">M</span></div>
-                <div class="m-file"><span class="m-ficon">Rs</span><span class="m-fname">auth_clock.rs</span><span class="m-dir">tests</span><span class="m-add">+61</span><span class="m-letter a">A</span></div>
-              </div>
-              <div class="m-graph">
-                <div class="m-graph-head"><span>Commit graph</span><svg><use href="#i-chevron-down"/></svg></div>
-                <div class="m-grow is-head"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 13V26"/><circle cx="6" cy="13" r="4.5"/></svg><span class="m-subj">fix(auth): retry token refresh once</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>main</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(ui): float panes as cards on one frame</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): publish v0.3.46 appcast</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): prepare v0.3.46</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>v0.3.46</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">fix(theme): keep text legible on hovered rows</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(chat): add project conversations</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(titlebar): keep tabs above the workspace</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">chore(release): prepare v0.3.45</span><span class="m-author">rubenrca</span><span class="m-ref"><svg><use href="#i-git-branch"/></svg>v0.3.45</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(diff): show changes as cards</span><span class="m-author">rubenrca</span></div>
-                <div class="m-grow"><svg class="m-lane" viewBox="0 0 12 26"><path d="M6 0V26"/><circle cx="6" cy="13" r="3"/></svg><span class="m-subj">feat(ui): give dialogs a shared look</span><span class="m-author">rubenrca</span></div>
-              </div>
-            </div>
+    <article class="feature">
+      <div>
+        <h2>Find the session that needs you.</h2>
+        <p>Activity puts requests for permission and unanswered questions first. Switch to Servers to see which project owns a port.</p>
+      </div>
+      <div class="sample activity" data-page="agents" aria-label="Sample activity">
+        <div class="subtabs" role="group" aria-label="Activity views">
+          <button type="button" data-activity="overview" aria-pressed="false"><svg class="icon rows" aria-hidden="true"><use href="#i-rows"/></svg> Overview</button>
+          <button type="button" data-activity="agents" aria-pressed="true"><svg class="icon prompt" aria-hidden="true"><use href="#i-prompt"/></svg> Agents</button>
+          <button type="button" data-activity="servers" aria-pressed="false"><svg class="icon terminal" aria-hidden="true"><use href="#i-terminal"/></svg> Servers</button>
+        </div>
+        <div data-activity-pane="overview" hidden>
+          <div class="totals">
+            <div>Memory<strong>856 MB</strong><small>13 processes</small></div>
+            <div>Agents<strong>3</strong><small>1 working · 1 needs you</small></div>
           </div>
-
-          <div class="m-status">
-            <span class="m-sitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">  <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>  <circle cx="12" cy="12" r="3"/></svg></span>
-            <span class="m-sitem"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">  <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>Vibra</span>
-            <span class="m-spacer"></span>
-            <span class="m-sitem"><svg><use href="#i-git-branch"/></svg>main</span>
-            <span class="m-counts"><span class="m-add" data-sum-add>+90</span><span class="m-del" data-sum-del>−9</span></span>
-            <span class="m-divider"></span>
-            <span class="m-sitem m-awake"><svg><use href="#i-coffee"/></svg></span>
+        </div>
+        <div data-activity-pane="agents" class="visually-hidden">Agent sessions by space</div>
+        <div data-activity-pane="servers" class="visually-hidden" hidden>Local servers by space</div>
+        <div class="section-title">Spaces <small>3</small><span>Memory</span></div>
+        <div class="space-group">
+          <div class="metric">
+            <i class="avatar grape" aria-hidden="true"></i>
+            <div>Studio<small>node</small></div>
+            <span class="port">:3000</span><span>302 MB</span>
+          </div>
+          <div class="session waiting">
+            <svg class="icon m-claude" aria-hidden="true"><use href="#m-claude"/></svg>
+            <div>Refresh tokens</div><time>Permission · 2m</time>
+          </div>
+        </div>
+        <div class="space-group">
+          <div class="metric">
+            <i class="avatar sand" aria-hidden="true"></i>
+            <div>Docs<small>python</small></div>
+            <span class="port">:8080</span><span>126 MB</span>
+          </div>
+          <div class="session working">
+            <svg class="icon m-gemini" aria-hidden="true"><use href="#m-gemini"/></svg>
+            <div>Audit redirects</div><time>Working · 4m</time>
+          </div>
+        </div>
+        <div class="space-group">
+          <div class="metric">
+            <i class="avatar" aria-hidden="true"></i>
+            <div>Orbit<small>node</small></div>
+            <span class="port">:5173</span><span>428 MB</span>
+          </div>
+          <div class="session">
+            <svg class="icon m-codex" aria-hidden="true"><use href="#m-codex"/></svg>
+            <div>Fix calendar dates</div><time>Idle · 1m</time>
           </div>
         </div>
       </div>
-    </div>
-    <ol class="mock-caption">
-      <li data-reveal><b><span>01</span>Sidebar</b>Spaces that follow their terminal, and every agent with what it’s up to: working, waiting on you or asking for permission.</li>
-      <li data-reveal style="--delay:.08s"><b><span>02</span>Panes</b>Claude, Codex and your shell side by side in one tab, each on a card of its own you can split, zoom or close.</li>
-      <li data-reveal style="--delay:.16s"><b><span>03</span>Changes</b>Review the files changed in a turn, inspect a diff or follow a branch through its commits.</li>
-    </ol>
-  </section>
+    </article>
 
-  <section class="section" id="about" aria-labelledby="about-title">
-    <div class="wrap">
-      <div class="about">
-        <div data-reveal>
-          <p class="eyebrow"><span>[01]</span>About</p>
-          <h2 id="about-title">A native terminal that <em>understands</em> your agents.</h2>
-          <p class="body">Vibra is a development workspace for macOS, written in <strong>Rust with GPUI</strong> and drawn with <strong>Metal</strong>. It brings persistent terminals, spaces, files, Git and your AI agents together in one focused window.</p>
-          <p class="body">It doesn’t change how you work: the terminal is still the surface, and any CLI runs as is, no integrations required. Vibra groups your terminals into spaces that follow them from repository to repository, keeps track of your agents and tells you when they need you.</p>
+    <article class="feature">
+      <div>
+        <h2>Review one turn at a time.</h2>
+        <p>See the files behind a reply. Compare the last turn with your local edits, then check the whole branch before opening a pull request.</p>
+      </div>
+      <div class="sample review" aria-label="Sample changes">
+        <div class="modes"><svg class="icon files" aria-hidden="true"><use href="#i-files"/></svg> Files <b><svg class="icon git-branch" aria-hidden="true"><use href="#i-git-branch"/></svg> Changes</b> <svg class="icon refresh" aria-hidden="true"><use href="#i-refresh"/></svg></div>
+        <div class="scopes" role="group" aria-label="Review scope">
+          <button type="button" data-scope="turn" aria-pressed="true">Last turn</button>
+          <button type="button" data-scope="local" aria-pressed="false">Local</button>
+          <button type="button" data-scope="branch" aria-pressed="false">Branch</button>
         </div>
-        <div class="spec" data-reveal style="--delay:.1s">
-          <div class="spec-title"><span>Specs</span><span data-version></span></div>
-          <dl>
-            <div class="spec-row"><dt>Engine</dt><dd>libghostty-vt</dd></div>
-            <div class="spec-row"><dt>Interface</dt><dd>Rust · GPUI · Metal</dd></div>
-            <div class="spec-row"><dt>Font</dt><dd>JetBrains Mono</dd></div>
-            <div class="spec-row"><dt>Requires</dt><dd>macOS 14+ · Universal</dd></div>
-            <div class="spec-row"><dt>Updates</dt><dd>Sparkle · EdDSA</dd></div>
-            <div class="spec-row"><dt>License</dt><dd>MIT</dd></div>
-          </dl>
-        </div>
+        <div class="file" aria-live="polite"><span data-total>Codex · 1m</span> <ins data-added>+9</ins> <del data-removed>−1</del></div>
+        <div class="file"><b>M</b>day.ts <small>src/calendar</small> <ins>+1</ins> <del>−1</del></div>
+        <div class="file"><b class="untracked">?</b>day.test.ts <small>tests</small> <ins>+8</ins></div>
+        <div class="file" data-extra="local" hidden><b>M</b>labels.ts <small>src/calendar</small> <ins>+3</ins> <del>−2</del></div>
+        <div class="file" data-extra="branch" hidden><b>M</b>event.ts <small>src/api</small> <ins>+14</ins> <del>−6</del></div>
       </div>
-      <div class="agents-strip" data-reveal>
-        <span>Detects</span>
-        <ul>
-          <li class="is-claude"><svg aria-hidden="true"><use href="#m-claude"/></svg>Claude</li>
-          <li><svg aria-hidden="true"><use href="#m-codex"/></svg>Codex</li>
-          <li><svg aria-hidden="true"><use href="#m-gemini"/></svg>Gemini</li>
-          <li><svg aria-hidden="true"><use href="#m-grok"/></svg>Grok</li>
-          <li><svg aria-hidden="true"><use href="#m-cursor"/></svg>Cursor</li>
-          <li><svg aria-hidden="true"><use href="#m-aider"/></svg>Aider</li>
-          <li><svg aria-hidden="true"><use href="#m-amp"/></svg>Amp</li>
-          <li><svg aria-hidden="true"><use href="#m-goose"/></svg>Goose</li>
-          <li><svg aria-hidden="true"><use href="#m-opencode"/></svg>OpenCode</li>
-          <li><svg aria-hidden="true"><use href="#m-pi"/></svg>Pi</li>
-        </ul>
-      </div>
+    </article>
+
+    <div class="more">
+      <div><h3><svg class="icon split-view" aria-hidden="true"><use href="#i-split-view"/></svg> Split panes</h3><p>Drag a tab to an edge. Double-click the pane header to zoom in and back out.</p></div>
+      <div><h3><svg class="icon repository" aria-hidden="true"><use href="#i-repository"/></svg> Repository</h3><p>Browse commits, GitHub pull requests, checks and issues alongside the project.</p></div>
+      <div><h3><svg class="icon terminal" aria-hidden="true"><use href="#i-terminal"/></svg> Native terminal</h3><p>Ghostty emulation and Metal rendering with Kitty graphics, inline images and your own themes.</p></div>
+      <div><h3><svg class="icon paperclip" aria-hidden="true"><use href="#i-paperclip"/></svg> File references</h3><p>Drag a file into a chat to reference it or into a terminal to paste its quoted path.</p></div>
     </div>
   </section>
-
-  <section class="section" id="features" aria-labelledby="features-title">
-    <div class="wrap">
-      <div data-reveal>
-        <p class="eyebrow"><span>[02]</span>Features</p>
-        <h2 id="features-title">Everything happening in your projects, <em>in plain sight.</em></h2>
-        <p class="section-lede">The organization of an agent GUI, without leaving the terminal.</p>
-      </div>
-
-      <div class="bento">
-        <article class="card wide" data-reveal data-card>
-          <div class="card-text">
-            <p class="card-tag">Agents</p>
-            <h3>Know what every agent is doing</h3>
-            <p>Vibra detects the agents running in its terminals and shows whether they’re working, waiting on you or asking for permission. If it happens in a pane you’re not looking at, you get a notification.</p>
-          </div>
-          <div class="card-viz" data-viz="agents" aria-hidden="true">
-            <div class="mini mini-agents">
-              <div class="m-card" data-state="working">
-                <span class="m-stack"><span class="m-tile tile-claude"><svg><use href="#m-claude"/></svg></span><i class="m-sdot"></i></span>
-                <span class="m-card-text">
-                  <span class="m-card-top"><span class="m-card-title">Fix flaky auth test</span><span class="m-ago">1m</span></span>
-                  <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                </span>
-              </div>
-              <div class="m-card is-selected" data-state="working">
-                <span class="m-stack"><span class="m-tile tile-codex"><svg><use href="#m-codex"/></svg></span><i class="m-sdot"></i></span>
-                <span class="m-card-text">
-                  <span class="m-card-top"><span class="m-card-title">Dark mode toggle</span><span class="m-ago">&lt;1m</span></span>
-                  <span class="m-card-meta"><span class="m-state">Working</span><span>·</span><span class="m-cspace">Vibra</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                </span>
-              </div>
-              <div class="m-card" data-state="waiting">
-                <span class="m-stack"><span class="m-tile tile-gemini"><svg><use href="#m-gemini"/></svg></span><i class="m-sdot"></i></span>
-                <span class="m-card-text">
-                  <span class="m-card-top"><span class="m-card-title">Explain this diff</span><span class="m-ago">4m</span></span>
-                  <span class="m-card-meta"><span class="m-state">Waiting</span><span>·</span><span class="m-cspace">web</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">redesign</span></span>
-                </span>
-              </div>
-              <div class="m-card" data-state="idle">
-                <span class="m-stack"><span class="m-tile tile-grok"><svg><use href="#m-grok"/></svg></span><i class="m-sdot"></i></span>
-                <span class="m-card-text">
-                  <span class="m-card-top"><span class="m-card-title">Release checklist</span><span class="m-ago">1h</span></span>
-                  <span class="m-card-meta"><span class="m-state">Idle</span><span>·</span><span class="m-cspace">design</span><svg><use href="#i-git-branch"/></svg><span class="m-cbranch">main</span></span>
-                </span>
-              </div>
-            </div>
-            <div class="toast" data-toast>
-              <span class="toast-icon"><svg viewBox="80 140 352 255"><use href="#vibra" x="80" y="140" width="352" height="255"/></svg></span>
-              <div><b data-toast-title>Codex needs permission</b><span data-toast-body>Vibra · Dark mode toggle</span></div>
-            </div>
-          </div>
-        </article>
-
-        <article class="card" data-reveal data-card style="--delay:.08s">
-          <div class="card-viz" aria-hidden="true">
-            <pre class="ascii-panes" data-panes></pre>
-            <span class="viz-key" data-panes-key>⌘T</span>
-          </div>
-          <p class="card-tag">Panes</p>
-          <h3>Split without thinking</h3>
-          <p>Splits in four directions, tabs you drag to split, and panes that turn back into tabs without restarting their process.</p>
-        </article>
-
-        <article class="card" data-reveal data-card>
-          <div class="card-viz" aria-hidden="true">
-            <div class="mini" data-review>
-              <div class="review-row is-selected"><svg class="pr"><use href="#i-git-pull-request"/></svg><span class="name">Fix token refresh race</span><span class="num">#128</span><svg class="ok"><use href="#i-check"/></svg></div>
-              <div class="review-row"><svg class="pr"><use href="#i-git-pull-request"/></svg><span class="name">Dark mode toggle</span><span class="num">#131</span><i class="m-dot" style="--dot:var(--m-warning)"></i></div>
-              <div class="review-row"><svg class="pr"><use href="#i-git-pull-request"/></svg><span class="name">Agent cards in the sidebar</span><span class="num">#126</span><svg class="ok"><use href="#i-check"/></svg></div>
-              <div class="review-row"><svg class="issue"><use href="#i-issue-open"/></svg><span class="name">Crash on empty workspace</span><span class="num">#119</span></div>
-              <div class="send"><svg><use href="#i-send"/></svg>Send to agent<span class="agents"><svg><use href="#m-claude"/></svg><svg><use href="#m-codex"/></svg><svg><use href="#m-gemini"/></svg></span></div>
-            </div>
-          </div>
-          <p class="card-tag">Repository</p>
-          <h3>History, PRs and issues, with context</h3>
-          <p>The commit graph of every branch, and GitHub pull requests labeled with what they wait for. Read the diff and the checks, then hand the task to your agent with all its context.</p>
-        </article>
-
-        <article class="card" data-reveal data-card style="--delay:.08s">
-          <div class="card-viz" aria-hidden="true">
-            <div class="mini mini-diff">
-              <div class="m-scopes"><span class="is-on">Last turn</span><span>Local</span><span>Branch</span></div>
-              <div class="d-card">
-                <div class="d-head"><svg><use href="#i-chevron-down"/></svg><span class="m-ficon">Rs</span><span class="d-path"><span>src/auth/</span>token.rs</span><span class="d-counts"><span class="m-add">+29</span><span class="m-del">−9</span></span><span class="d-stat"><i class="a"></i><i class="a"></i><i class="a"></i><i class="a"></i><i class="d"></i></span></div>
-                <div class="dl"><span>41</span><span></span><span>  <span class="s-kw">pub fn</span> <span class="s-fn">is_fresh</span>(&amp;self) -&gt; <span class="s-ty">bool</span> {</span></div>
-                <div class="dl del"><span>42</span><span>−</span><span>    <span class="s-kw">let</span> now = <mark><span class="s-ty">Instant</span>::<span class="s-fn">now</span>()</mark>;</span></div>
-                <div class="dl add"><span>42</span><span>+</span><span>    <span class="s-kw">let</span> now = <mark>self.clock.<span class="s-fn">now</span>()</mark>;</span></div>
-                <div class="dl"><span>43</span><span></span><span>    now + <span class="s-ty">LEEWAY</span> &lt; self.expires_at</span></div>
-                <div class="dl add"><span>44</span><span>+</span><span>    <span class="s-cm">// the test advances this clock</span></span></div>
-              </div>
-            </div>
-          </div>
-          <p class="card-tag">Changes</p>
-          <h3>Review each turn</h3>
-          <p>Compare the last turn, all local changes or two branches. Open a commit or pull request directly from the graph and review the patch.</p>
-        </article>
-
-        <article class="card" data-reveal data-card style="--delay:.16s">
-          <div class="card-viz" aria-hidden="true">
-            <div class="chat-demo">
-              <div class="chat-demo-prompt">Find out why customers get two receipts.</div>
-              <div class="chat-demo-agent"><span class="m-tile tile-codex"><svg><use href="#m-codex"/></svg></span> Codex</div>
-              <div>The retry runs before the first request finishes. Both send the same receipt.</div>
-              <div class="chat-demo-composer">Add a test for simultaneous requests.</div>
-            </div>
-          </div>
-          <p class="card-tag">Chat</p>
-          <h3>Chat or terminal, in the same space</h3>
-          <p>Ask Codex, Claude or Gemini about your project in a chat, or run a CLI in a terminal. Split the two to follow along as you work.</p>
-        </article>
-
-        <article class="card half" data-reveal data-card>
-          <div class="card-viz" aria-hidden="true">
-            <dl class="keys" data-keys>
-              <div><dt><span class="cap">⌘</span><span class="cap">N</span></dt><dd>New space</dd></div>
-              <div><dt><span class="cap">⌘</span><span class="cap">T</span></dt><dd>New terminal</dd></div>
-              <div><dt><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">T</span></dt><dd>New chat</dd></div>
-              <div><dt><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">P</span></dt><dd>Commands</dd></div>
-              <div><dt><span class="cap">⌘</span><span class="cap">P</span></dt><dd>Open file</dd></div>
-              <div><dt><span class="cap">⌥</span><span class="cap">1–9</span></dt><dd>Switch space</dd></div>
-              <div><dt><span class="cap">⇧</span><span class="cap">⌘</span><span class="cap">↵</span></dt><dd>Zoom the pane</dd></div>
-            </dl>
-          </div>
-          <p class="card-tag">Keyboard</p>
-          <h3>One shortcut away</h3>
-          <p>New spaces and tabs, the command palette, quick open and space switching, all without touching the mouse.</p>
-        </article>
-
-        <article class="card half" data-reveal data-card style="--delay:.08s">
-          <div class="card-viz" aria-hidden="true">
-            <div>
-              <div class="palette">
-                <i style="--c:#1d1f21"></i><i style="--c:#dd6b6b"></i><i style="--c:#58b87a"></i><i style="--c:#d7ad61"></i><i style="--c:#528bff"></i><i style="--c:#c084fc"></i><i style="--c:#22d3ee"></i><i style="--c:#e6e6e6"></i>
-                <i style="--c:#4b4f55"></i><i style="--c:#f08a8a"></i><i style="--c:#7fd49b"></i><i style="--c:#ecc684"></i><i style="--c:#7aa7ff"></i><i style="--c:#d4a5fd"></i><i style="--c:#67e8f9"></i><i style="--c:#ffffff"></i>
-              </div>
-              <ul class="chips">
-                <li>truecolor</li><li>Kitty keyboard</li><li>SGR mouse</li><li>OSC 8</li><li>OSC 52</li><li>IME</li><li>⌘V screenshots</li>
-              </ul>
-            </div>
-          </div>
-          <p class="card-tag">Terminal</p>
-          <h3>A real terminal</h3>
-          <p>libghostty-vt emulation and Metal rendering: truecolor, Kitty keyboard, SGR mouse, OSC 8 links, IME, and ⌘V that pastes screenshots into your agent.</p>
-        </article>
-      </div>
-    </div>
-  </section>
-
   <section class="section" id="changelog" aria-labelledby="changes-title">
     <div class="wrap">
-      <div class="changes-head" data-reveal>
+      <div class="changes-head">
         <div>
-          <p class="eyebrow"><span>[03]</span>Changelog</p>
-          <h2 id="changes-title">What’s <em>new.</em></h2>
-          <p class="section-lede">Vibra updates itself with Sparkle. These are the latest releases, straight from the repository’s changelog.</p>
+          <h2 id="changes-title">What’s new</h2>
+          <p class="section-lede">Press ⌘U in Vibra to check for updates.</p>
         </div>
       </div>
       <div class="log" data-log aria-live="polite">
@@ -480,23 +388,43 @@
     </div>
   </section>
 
-  <section class="cta" aria-labelledby="cta-title">
-    <div class="wrap">
-      <div class="cta-panel" data-reveal>
-        <canvas class="field" id="cta-field" aria-hidden="true"></canvas>
-        <div class="cta-copy">
-          <h2 id="cta-title">Your next session starts here.</h2>
-          <p class="section-lede">Download Vibra, open a folder and launch your agent. Everything else stays in view.</p>
-          <div class="cta-actions">
-            <a class="button button-large" id="cta-download" data-download href="https://github.com/rubenrca/Vibra/releases/latest">
-              <span data-download-label>Download for macOS</span>
-              <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v8M4.5 7 8 10.5 11.5 7M3 13.5h10"/></svg>
-            </a>
-            <a class="link-arrow" href="https://github.com/rubenrca/Vibra">Build it from source →</a>
-          </div>
-          <span class="meta" data-meta>Universal · macOS 14+ · Signed &amp; notarized</span>
-        </div>
+  <section class="section" id="faq" aria-labelledby="faq-title">
+    <div class="wrap faq">
+      <h2 id="faq-title">Questions</h2>
+      <div>
+        <details>
+          <summary>Is Vibra free?</summary>
+          <p>Yes. Vibra is open source under the <a href="https://github.com/rubenrca/Vibra/blob/main/LICENSE">MIT license</a>. You use your own accounts and plans for coding agents.</p>
+        </details>
+        <details>
+          <summary>Which Macs can run Vibra?</summary>
+          <p>The universal download runs on Apple silicon and Intel Macs with macOS 14 or later. Vibra is written in Rust with GPUI and uses Metal for rendering.</p>
+        </details>
+        <details>
+          <summary>How do I connect an agent?</summary>
+          <p>Install and sign in to the Claude Code, Codex or Gemini CLI. Press ⇧⌘T for a native chat or ⌘T to run a CLI in your usual shell.</p>
+        </details>
+        <details>
+          <summary>Can I use Vibra without an agent?</summary>
+          <p>Yes. Open a project folder, split terminals and review local Git changes. To browse GitHub issues and pull requests, sign in with the GitHub CLI.</p>
+        </details>
+        <details>
+          <summary>What happens when I reopen Vibra?</summary>
+          <p>Vibra restores your tabs and pane layout. Save work in running processes before quitting.</p>
+        </details>
       </div>
+    </div>
+  </section>
+
+  <section class="closing" aria-labelledby="cta-title">
+    <canvas class="wave" aria-hidden="true"></canvas>
+    <div class="wrap">
+      <h2 id="cta-title">Get Vibra.</h2>
+      <div class="actions">
+        <a class="button" data-download href="https://github.com/rubenrca/Vibra/releases/latest"><svg class="icon download" aria-hidden="true"><use href="#i-download"/></svg> Download for macOS</a>
+        <a class="secondary" href="https://github.com/rubenrca/Vibra/releases">All releases <svg class="icon chevron-right" aria-hidden="true"><use href="#i-chevron-right"/></svg></a>
+      </div>
+      <p data-meta>Universal · macOS 14+ · Signed &amp; notarized</p>
     </div>
   </section>
 </main>
@@ -504,7 +432,7 @@
 <footer class="site-footer">
   <div class="wrap footer-inner">
     <div class="footer-brand">
-      <svg class="mark" viewBox="80 140 352 255" aria-hidden="true"><use href="#vibra" x="80" y="140" width="352" height="255"/></svg>
+      <svg class="mark" viewBox="242 264 788 726" aria-hidden="true"><use href="#vibra"/></svg>
       <span>MIT · Rust + GPUI</span>
     </div>
     <nav class="footer-links" aria-label="Links">
