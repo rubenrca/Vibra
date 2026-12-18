@@ -1,5 +1,5 @@
 //! An empty space offers a chat or a terminal over a quiet field of
-//! twinkling tiles where a faint snake plays by itself. Clicking the field
+//! twinkling dots where a faint snake plays by itself. Clicking the field
 //! opens it over the whole card and the faint snake becomes the player's;
 //! leaving closes it again and hands the snake back. The resting field runs
 //! on a slow tick and a game asks for a frame only on each step, both only
@@ -210,6 +210,7 @@ impl WorkspaceView {
                 .map_or("", |project| project.name.as_str()),
         );
         let ink = colors().foreground;
+        let accent = colors().accent;
         let stage = self.arcade_stage;
         let phase = self.snake.phase();
         let idle = matches!(phase, SnakePhase::Title | SnakePhase::Over);
@@ -230,6 +231,7 @@ impl WorkspaceView {
                         let scene = Scene {
                             attract: &attract,
                             hovered,
+                            accent,
                             seed,
                             time: field_clock(),
                             stage,
@@ -240,6 +242,20 @@ impl WorkspaceView {
                 .absolute()
                 .inset_0(),
             )
+            .when(hovered && phase == SnakePhase::Title, |field| {
+                field.child(
+                    div()
+                        .absolute()
+                        .top(gpui::relative(0.26))
+                        .w_full()
+                        .flex()
+                        .justify_center()
+                        .text_size(px(12.0))
+                        .text_color(ink)
+                        .opacity(0.55 * (1.0 - stage))
+                        .child("Click to play Snake"),
+                )
+            })
             // A game takes the whole card. At rest the session picker
             // sits where the field fades out, and it fades with the field.
             .when(stage < 0.999, |field| {

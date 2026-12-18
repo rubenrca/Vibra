@@ -1,4 +1,4 @@
-//! A quiet field of tiles behind an empty space, a few of them twinkling and
+//! A quiet field of dots behind an empty space, a few of them twinkling and
 //! a faint snake playing by itself, all fading out toward the middle. It is
 //! Snake's board: click it and the field opens over the whole card while the
 //! faint snake brightens into yours. Everything is drawn in the theme's ink
@@ -18,30 +18,30 @@ use self::snake::{MIN_COLUMNS, MIN_ROWS, Snake, SnakePhase};
 
 /// A field cell: a tile and the gap around it.
 pub const CELL: f32 = 14.0;
-const TILE_GAP: f32 = 3.0;
+
 /// Past this the board stops growing, so a huge window stays playable.
 const MAX_COLUMNS: i32 = 120;
 const MAX_ROWS: i32 = 90;
 /// Share of the resting field's tiles that are lit, in percent.
-const LIT_PERCENT: u32 = 7;
+const LIT_PERCENT: u32 = 5;
 /// Strengths of the resting field's lit tiles.
-const LIT_LEVELS: [f32; 3] = [0.10, 0.18, 0.28];
+const LIT_LEVELS: [f32; 3] = [0.08, 0.13, 0.18];
 /// Strength of every unlit tile.
-const TILE_ALPHA: f32 = 0.035;
+const DOT_ALPHA: f32 = 0.095;
 /// How sharply the resting field fades, and the share of its height it
 /// reaches before it is gone.
 const FADE_POWER: f32 = 1.4;
 const FADE_REACH: f32 = 0.62;
 /// A snake's strength at its head and at its tail, and its food's: faint
 /// while it plays by itself, full in a game.
-const ATTRACT_HEAD: f32 = 0.42;
-const ATTRACT_TAIL: f32 = 0.1;
+const ATTRACT_HEAD: f32 = 0.36;
+const ATTRACT_TAIL: f32 = 0.08;
 const ATTRACT_FOOD: f32 = 0.32;
 const GAME_HEAD: f32 = 0.95;
 const GAME_TAIL: f32 = 0.4;
 const GAME_FOOD: f32 = 0.9;
 /// The twinkle's strength behind a game, against its strength at rest.
-const GAME_TWINKLE: f32 = 0.4;
+const GAME_TWINKLE: f32 = 0.18;
 /// Pixel size of the field's words, in points.
 const TEXT_SCALE: f32 = 2.0;
 
@@ -90,6 +90,7 @@ pub struct Scene<'a> {
     /// The snake that plays by itself at rest.
     pub attract: &'a Attract,
     pub hovered: bool,
+    pub accent: Rgba,
     pub seed: u32,
     /// Drives the twinkle.
     pub time: f32,
@@ -111,7 +112,7 @@ pub fn paint_field(
     ink: Rgba,
     window: &mut Window,
 ) {
-    let field = Field::new(bounds, ink);
+    let field = Field::new(bounds, ink, scene.accent, scene.stage.clamp(0.0, 1.0));
     if field.columns <= 0 || field.rows <= 0 {
         return;
     }
@@ -120,33 +121,41 @@ pub fn paint_field(
         hovered,
         seed,
         time,
-        stage,
+        ..
     } = scene;
-    let stage = stage.clamp(0.0, 1.0);
+    let stage = field.stage;
     let rest = 1.0 - stage;
-    // Pointing at the resting field lifts it a little, the only hint it has.
+    // Only the snake responds to hover, keeping the background steady.
     let lift = if hovered && game.phase() == SnakePhase::Title {
-        1.0 + 0.5 * rest
+        1.0 + 0.25 * rest
     } else {
         1.0
     };
     // At rest the field fades out past the middle; it opens to the whole card.
     let fade = |row: i32| mix(field.fade(row), 1.0, stage);
-    for row in 0..field.rows {
-        for column in 0..field.columns {
-            field.tile(column, row, TILE_ALPHA * lift * fade(row), window);
-        }
-    }
-    // The twinkle stays behind a game, quieter, so both look like one place.
     let twinkle_strength = mix(1.0, GAME_TWINKLE, stage);
     for row in 0..field.rows {
+        let visibility = fade(row);
+        if visibility <= 0.0 {
+            break;
+        }
         for column in 0..field.columns {
             let hash = cell_hash(column, row, seed);
-            if hash % 100 < LIT_PERCENT {
+            let shimmer = if hash % 100 < LIT_PERCENT {
                 let level = LIT_LEVELS[(hash / 100) as usize % LIT_LEVELS.len()];
-                let alpha = level * twinkle(hash, time) * twinkle_strength * lift * fade(row);
-                field.tile(column, row, alpha, window);
-            }
+                level * twinkle(hash, time) * twinkle_strength
+            } else {
+                0.0
+            };
+            let side = 2.0 + 10.0 * shimmer;
+            let alpha = (DOT_ALPHA + shimmer) * visibility;
+            field.mark(
+                (column, row),
+                side,
+                side / 2.0,
+                Rgba { a: alpha, ..ink },
+                window,
+            );
         }
     }
     if game.phase() == SnakePhase::Title {
@@ -163,9 +172,6 @@ pub fn paint_field(
             &fade,
             window,
         );
-        if hovered {
-            field.words("CLICK TO PLAY", field.height * 0.26, 0.45 * rest, window);
-        }
         return;
     }
     let dim = match game.phase() {
@@ -260,10 +266,12 @@ struct Field {
     rows: i32,
     left: f32,
     ink: Rgba,
+    accent: Rgba,
+    stage: f32,
 }
 
 impl Field {
-    fn new(bounds: Bounds<Pixels>, ink: Rgba) -> Self {
+    fn new(bounds: Bounds<Pixels>, ink: Rgba, accent: Rgba, stage: f32) -> Self {
         let width = f32::from(bounds.size.width);
         let height = f32::from(bounds.size.height);
         let (columns, rows) = field_grid(width, height);
@@ -275,6 +283,8 @@ impl Field {
             rows,
             left: (width - columns as f32 * CELL) / 2.0,
             ink,
+            accent,
+            stage,
         }
     }
 
@@ -292,23 +302,21 @@ impl Field {
         )
     }
 
-    fn tile(&self, column: i32, row: i32, alpha: f32, window: &mut Window) {
-        if alpha <= 0.005 {
+    fn mark(
+        &self,
+        (column, row): (i32, i32),
+        side: f32,
+        radius: f32,
+        color: Rgba,
+        window: &mut Window,
+    ) {
+        if color.a <= 0.005 {
             return;
         }
-        let side = CELL - TILE_GAP;
-        let x = self.left + column as f32 * CELL + TILE_GAP / 2.0;
-        let y = row as f32 * CELL + TILE_GAP / 2.0;
-        window.paint_quad(
-            fill(
-                self.rect(x, y, side, side),
-                Rgba {
-                    a: alpha,
-                    ..self.ink
-                },
-            )
-            .corner_radii(px(1.5)),
-        );
+        let inset = (CELL - side) / 2.0;
+        let x = self.left + column as f32 * CELL + inset;
+        let y = row as f32 * CELL + inset;
+        window.paint_quad(fill(self.rect(x, y, side, side), color).corner_radii(px(radius)));
     }
 
     /// A snake from head to tail, fading along its length, and its food.
@@ -321,16 +329,42 @@ impl Field {
         fade: &dyn Fn(i32) -> f32,
         window: &mut Window,
     ) {
-        let length = body.clone().count().max(1) as f32;
+        let last = body.clone().count().saturating_sub(1).max(1) as f32;
         for (index, (column, row)) in body.enumerate() {
-            let along = index as f32 / length;
+            let along = index as f32 / last;
             let alpha = mix(brightness.head, brightness.tail, along);
             let (column, row) = (offset_column + column, offset_row + row);
-            self.tile(column, row, alpha * fade(row), window);
+            let side = mix(8.0, 11.0, self.stage) - along * mix(3.0, 1.0, self.stage);
+            let color = Rgba {
+                a: alpha * fade(row),
+                ..self.ink
+            };
+            self.mark((column, row), side, side * 0.35, color, window);
         }
         if let Some((column, row)) = food {
             let (column, row) = (offset_column + column, offset_row + row);
-            self.tile(column, row, brightness.food * fade(row), window);
+            let alpha = brightness.food * fade(row);
+            let side = mix(6.0, 8.0, self.stage);
+            self.mark(
+                (column, row),
+                CELL,
+                CELL / 2.0,
+                Rgba {
+                    a: alpha * 0.18,
+                    ..self.accent
+                },
+                window,
+            );
+            self.mark(
+                (column, row),
+                side,
+                side / 2.0,
+                Rgba {
+                    a: alpha,
+                    ..self.accent
+                },
+                window,
+            );
         }
     }
 
