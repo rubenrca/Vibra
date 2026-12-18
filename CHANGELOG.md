@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.58 — 2026-12-18
+
+- Spot the program running in each terminal by its icon. New terminals keep the classic prompt icon until you run a program.
+- Tell Agents and Spaces apart with refreshed icons and tiles.
+- Enjoy a new background in empty Spaces and updated visuals in Snake.
+
 ## 0.3.57 — 2026-12-17
 
 - Look for the new handwritten V on a black background in the Dock and Finder.
