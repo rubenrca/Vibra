@@ -3,18 +3,19 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.57</title>
-            <pubDate>Thu, 17 Dec 2026 20:01:59 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.57</link>
-            <sparkle:version>391</sparkle:version>
-            <sparkle:shortVersionString>0.3.57</sparkle:shortVersionString>
+            <title>0.3.58</title>
+            <pubDate>Fri, 18 Dec 2026 10:17:16 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.58</link>
+            <sparkle:version>396</sparkle:version>
+            <sparkle:shortVersionString>0.3.58</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Look for the new handwritten V on a black background in the Dock and Finder.</li>
-  <li>Explore chat, terminals, and code review in the interactive workspace demo at tryvibra.dev.</li>
+  <li>Spot the program running in each terminal by its icon. New terminals keep the classic prompt icon until you run a program.</li>
+  <li>Tell Agents and Spaces apart with refreshed icons and tiles.</li>
+  <li>Enjoy a new background in empty Spaces and updated visuals in Snake.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.57/Vibra-0.3.57.dmg" length="18096258" type="application/octet-stream" sparkle:edSignature="5MmjLZUvmBgbleRRNipl3Nc4UQ5Cjj9bESga/taPNYHZWkTXarwV+hClc3u+O7tNON0c4bKn+mqG/dErrirvCA=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.58/Vibra-0.3.58.dmg" length="18113205" type="application/octet-stream" sparkle:edSignature="iTL21EhPeOSznJ2tbrA82aqPg0MmUJ8v6pjSI6YdWuc3ZUrci9q8+Hee2jzYgWdg884eBe/s6R3IqW/PeWtlCg=="/>
         </item>
     </channel>
 </rss>
