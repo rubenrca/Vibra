@@ -10,6 +10,7 @@ use crate::ports::files::FileEntry;
 pub(super) struct PaneIdentity {
     pub(super) title: String,
     pub(super) detail: Option<String>,
+    pub(super) tile: crate::ui::tiles::Tile,
     pub(super) agent_kind: Option<String>,
     pub(super) agent_state: Option<AgentRuntimeState>,
     pub(super) agent_attention: Option<AgentAttention>,

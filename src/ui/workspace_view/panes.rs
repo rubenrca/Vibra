@@ -13,10 +13,11 @@ use crate::domain::workspace::{
     PaneBranch, PaneFocusDirection, PaneLayoutSnapshot, PaneResizeDirection, PaneSplitDirection,
     WorkspaceSplitAxis, WorkspaceTabId,
 };
-use crate::ui::agent_marks::{agent_tile, agent_tile_stack, agent_tile_stack_shuffle};
+use crate::ui::agent_marks::{agent_tile_stack, agent_tile_stack_shuffle};
 use crate::ui::tab_style::{self, lifted_tab};
 use crate::ui::terminal::TerminalDragPreview;
 use crate::ui::theme::{self, MONO_FONT, colors, frame, frame_hover, lift, mix, surface_tint};
+use crate::ui::tiles::Tile;
 use crate::{EqualizePanes, TogglePaneZoom};
 
 use super::explorer::ExplorerPath;
@@ -30,7 +31,7 @@ pub(super) const TAB_MAX_WIDTH: f32 = 240.0;
 pub(super) const TAB_RADIUS: f32 = tab_style::TAB_RADIUS;
 pub(super) const TAB_TEXT_SIZE: f32 = 13.0;
 /// The leading tile sits as far from the tab's top, bottom, and left edge.
-pub(super) const TAB_TILE_SIZE: f32 = 18.0;
+pub(super) const TAB_TILE_SIZE: f32 = 20.0;
 pub(super) const TAB_TILE_INSET: f32 = (TAB_HEIGHT - TAB_TILE_SIZE) / 2.0;
 pub(super) const TAB_GAP: f32 = 2.0;
 /// Terminal and docked review titles share a baseline and divider.
@@ -307,7 +308,7 @@ impl PaneFocus {
 /// panes takes focus.
 pub(super) struct TabFront {
     session_id: Uuid,
-    stack: Vec<(Uuid, Option<String>)>,
+    stack: Vec<(Uuid, Tile)>,
     title: String,
     motion: Option<TabFrontMotion>,
 }
@@ -316,7 +317,7 @@ pub(super) struct TabFront {
 pub(super) struct TabFrontMotion {
     /// Gives each change an animation of its own.
     pub(super) id: u64,
-    pub(super) from_stack: Vec<(Uuid, Option<String>)>,
+    pub(super) from_stack: Vec<(Uuid, Tile)>,
     pub(super) from_title: String,
     /// 1.0 when focus moved to a later pane, so the title rolls up; −1.0 rolls down.
     pub(super) direction: f32,
@@ -368,7 +369,7 @@ impl super::WorkspaceView {
         &self,
         tab_id: Uuid,
         session_id: Uuid,
-        stack: &[(Uuid, Option<String>)],
+        stack: &[(Uuid, Tile)],
         title: &str,
         order: &[Uuid],
     ) -> Option<TabFrontMotion> {
@@ -512,22 +513,19 @@ impl super::WorkspaceView {
                     .or_else(|| tab.sessions.first());
                 let identity = session.map(|session| self.pane_identity(session, index, cx));
                 let session_id = session.map(|session| session.id);
-                // The focused pane's agent leads; the tab's other panes stack behind it.
-                let pane_stack: Vec<(Uuid, Option<String>)> = session_id
+                // The focused pane's tile leads; the tab's other panes stack behind it.
+                let pane_stack: Vec<(Uuid, Tile)> = session_id
                     .zip(identity.as_ref())
-                    .map(|(id, identity)| (id, identity.agent_kind.clone()))
+                    .map(|(id, identity)| (id, identity.tile))
                     .into_iter()
                     .chain(
                         tab.sessions
                             .iter()
                             .filter(|other| Some(other.id) != session_id)
-                            .map(|other| {
-                                (other.id, self.pane_identity(other, index, cx).agent_kind)
-                            }),
+                            .map(|other| (other.id, self.pane_identity(other, index, cx).tile)),
                     )
                     .collect();
-                let pane_kinds: Vec<Option<String>> =
-                    pane_stack.iter().map(|(_, kind)| kind.clone()).collect();
+                let pane_tiles: Vec<Tile> = pane_stack.iter().map(|(_, tile)| *tile).collect();
                 let agent_state = identity.as_ref().and_then(|identity| identity.agent_state);
                 let agent_attention = identity
                     .as_ref()
@@ -558,11 +556,11 @@ impl super::WorkspaceView {
                 };
                 let ghost = {
                     let title = title.clone();
-                    let pane_kinds = pane_kinds.clone();
+                    let pane_tiles = pane_tiles.clone();
                     DragGhost::new(TAB_RADIUS, lift(frame(), 1.0), move || {
                         tab_drag_ghost(
                             agent_tile_stack(
-                                &pane_kinds,
+                                &pane_tiles,
                                 agent_state,
                                 agent_attention,
                                 lift(frame(), 1.0),
@@ -635,7 +633,7 @@ impl super::WorkspaceView {
                         let Some(motion) = motion else {
                             return tab
                                 .child(agent_tile_stack(
-                                    &pane_kinds,
+                                    &pane_tiles,
                                     agent_state,
                                     agent_attention,
                                     ring,
@@ -815,7 +813,7 @@ impl super::WorkspaceView {
                         drag,
                         identity
                             .as_ref()
-                            .and_then(|identity| identity.agent_kind.as_deref()),
+                            .map_or(Tile::TERMINAL, |identity| identity.tile),
                         pane_count > 1,
                         cx,
                     )
@@ -1134,7 +1132,7 @@ impl super::WorkspaceView {
     fn pane_header(
         &self,
         drag: PaneDrag,
-        kind: Option<&str>,
+        tile: Tile,
         can_zoom: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -1166,7 +1164,7 @@ impl super::WorkspaceView {
             .flex()
             .items_center()
             .gap(px(8.0))
-            .child(agent_tile(kind, TAB_TILE_SIZE))
+            .child(tile.render(TAB_TILE_SIZE))
             .child(pane_title(space, drag.title.clone(), active))
             .map(|grip| {
                 grip.cursor_move()

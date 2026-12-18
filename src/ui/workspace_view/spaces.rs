@@ -21,19 +21,17 @@ use crate::domain::agents::{AgentAttention, AgentRuntimeState};
 use crate::infrastructure::settings::MIN_AGENTS_PANEL_HEIGHT;
 use crate::ports::files::FileSystemPort;
 use crate::ui::agent_marks::{agent_status_color, agent_tile_stack};
-use crate::ui::space_marks::{SpaceActivity, ripple_tile};
+use crate::ui::space_marks::{SpaceActivity, space_tile};
 use crate::ui::theme::{colors, frame, frame_hover, frame_selected, lift};
 
-use super::chrome::{SIDEBAR_ROW_INSET, sidebar_row_width, yield_to_space_name};
-use super::{
-    ContextMenuKind, PaneIdentity, SIDEBAR_CONTROL_SIZE, WorkspaceSection, WorkspaceView,
-    sidebar_tooltip,
+use super::chrome::{
+    SIDEBAR_CONTROL_SIZE, SIDEBAR_ROW_INSET, sidebar_row_width, yield_to_space_name,
 };
+use super::{ContextMenuKind, PaneIdentity, WorkspaceSection, WorkspaceView, sidebar_tooltip};
 
 /// Time-in-state labels count minutes, so this is often enough to keep them true.
 const AGENT_CLOCK_TICK: Duration = Duration::from_secs(30);
-/// Moving ripples redraw about 20 times a second: smooth for rings that
-/// travel a few points a second, and far cheaper than every display frame.
+/// Redraw the activity pulse at 20 Hz while Activity is visible.
 const RIPPLE_TICK: Duration = Duration::from_millis(50);
 /// An agent card and the gap below it.
 const AGENT_CARD_PITCH: f32 = 50.0;
@@ -64,12 +62,9 @@ pub(super) fn locate_space(
     Some((root, name))
 }
 
-/// The space's mark: rings from a drop, placed and colored by its name, so a
-/// repository keeps its mark in every space that visits it. The rings move
-/// while its agents work. It is the size of the tabs' tiles, inset as far
-/// from the row's top and bottom as from its left edge.
+/// Leave eight points above and below the mark in a 34-point sidebar row.
 pub(super) fn space_avatar(name: &str, activity: SpaceActivity) -> Div {
-    ripple_tile(name, activity, SIDEBAR_CONTROL_SIZE)
+    space_tile(name, activity, SIDEBAR_CONTROL_SIZE)
 }
 
 /// What an agent needs, which orders the Agents list: most urgent first.
@@ -359,7 +354,7 @@ impl WorkspaceView {
             })
             .child(super::measure_bounds(card_bounds))
             .child(agent_tile_stack(
-                std::slice::from_ref(&identity.agent_kind),
+                std::slice::from_ref(&identity.tile),
                 state,
                 attention,
                 if selected {

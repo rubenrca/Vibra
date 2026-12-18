@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 20 20">
+  <defs><linearGradient id="spark" x1="0" y1="0" x2=".8" y2=".8"><stop stop-color="#ee716e"/><stop offset=".35" stop-color="#a45fce"/><stop offset=".66" stop-color="#4a7deb"/><stop offset="1" stop-color="#31a2d8"/></linearGradient></defs>
+  <path fill="url(#spark)" d="M10 0Q11 9 20 10 11 11 10 20 9 11 0 10 9 9 10 0"/>
+</svg>

@@ -1,12 +1,13 @@
 use std::borrow::Cow;
 
 use gpui::{
-    AnyElement, AssetSource, IntoElement, ParentElement, Rgba, SharedString, Styled, div, img,
-    prelude::*, px, svg,
+    AnyElement, AssetSource, IntoElement, ParentElement, Rgba, SharedString, Styled, div,
+    prelude::*, px,
 };
 
 use crate::infrastructure::automation::{AgentAttention, AgentRuntimeState};
-use crate::ui::theme::{colors, frame, lift, mix};
+use crate::ui::theme::colors;
+use crate::ui::tiles::{Tile, tile_width};
 
 macro_rules! bundled_assets {
     ($(($key:literal, $rel:literal)),+ $(,)?) => {
@@ -41,6 +42,46 @@ macro_rules! bundled_assets {
 pub struct VibraAssets;
 
 bundled_assets! {
+    ("space-marks/drift.svg", "SpaceMarks/drift.svg"),
+    ("space-marks/fan.svg", "SpaceMarks/fan.svg"),
+    ("space-marks/fold.svg", "SpaceMarks/fold.svg"),
+    ("space-marks/halo.svg", "SpaceMarks/halo.svg"),
+    ("space-marks/lens.svg", "SpaceMarks/lens.svg"),
+    ("space-marks/pleat.svg", "SpaceMarks/pleat.svg"),
+    ("space-marks/silk.svg", "SpaceMarks/silk.svg"),
+    ("space-marks/split.svg", "SpaceMarks/split.svg"),
+    ("space-marks/sweep.svg", "SpaceMarks/sweep.svg"),
+    ("space-marks/veil.svg", "SpaceMarks/veil.svg"),
+    ("tile-marks/amp.svg", "TileMarks/amp.svg"),
+    ("tile-marks/bash.svg", "TileMarks/bash.svg"),
+    ("tile-marks/btop.svg", "TileMarks/btop.svg"),
+    ("tile-marks/bun.svg", "TileMarks/bun.svg"),
+    ("tile-marks/changes.svg", "TileMarks/changes.svg"),
+    ("tile-marks/cluster.svg", "TileMarks/cluster.svg"),
+    ("tile-marks/containers.svg", "TileMarks/containers.svg"),
+    ("tile-marks/cursor.svg", "TileMarks/cursor.svg"),
+    ("tile-marks/database.svg", "TileMarks/database.svg"),
+    ("tile-marks/editor.svg", "TileMarks/editor.svg"),
+    ("tile-marks/fish.svg", "TileMarks/fish.svg"),
+    ("tile-marks/gemini.svg", "TileMarks/gemini.svg"),
+    ("tile-marks/git.svg", "TileMarks/git.svg"),
+    ("tile-marks/goose.svg", "TileMarks/goose.svg"),
+    ("tile-marks/htop.svg", "TileMarks/htop.svg"),
+    ("tile-marks/k9s.svg", "TileMarks/k9s.svg"),
+    ("tile-marks/monitor.svg", "TileMarks/monitor.svg"),
+    ("tile-marks/nano.svg", "TileMarks/nano.svg"),
+    ("tile-marks/neovim.svg", "TileMarks/neovim.svg"),
+    ("tile-marks/node.svg", "TileMarks/node.svg"),
+    ("tile-marks/opencode.svg", "TileMarks/opencode.svg"),
+    ("tile-marks/pi.svg", "TileMarks/pi.svg"),
+    ("tile-marks/prompt.svg", "TileMarks/prompt.svg"),
+    ("tile-marks/python.svg", "TileMarks/python.svg"),
+    ("tile-marks/rust.svg", "TileMarks/rust.svg"),
+    ("tile-marks/ssh.svg", "TileMarks/ssh.svg"),
+    ("tile-marks/turbo.svg", "TileMarks/turbo.svg"),
+    ("tile-marks/vim.svg", "TileMarks/vim.svg"),
+    ("tile-marks/vite.svg", "TileMarks/vite.svg"),
+    ("tile-marks/zsh.svg", "TileMarks/zsh.svg"),
     ("chrome-icons/copy.svg", "ChromeIcons/copy.svg"),
     ("chrome-icons/coffee.svg", "ChromeIcons/coffee.svg"),
     ("chrome-icons/coffee-steam.svg", "ChromeIcons/coffee-steam.svg"),
@@ -118,33 +159,6 @@ bundled_assets! {
     ("chrome-icons/arrow-up.svg", "ChromeIcons/arrow-up.svg"),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AgentMarkStyle {
-    /// Single-color SVG recolored with the chrome foreground.
-    Template,
-    /// Multicolor asset rendered with original colors.
-    Original,
-}
-
-/// Bundled SVG, render style, and optical scale within the shared icon slot.
-/// Dense silhouettes need less space than thin marks to appear equally sized.
-fn agent_mark(kind: &str) -> Option<(&'static str, AgentMarkStyle, f32)> {
-    match kind {
-        "Aider" => Some(("agent-marks/aider.svg", AgentMarkStyle::Template, 0.86)),
-        "Amp" => Some(("agent-marks/amp.svg", AgentMarkStyle::Template, 0.88)),
-        "Claude" => Some(("agent-marks/claude.svg", AgentMarkStyle::Template, 1.0)),
-        "Codex" => Some(("agent-marks/codex.svg", AgentMarkStyle::Template, 1.0)),
-        "Cursor" => Some(("agent-marks/cursor.svg", AgentMarkStyle::Template, 1.0)),
-        "Gemini" => Some(("agent-marks/gemini.svg", AgentMarkStyle::Template, 1.1)),
-        "Goose" => Some(("agent-marks/goose.svg", AgentMarkStyle::Original, 0.92)),
-        // Template silhouette (no black square background) so it recolors with chrome.
-        "Grok" => Some(("agent-marks/grok.svg", AgentMarkStyle::Template, 1.1)),
-        "OpenCode" => Some(("agent-marks/opencode.svg", AgentMarkStyle::Template, 0.96)),
-        "Pi" => Some(("agent-marks/pi.svg", AgentMarkStyle::Template, 1.1)),
-        _ => None,
-    }
-}
-
 pub fn agent_status_color(
     state: Option<AgentRuntimeState>,
     attention: Option<AgentAttention>,
@@ -160,145 +174,29 @@ pub fn agent_status_color(
     }
 }
 
-// Callers center the artwork in a fixed-size slot, keeping text and status aligned.
-fn brand_mark(kind: Option<&str>, mark_color: Rgba, size: f32) -> AnyElement {
-    match kind.and_then(agent_mark) {
-        Some((path, AgentMarkStyle::Template, scale)) => svg()
-            .path(path)
-            .size(px(size * scale * 0.75))
-            .flex_none()
-            .text_color(mark_color)
-            .into_any_element(),
-        Some((path, AgentMarkStyle::Original, scale)) => img(path)
-            .size(px(size * scale * 0.75))
-            .flex_none()
-            .into_any_element(),
-        None => svg()
-            .path("chrome-icons/terminal.svg")
-            .size(px(size))
-            .flex_none()
-            .text_color(mark_color)
-            .into_any_element(),
-    }
-}
-
-/// Marks whose identity is their color keep it in the chrome.
-fn brand_tint(kind: &str) -> Option<Rgba> {
-    match kind {
-        "Claude" => Some(gpui::rgb(0xd97757)),
-        _ => None,
-    }
-}
-
-fn badge_mark_color(selected: bool) -> Rgba {
-    if selected {
-        colors().foreground
-    } else {
-        colors().muted
-    }
-}
-
-/// Tile colors for marks that read as an app icon on a brand background.
-fn tile_color(kind: &str) -> Option<Rgba> {
-    match kind {
-        "Gemini" => Some(gpui::rgb(0x3d7bf5)),
-        "Codex" | "Cursor" | "Grok" | "OpenCode" => Some(gpui::rgb(0x1c1c1f)),
-        _ => brand_tint(kind),
-    }
-}
-
-/// A tile in `color` with the brand tiles' sheen and rim, holding `mark`.
-/// Spaces use it so their marks sit beside the agents' as the same object.
-pub fn brand_tile(color: Rgba, size: f32, mark: AnyElement) -> gpui::Div {
-    tile(Some(color), size, mark)
-}
-
-/// A rounded tile, like an app icon, holding `mark`. Brand tiles get a soft
-/// top-down sheen and a light rim; neutral tiles stay quiet on any surface.
-fn tile(brand: Option<Rgba>, size: f32, mark: AnyElement) -> gpui::Div {
-    let tile = div()
-        .size(px(size))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(size * 0.3))
-        .border_1();
-    match brand {
-        Some(color) => tile
-            .bg(gpui::linear_gradient(
-                180.0,
-                gpui::linear_color_stop(
-                    crate::ui::theme::mix(color, gpui::rgb(0xffffff), 0.16),
-                    0.0,
-                ),
-                gpui::linear_color_stop(color, 1.0),
-            ))
-            .border_color(gpui::Hsla::from(gpui::rgb(0xffffff)).opacity(0.18)),
-        // Opaque, so the tiles stacked behind never show through it.
-        None => tile
-            .bg(mix(lift(frame(), 1.0), colors().foreground, 0.08))
-            .border_color(gpui::Hsla::from(colors().foreground).opacity(0.10)),
-    }
-    .child(mark)
-}
-
-/// An agent's mark on a tile of its own; a terminal without one gets a
-/// neutral tile with a bare prompt glyph, since the tile is already its frame.
 pub fn agent_tile(kind: Option<&str>, size: f32) -> gpui::Div {
-    let brand = kind.and_then(tile_color);
-    let mark = match kind.and_then(agent_mark) {
-        Some((path, AgentMarkStyle::Template, scale)) => svg()
-            .path(path)
-            .size(px(size * scale * 0.62))
-            .flex_none()
-            .text_color(if brand.is_some() {
-                gpui::rgb(0xffffff)
-            } else {
-                colors().foreground
-            })
-            .into_any_element(),
-        Some((path, AgentMarkStyle::Original, scale)) => img(path)
-            .size(px(size * scale * 0.66))
-            .flex_none()
-            .into_any_element(),
-        None => svg()
-            .path("chrome-icons/prompt.svg")
-            .size(px(size * 0.7))
-            .flex_none()
-            .text_color(colors().muted)
-            .into_any_element(),
-    };
-    tile(brand, size, mark)
+    kind.and_then(Tile::agent)
+        .unwrap_or(Tile::TERMINAL)
+        .render(size)
 }
 
-/// A neutral tile around a chrome icon, for tabs that hold no terminal.
 pub fn icon_tile(path: &'static str, size: f32) -> gpui::Div {
-    tile(
-        None,
-        size,
-        svg()
-            .path(path)
-            .size(px(size * 0.6))
-            .flex_none()
-            .text_color(colors().muted)
-            .into_any_element(),
-    )
+    Tile::tool(path).render(size)
 }
 
 /// Tiles a stack shows: the front one and up to two peeking out behind it.
 const STACK_DEPTH: usize = 3;
 /// How far each tile behind peeks out past the one in front of it.
-const STACK_PEEK: f32 = 4.0;
+const STACK_PEEK: f32 = 6.0;
 /// How much smaller each tile behind is than the one in front of it.
-const STACK_SHRINK: f32 = 3.0;
+const STACK_SHRINK: f32 = 2.0;
 /// How high the leading tile arcs, against its size, on its way to the back.
 const STACK_LIFT: f32 = 0.4;
 
 /// A tile placed in a stack. Slot 0 is the front and 1 and 2 sit behind it;
 /// a fractional slot is on its way between them. `lift` raises it.
-struct PlacedTile<'a> {
-    kind: Option<&'a str>,
+struct PlacedTile {
+    face: Tile,
     slot: f32,
     lift: f32,
 }
@@ -306,7 +204,7 @@ struct PlacedTile<'a> {
 /// Draws `tiles` back to front, `count` slots wide, with the status dot on
 /// the front slot ringed in `surface`.
 fn placed_stack(
-    mut tiles: Vec<PlacedTile<'_>>,
+    mut tiles: Vec<PlacedTile>,
     count: usize,
     size: f32,
     status: Option<(Rgba, f32)>,
@@ -314,20 +212,23 @@ fn placed_stack(
 ) -> AnyElement {
     tiles.sort_by(|a, b| b.slot.total_cmp(&a.slot));
     let last = (count.max(1) - 1) as f32;
+    let width = tile_width(size);
     let tiles = tiles.into_iter().map(|tile| {
         let tile_size = size - STACK_SHRINK * tile.slot;
-        // Tiles behind are a little dimmer; one past the last slot fades out.
-        let opacity = (1.0 - 0.2 * tile.slot.min(1.0)) * (1.0 + last - tile.slot).clamp(0.0, 1.0);
-        agent_tile(tile.kind, tile_size)
+        // Only a stack fans out. Follow the slot through the focus animation.
+        let tilt = -5.0 * (last - tile.slot).clamp(0.0, 1.0);
+        let opacity = (1.0 - 0.06 * tile.slot.min(2.0)) * (1.0 + last - tile.slot).clamp(0.0, 1.0);
+        tile.face
+            .render_at_angle(tile_size, tilt)
             .absolute()
-            .left(px(size + STACK_PEEK * tile.slot - tile_size))
+            .left(px(width + STACK_PEEK * tile.slot - tile_width(tile_size)))
             .top(px((size - tile_size) / 2.0 - tile.lift))
             .opacity(opacity)
     });
     div()
         .relative()
         .flex_none()
-        .w(px(size + STACK_PEEK * last))
+        .w(px(width + STACK_PEEK * last))
         .h(px(size))
         .children(tiles)
         .when_some(status, |stack, (color, opacity)| {
@@ -335,10 +236,10 @@ fn placed_stack(
                 div()
                     .absolute()
                     .top(px(-2.0))
-                    .left(px(size - 6.0))
-                    .size(px(8.0))
+                    .left(px(width - 7.0))
+                    .size(px(9.0))
                     .rounded_full()
-                    .border_2()
+                    .border(px(1.0))
                     .border_color(surface)
                     .bg(color)
                     .opacity(opacity),
@@ -362,16 +263,16 @@ fn stack_status(
 /// more peeking out behind it. A dot on the front tile tells what its agent
 /// is doing, ringed in `surface` (the color the tab sits on).
 pub fn agent_tile_stack(
-    kinds: &[Option<String>],
+    faces: &[Tile],
     state: Option<AgentRuntimeState>,
     attention: Option<AgentAttention>,
     surface: impl Into<gpui::Hsla>,
     size: f32,
 ) -> AnyElement {
-    let count = kinds.len().clamp(1, STACK_DEPTH);
+    let count = faces.len().clamp(1, STACK_DEPTH);
     let tiles = (0..count)
         .map(|index| PlacedTile {
-            kind: kinds.get(index).and_then(|kind| kind.as_deref()),
+            face: faces.get(index).copied().unwrap_or(Tile::TERMINAL),
             slot: index as f32,
             lift: 0.0,
         })
@@ -386,8 +287,8 @@ pub fn agent_tile_stack(
 /// up and over the others on its way back. A pane new to the stack rises in
 /// from behind it.
 pub fn agent_tile_stack_shuffle<Id: PartialEq>(
-    from: &[(Id, Option<String>)],
-    to: &[(Id, Option<String>)],
+    from: &[(Id, Tile)],
+    to: &[(Id, Tile)],
     progress: f32,
     state: Option<AgentRuntimeState>,
     attention: Option<AgentAttention>,
@@ -400,7 +301,7 @@ pub fn agent_tile_stack_shuffle<Id: PartialEq>(
         .iter()
         .take(count)
         .enumerate()
-        .map(|(index, (id, kind))| {
+        .map(|(index, (id, face))| {
             let end = index as f32;
             let start = from
                 .iter()
@@ -408,7 +309,7 @@ pub fn agent_tile_stack_shuffle<Id: PartialEq>(
                 .map_or(behind, |slot| (slot as f32).min(behind));
             let leaving_front = start == 0.0 && end > 0.0;
             PlacedTile {
-                kind: kind.as_deref(),
+                face: *face,
                 slot: start + (end - start) * progress,
                 lift: if leaving_front {
                     STACK_LIFT * size * (std::f32::consts::PI * progress).sin()
@@ -422,34 +323,20 @@ pub fn agent_tile_stack_shuffle<Id: PartialEq>(
     placed_stack(tiles, count, size, status, surface.into())
 }
 
-/// Compact mark + runtime state used by pane headers and other dense chrome.
-pub fn agent_compact_badge(
-    kind: Option<&str>,
+/// The pane menu uses the same tile as the tab and its drag preview.
+pub fn pane_badge(
+    face: Tile,
     state: Option<AgentRuntimeState>,
     attention: Option<AgentAttention>,
-    selected: bool,
 ) -> AnyElement {
-    let mark_color = kind
-        .and_then(brand_tint)
-        .unwrap_or_else(|| badge_mark_color(selected));
-    let status = agent_status_color(state, attention);
-
     div()
         .h(px(18.0))
         .flex_none()
         .flex()
         .items_center()
         .gap(px(4.0))
-        .child(
-            div()
-                .size(px(16.0))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(brand_mark(kind, mark_color, 16.0)),
-        )
-        .when_some(status, |badge, color| {
+        .child(face.render(16.0))
+        .when_some(agent_status_color(state, attention), |badge, color| {
             badge.child(div().size(px(4.0)).flex_none().rounded_full().bg(color))
         })
         .into_any_element()
@@ -458,21 +345,6 @@ pub fn agent_compact_badge(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn known_agents_resolve_to_bundled_marks() {
-        for kind in [
-            "Aider", "Amp", "Claude", "Codex", "Cursor", "Gemini", "Goose", "Grok", "OpenCode",
-            "Pi",
-        ] {
-            assert!(agent_mark(kind).is_some(), "{kind}");
-        }
-        assert!(agent_mark("Agent").is_none());
-        assert_eq!(
-            agent_mark("Grok").map(|(_, style, _)| style),
-            Some(AgentMarkStyle::Template)
-        );
-    }
 
     #[test]
     fn permission_uses_danger_instead_of_waiting_warning() {

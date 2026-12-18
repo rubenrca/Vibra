@@ -15,7 +15,7 @@ use crate::domain::work_items::{InboxPreferences, InboxTime, PullStep, Repositor
 use crate::domain::workspace::WorkspaceSplitAxis;
 use crate::infrastructure::clock::unix_now;
 use crate::ui::menu::{MENU_WIDTH, MenuRow, menu_heading, menu_panel, menu_separator};
-use crate::ui::space_marks::{SpaceActivity, ripple_tile};
+use crate::ui::space_marks::{SpaceActivity, space_tile};
 use crate::ui::theme::{HOVER_LIFT, lift, mix, surface, surface_tint};
 use crate::ui::workspace_view::chrome::{PANEL_GAP, SIDEBAR_ROW_RADIUS, card, split_gutter};
 use crate::ui::workspace_view::drag::SidebarResizeDragView;
@@ -649,7 +649,7 @@ impl WorkspaceView {
                                 row.when_some(
                                     item.project_id.and_then(|id| self.snapshot.project(id)),
                                     |row, project| {
-                                        row.child(ripple_tile(
+                                        row.child(space_tile(
                                             &project.name,
                                             SpaceActivity::Quiet,
                                             12.0,

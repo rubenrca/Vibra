@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96">
+  <defs>
+    <clipPath id="edge"><rect x="2" y="2" width="116" height="92" rx="23"/></clipPath>
+    <linearGradient id="light" x1=".25" y1=".12" x2=".85" y2=".66">
+      <stop stop-color="currentColor" stop-opacity=".03"/><stop offset="1" stop-color="currentColor"/>
+    </linearGradient>
+  </defs>
+  <g clip-path="url(#edge)" fill="url(#light)">
+    <path d="M0 0H37C114 17 12 78 101 96H0Z"/>
+    <path d="M0 0H78C3 31 117 85 56 96H0Z" opacity=".7"/>
+    <path d="M0 0H22C91 54-6 60 36 96H0Z" opacity=".5"/>
+  </g>
+</svg>

@@ -19,5 +19,6 @@ pub mod terminal;
 mod text_edit;
 pub mod theme;
 mod theme_import;
+mod tiles;
 mod visualization;
 pub mod workspace_view;

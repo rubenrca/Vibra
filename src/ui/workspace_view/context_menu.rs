@@ -7,7 +7,7 @@ use gpui::{
 };
 
 use crate::domain::workspace::PaneSplitDirection;
-use crate::ui::agent_marks::agent_compact_badge;
+use crate::ui::agent_marks::pane_badge;
 use crate::ui::dialog::{
     DialogButton, dialog_button, dialog_field, dialog_footer, dialog_header, dialog_panel,
     dialog_scrim, fade_in, rise_in,
@@ -544,11 +544,10 @@ impl WorkspaceView {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .child(agent_compact_badge(
-                            identity.agent_kind.as_deref(),
+                        .child(pane_badge(
+                            identity.tile,
                             identity.agent_state,
                             identity.agent_attention,
-                            true,
                         ))
                         .child(
                             div()

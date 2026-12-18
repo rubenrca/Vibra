@@ -9,6 +9,7 @@ use uuid::Uuid;
 use crate::domain::workspace::SessionSnapshot;
 use crate::ports::terminal::TerminalAgentKindSource;
 use crate::ui::terminal::{TerminalInsertStatus, TerminalView, TerminalViewEvent};
+use crate::ui::tiles::Tile;
 
 use super::chrome::{pane_detail_title, tab_display_title};
 use super::{ContextMenuKind, PaneIdentity, WorkspaceSection, WorkspaceView};
@@ -29,6 +30,7 @@ impl WorkspaceView {
         session: &SessionSnapshot,
         index: usize,
         working_directory: &str,
+        program_tile: Tile,
     ) -> PaneIdentity {
         let alias = self.pane_names.get(&session.id).map(String::as_str);
         let presence = self.resolved_agent_presence(session.id);
@@ -39,6 +41,7 @@ impl WorkspaceView {
                     .unwrap_or(&session.title)
                     .to_owned(),
                 detail: Some(working_directory.to_owned()),
+                tile: Tile::agent(chat.agent.label()).unwrap_or(Tile::TERMINAL),
                 agent_kind: Some(chat.agent.label().to_owned()),
                 agent_state: presence.as_ref().map(|p| p.state),
                 agent_attention: None,
@@ -71,6 +74,10 @@ impl WorkspaceView {
                 Some(working_directory),
                 self.home_directory.as_deref(),
             ),
+            tile: presence
+                .as_ref()
+                .and_then(|p| Tile::agent(&p.kind))
+                .unwrap_or(program_tile),
             agent_kind: presence.as_ref().map(|presence| presence.kind.clone()),
             agent_state: presence.as_ref().map(|presence| presence.state),
             agent_attention: presence.as_ref().and_then(|presence| presence.attention),
@@ -83,18 +90,14 @@ impl WorkspaceView {
         index: usize,
         cx: &Context<Self>,
     ) -> PaneIdentity {
-        let live_cwd = self
-            .terminals
-            .get(&session.id)
-            .map(|terminal| {
-                terminal
-                    .read(cx)
-                    .cached_working_directory()
-                    .to_string_lossy()
-                    .into_owned()
-            })
-            .unwrap_or_else(|| session.working_directory.clone());
-        self.pane_identity_with_cwd(session, index, &live_cwd)
+        let terminal = self.terminals.get(&session.id).map(|view| view.read(cx));
+        let live_cwd = terminal.map(|view| view.cached_working_directory().to_string_lossy());
+        self.pane_identity_with_cwd(
+            session,
+            index,
+            live_cwd.as_deref().unwrap_or(&session.working_directory),
+            terminal.map_or(Tile::TERMINAL, TerminalView::program_tile),
+        )
     }
 
     pub(super) fn pane_identity_by_id(
@@ -326,6 +329,7 @@ impl WorkspaceView {
                 }
                 cx.notify();
             }
+            TerminalViewEvent::ProgramTileChanged => cx.notify(),
             TerminalViewEvent::AgentPresenceChanged {
                 session_id,
                 presence,

@@ -141,7 +141,7 @@ impl WorkspaceView {
                         this.open_inbox_menu(InboxMenu::HistoryProjects, event, cx)
                     }))
                     .when(project.is_some(), |button| {
-                        button.child(ripple_tile(&name, SpaceActivity::Quiet, 14.0))
+                        button.child(space_tile(&name, SpaceActivity::Quiet, 14.0))
                     })
                     .child(
                         div()

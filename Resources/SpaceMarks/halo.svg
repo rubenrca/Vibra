@@ -1,0 +1,15 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 96">
+  <defs>
+    <clipPath id="edge"><rect x="2" y="2" width="116" height="92" rx="23"/></clipPath>
+    <radialGradient id="light">
+      <stop stop-color="currentColor" stop-opacity="0"/>
+      <stop offset=".42" stop-color="currentColor" stop-opacity=".12"/>
+      <stop offset=".55" stop-color="currentColor" stop-opacity=".57"/>
+      <stop offset=".56" stop-color="currentColor" stop-opacity="0"/>
+      <stop offset=".76" stop-color="currentColor" stop-opacity="1"/>
+      <stop offset=".77" stop-color="currentColor" stop-opacity=".04"/>
+      <stop offset="1" stop-color="currentColor" stop-opacity=".52"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#edge)"><circle cx="101" cy="95" r="115" fill="url(#light)"/></g>
+</svg>

@@ -23,7 +23,7 @@ use crate::infrastructure::activity::{
 use crate::infrastructure::automation::{AgentAttention, AgentRuntimeState};
 use crate::infrastructure::clock::local_utc_offset;
 use crate::ui::agent_marks::{agent_status_color, agent_tile, icon_tile};
-use crate::ui::space_marks::{SpaceActivity, ripple_tile};
+use crate::ui::space_marks::{SpaceActivity, space_tile};
 use crate::ui::theme::{colors, mix};
 
 use super::ToolTab;
@@ -639,7 +639,7 @@ impl WorkspaceView {
                     .flex()
                     .items_center()
                     .gap(px(10.0))
-                    .child(ripple_tile(&name, activity, ROW_TILE_SIZE))
+                    .child(space_tile(&name, activity, ROW_TILE_SIZE))
                     .child(row_titles(name, detail))
                     .child(port_chips(&id, &servers))
                     .child(memory_column(memory)),
@@ -675,7 +675,7 @@ impl WorkspaceView {
         div()
             .id(SharedString::from(format!("activity-agent-{session_id}")))
             // Under the space's name, past its tile.
-            .ml(px(ROW_TILE_SIZE + 10.0))
+            .ml(px(crate::ui::tiles::tile_width(ROW_TILE_SIZE) + 10.0))
             .h(px(28.0))
             .px(px(6.0))
             .rounded(px(6.0))

@@ -18,6 +18,7 @@ use crate::ports::terminal::{
     TerminalSize, TerminalSnapshot, TerminalUnderline, is_safe_hyperlink,
 };
 use crate::ui::theme::{self, MONO_FONT, colors, floating_surface, popover_surface, surface_tint};
+use crate::ui::tiles::Tile;
 use crate::{
     ClearTerminalScrollback, CopyTerminal, DecreaseTerminalFontSize, IncreaseTerminalFontSize,
     PasteTerminal, ResetTerminalFontSize, SearchTerminal, SearchTerminalNext,
@@ -93,6 +94,7 @@ pub enum TerminalViewEvent {
         session_id: Uuid,
         code: Option<i32>,
     },
+    ProgramTileChanged,
     AgentPresenceChanged {
         session_id: Uuid,
         presence: Option<TerminalAgentPresence>,
@@ -212,6 +214,7 @@ pub struct TerminalView {
     cursor_blinking: bool,
     terminal_focused: bool,
     bell_active: bool,
+    program_tile: Tile,
     agent_presence: Option<TerminalAgentPresence>,
     /// Foreground process the current presence was detected for.
     agent_presence_process_id: Option<u32>,
@@ -378,6 +381,7 @@ impl TerminalView {
             cursor_blinking: false,
             terminal_focused: false,
             bell_active: false,
+            program_tile: Tile::TERMINAL,
             agent_presence: None,
             agent_presence_process_id: None,
             pending_agent_state: None,
@@ -482,6 +486,10 @@ impl TerminalView {
         self.update_font_size(size, false, cx);
     }
 
+    pub(crate) fn program_tile(&self) -> Tile {
+        self.program_tile
+    }
+
     fn refresh_agent_presence(&mut self, cx: &mut Context<Self>) {
         if self.failed || self.exited {
             return;
@@ -491,6 +499,15 @@ impl TerminalView {
         };
         let process_name = handle.foreground_process_name();
         let process_id = handle.foreground_process_id();
+        // Reuse the normal process probe, including the transition back to
+        // the shell. A tool changes the icon only, never the agent lists.
+        let tile = process_name
+            .as_deref()
+            .map_or(Tile::TERMINAL, Tile::program);
+        if self.program_tile != tile {
+            self.program_tile = tile;
+            cx.emit(TerminalViewEvent::ProgramTileChanged);
+        }
         if !self.previews.is_empty()
             && (self
                 .agent_presence_process_id
@@ -706,6 +723,10 @@ impl TerminalView {
                 self.previews.clear(cx);
                 self.viewer = Default::default();
                 self.failed = true;
+                if self.program_tile != Tile::TERMINAL {
+                    self.program_tile = Tile::TERMINAL;
+                    cx.emit(TerminalViewEvent::ProgramTileChanged);
+                }
                 self.error = Some(format!("Terminal failed: {message}").into());
                 self.input_error = None;
                 self._input_error_task = None;

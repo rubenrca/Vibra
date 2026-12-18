@@ -811,7 +811,8 @@ fn focusing_another_pane_swaps_the_front_of_its_tab(cx: &mut gpui::TestAppContex
     let tab_id = tab.id;
     window
         .update(cx, |view, window, _| {
-            let stack = |front: Uuid, back: Uuid| vec![(front, None), (back, None)];
+            let tile = crate::ui::tiles::Tile::TERMINAL;
+            let stack = |front: Uuid, back: Uuid| vec![(front, tile), (back, tile)];
             // Frames that keep the same pane in front only record it.
             assert!(
                 view.tab_front_motion(tab_id, first, &stack(first, second), "one", &order)
@@ -1656,7 +1657,7 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Idle), cx);
             assert_eq!(view.space_activity(project), SpaceActivity::Idle);
             view.sync_ripple_clock(cx);
-            assert!(view._ripple_clock_task.is_none(), "idle rings hold still");
+            assert!(view._ripple_clock_task.is_none(), "idle badges hold still");
             window.remove_window();
         })
         .unwrap();

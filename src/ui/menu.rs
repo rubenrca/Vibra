@@ -150,7 +150,7 @@ impl MenuRow {
                 MenuIcon::Agent(name) => {
                     row.child(crate::ui::agent_marks::agent_tile(Some(name), 16.0))
                 }
-                MenuIcon::Space => row.child(crate::ui::space_marks::ripple_tile(
+                MenuIcon::Space => row.child(crate::ui::space_marks::space_tile(
                     self.label.as_ref(),
                     crate::ui::space_marks::SpaceActivity::Quiet,
                     16.0,

@@ -21,7 +21,7 @@ pub(crate) const CARD_RADIUS: f32 = WINDOW_CORNER_RADIUS - PANEL_GAP;
 pub(crate) const SIDEBAR_ROW_RADIUS: f32 = crate::ui::theme::CONTROL_RADIUS;
 /// Horizontal inset of sidebar rows inside the panel.
 pub(crate) const SIDEBAR_ROW_INSET: f32 = 10.0;
-pub(crate) const SIDEBAR_CONTROL_SIZE: f32 = 16.0;
+pub(crate) const SIDEBAR_CONTROL_SIZE: f32 = 18.0;
 
 /// Makes text beside a space's name give way first: it truncates down to
 /// nothing before the name, which only then ends in an ellipsis, loses a letter.

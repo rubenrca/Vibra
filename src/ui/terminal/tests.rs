@@ -1686,3 +1686,30 @@ fn withheld_codex_link_recovers_before_file_selection_and_accepts_a_late_complet
     terminal.update(cx, |view, _| assert!(view.viewer.open()));
     assert!(handle.inputs.lock().unwrap().is_empty());
 }
+
+#[gpui::test]
+fn program_tiles_follow_the_foreground_job_without_creating_agents(cx: &mut TestAppContext) {
+    let (port, handle) = mock_port();
+    let view = cx.new(|cx| spawn_terminal(port, cx));
+    let changes = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = cx.update(|cx| {
+        let changes = changes.clone();
+        cx.subscribe(&view, move |view, event, cx| {
+            if matches!(event, TerminalViewEvent::ProgramTileChanged) {
+                changes.borrow_mut().push(view.read(cx).program_tile());
+            }
+        })
+    });
+    for program in ["zsh", "ssh", "ssh", "nvim", "git", "zsh", "sh"] {
+        *handle.program.lock().unwrap() = Some(program.to_owned());
+        view.update(cx, |view, cx| {
+            view.refresh_agent_presence(cx);
+            assert!(view.agent_presence.is_none());
+            assert_eq!(view.program_tile(), Tile::program(program));
+        });
+    }
+    assert_eq!(
+        *changes.borrow(),
+        ["zsh", "ssh", "nvim", "git", "zsh", "sh"].map(Tile::program)
+    );
+}
