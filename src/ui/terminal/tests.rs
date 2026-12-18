@@ -123,6 +123,10 @@ impl TerminalHandle for MockTerminalHandle {
         *self.foreground.lock().unwrap()
     }
 
+    fn shell_process_id(&self) -> Option<u32> {
+        Some(100)
+    }
+
     fn foreground_process_name(&self) -> Option<String> {
         self.program.lock().unwrap().clone()
     }
@@ -1700,16 +1704,32 @@ fn program_tiles_follow_the_foreground_job_without_creating_agents(cx: &mut Test
             }
         })
     });
-    for program in ["zsh", "ssh", "ssh", "nvim", "git", "zsh", "sh"] {
+    for (pid, program, expected) in [
+        (None, "zsh", Tile::TERMINAL),
+        (Some(100), "/bin/zsh", Tile::TERMINAL),
+        (Some(101), "ssh", Tile::program("ssh")),
+        (Some(101), "ssh", Tile::program("ssh")),
+        (Some(102), "nvim", Tile::program("nvim")),
+        (Some(103), "git", Tile::program("git")),
+        (Some(104), "zsh", Tile::program("zsh")),
+        (Some(100), "zsh", Tile::TERMINAL),
+    ] {
+        *handle.foreground.lock().unwrap() = pid;
         *handle.program.lock().unwrap() = Some(program.to_owned());
         view.update(cx, |view, cx| {
             view.refresh_agent_presence(cx);
             assert!(view.agent_presence.is_none());
-            assert_eq!(view.program_tile(), Tile::program(program));
+            assert_eq!(view.program_tile(), expected);
         });
     }
     assert_eq!(
         *changes.borrow(),
-        ["zsh", "ssh", "nvim", "git", "zsh", "sh"].map(Tile::program)
+        [
+            Tile::program("ssh"),
+            Tile::program("nvim"),
+            Tile::program("git"),
+            Tile::program("zsh"),
+            Tile::TERMINAL,
+        ]
     );
 }

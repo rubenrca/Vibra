@@ -499,11 +499,19 @@ impl TerminalView {
         };
         let process_name = handle.foreground_process_name();
         let process_id = handle.foreground_process_id();
-        // Reuse the normal process probe, including the transition back to
-        // the shell. A tool changes the icon only, never the agent lists.
-        let tile = process_name
+        let is_shell = process_name
             .as_deref()
-            .map_or(Tile::TERMINAL, Tile::program);
+            .is_some_and(is_interactive_shell_process_name);
+        // Keep the classic prompt for the initial shell. A shell started
+        // inside it gets its own mark, just like any other foreground job.
+        let tile = if is_shell && (process_id.is_none() || process_id == handle.shell_process_id())
+        {
+            Tile::TERMINAL
+        } else {
+            process_name
+                .as_deref()
+                .map_or(Tile::TERMINAL, Tile::program)
+        };
         if self.program_tile != tile {
             self.program_tile = tile;
             cx.emit(TerminalViewEvent::ProgramTileChanged);
@@ -512,19 +520,13 @@ impl TerminalView {
             && (self
                 .agent_presence_process_id
                 .is_some_and(|pid| Some(pid) != process_id)
-                || process_name
-                    .as_deref()
-                    .is_some_and(is_interactive_shell_process_name))
+                || is_shell)
         {
             self.previews.clear(cx);
             cx.notify();
         }
         self.program_status_generation = handle.program_status_generation();
-        if process_name
-            .as_deref()
-            .is_some_and(is_interactive_shell_process_name)
-            && self.agent_presence.is_none()
-        {
+        if is_shell && self.agent_presence.is_none() {
             return;
         }
         let recent_text = handle.recent_text(14);
@@ -549,11 +551,7 @@ impl TerminalView {
         // A report belongs to the process group that made it; once another
         // group owns the TTY (the shell came back), it describes nobody.
         let program = handle.program_status().filter(|status| {
-            status.process_group.is_some()
-                && status.process_group == process_id
-                && !process_name
-                    .as_deref()
-                    .is_some_and(is_interactive_shell_process_name)
+            status.process_group.is_some() && status.process_group == process_id && !is_shell
         });
         let boot_until = program.as_ref().and_then(|status| {
             let until = status.started_at + PROGRAM_BOOT_GRACE;
