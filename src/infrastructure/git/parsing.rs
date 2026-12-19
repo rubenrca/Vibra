@@ -282,7 +282,8 @@ fn parse_decorations(decorations: &str) -> Vec<String> {
 }
 
 pub(super) fn append_patch(bytes: &[u8], section: Option<&str>, diff: &mut DiffAccumulator) {
-    if bytes.is_empty() {
+    use crate::ports::git::MAX_DIFF_ROWS;
+    if bytes.is_empty() || diff.truncated {
         return;
     }
     let DiffAccumulator {
@@ -292,7 +293,9 @@ pub(super) fn append_patch(bytes: &[u8], section: Option<&str>, diff: &mut DiffA
         binary,
         truncated,
     } = diff;
-    if let Some(section) = section {
+    if let Some(section) = section
+        && rows.len() < MAX_DIFF_ROWS
+    {
         rows.push(GitDiffRow {
             old_line: None,
             new_line: None,
@@ -301,12 +304,17 @@ pub(super) fn append_patch(bytes: &[u8], section: Option<&str>, diff: &mut DiffA
         });
     }
     let visible = &bytes[..bytes.len().min(MAX_DIFF_BYTES)];
-    *truncated |= bytes.len() > MAX_DIFF_BYTES;
+    let mut notice = (bytes.len() > MAX_DIFF_BYTES)
+        .then_some("Diff truncated to 4 MiB to keep the UI responsive.");
     let patch = String::from_utf8_lossy(visible);
     let mut old_line = 0;
     let mut new_line = 0;
     let mut inside_hunk = false;
     for line in patch.lines() {
+        if rows.len() >= MAX_DIFF_ROWS {
+            notice = Some("Diff truncated to 50,000 rows to keep the UI responsive.");
+            break;
+        }
         if line.starts_with("Binary files ") || line.starts_with("GIT binary patch") {
             *binary = true;
             continue;
@@ -356,12 +364,13 @@ pub(super) fn append_patch(bytes: &[u8], section: Option<&str>, diff: &mut DiffA
             text: text.to_owned(),
         });
     }
-    if *truncated {
+    if let Some(notice) = notice {
+        *truncated = true;
         rows.push(GitDiffRow {
             old_line: None,
             new_line: None,
             kind: GitDiffRowKind::Notice,
-            text: "Diff truncated to 4 MiB to keep the UI responsive.".into(),
+            text: notice.into(),
         });
     }
 }

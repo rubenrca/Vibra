@@ -52,8 +52,8 @@ impl DiffDocument {
         let full_context = full.is_some();
         let mut folds = Vec::new();
         let highlights = match full {
-            Some((highlights, new)) => {
-                match unfold_context(&diff.rows, &display_lines, &highlights, &new) {
+            Some((highlights, mut new)) => {
+                match unfold_context(&diff.rows, &display_lines, &highlights, &mut new) {
                     Some(unfolded) => {
                         diff.rows = unfolded.rows;
                         display_lines = unfolded.display_lines;
@@ -114,12 +114,11 @@ fn full_context_highlights(
     texts: &[&str],
     sources: &GitDiffSources,
 ) -> Option<(Vec<Vec<SyntaxSpan>>, SideLines)> {
-    if diff.binary
-        || diff.truncated
-        || diff
-            .rows
-            .iter()
-            .any(|row| row.kind == GitDiffRowKind::Section)
+    if !diff.supports_context()
+        || [sources.old.as_deref(), sources.new.as_deref()]
+            .into_iter()
+            .flatten()
+            .any(crate::ports::git::exceeds_context_limit)
     {
         return None;
     }
@@ -171,7 +170,7 @@ fn unfold_context(
     rows: &[GitDiffRow],
     display_lines: &[SharedString],
     highlights: &[Vec<SyntaxSpan>],
-    new: &SideLines,
+    new: &mut SideLines,
 ) -> Option<Unfolded> {
     if !rows.iter().any(|row| row.kind == GitDiffRowKind::Hunk) {
         return None;
@@ -185,21 +184,22 @@ fn unfold_context(
     // Next unseen line of each side (1-based).
     let mut old_next = 1;
     let mut new_next = 1;
-    let push_gap = |out: &mut Unfolded, old_next: &mut usize, new_next: &mut usize, len| {
+    let new_len = new.len();
+    let mut push_gap = |out: &mut Unfolded, old_next: &mut usize, new_next: &mut usize, len| {
         if len == 0 {
             return Some(());
         }
         let start = out.rows.len();
         for offset in 0..len {
-            let (text, spans) = new.get(*new_next + offset - 1)?;
+            let (text, spans) = std::mem::take(new.get_mut(*new_next + offset - 1)?);
             out.rows.push(GitDiffRow {
                 old_line: Some(*old_next + offset),
                 new_line: Some(*new_next + offset),
                 kind: GitDiffRowKind::Context,
                 text: text.clone(),
             });
-            out.display_lines.push(text.clone().into());
-            out.highlights.push(spans.clone());
+            out.display_lines.push(text.into());
+            out.highlights.push(spans);
         }
         out.folds.push(ContextFold { start, len });
         *old_next += len;
@@ -237,7 +237,7 @@ fn unfold_context(
         out.display_lines.push(display_lines[index].clone());
         out.highlights.push(highlights[index].clone());
     }
-    let trailing = (new.len() + 1).checked_sub(new_next)?;
+    let trailing = (new_len + 1).checked_sub(new_next)?;
     push_gap(&mut out, &mut old_next, &mut new_next, trailing)?;
     Some(out)
 }
@@ -448,6 +448,22 @@ mod tests {
         // Trailing gap after the removal: old 10 is new 9.
         assert_eq!((rows[10].old_line, rows[10].new_line), (Some(10), Some(9)));
         assert_eq!(document.display_lines[10].as_ref(), "10");
+    }
+
+    #[test]
+    fn too_many_short_lines_keep_the_full_patch_without_expanding_hidden_context() {
+        use crate::ports::git::MAX_CONTEXT_LINES;
+        let mut sources = two_hunk_sources();
+        let diff = two_hunk_diff();
+        let new = sources.new.as_mut().unwrap();
+        new.push_str(&"x\n".repeat(MAX_CONTEXT_LINES - new.lines().count()));
+        let at_limit = DiffDocument::prepare_with_sources(diff.clone(), Some(&sources));
+        assert!(at_limit.full_context);
+        sources.new.as_mut().unwrap().push_str("x\n");
+        let document = DiffDocument::prepare_with_sources(diff.clone(), Some(&sources));
+        assert!(!document.full_context);
+        assert!(document.folds.is_empty());
+        assert_eq!(document.diff, diff);
     }
 
     #[test]

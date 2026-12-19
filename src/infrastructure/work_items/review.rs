@@ -4,20 +4,32 @@ use crate::domain::work_items::{WorkDiffFile, WorkItem};
 use crate::ports::git::{GitDiff, GitDiffRow, GitDiffRowKind, GitDiffSources};
 
 pub fn load_review_file(item: &WorkItem, file: &WorkDiffFile) -> (GitDiff, GitDiffSources) {
-    let content = super::load_full_file(item, file);
-    prepare_review_file(file, content)
+    prepare_review_file(file, || super::load_full_file(item, file))
 }
 
 fn prepare_review_file(
     file: &WorkDiffFile,
-    content: anyhow::Result<String>,
+    load: impl FnOnce() -> anyhow::Result<String>,
 ) -> (GitDiff, GitDiffSources) {
     let mut diff = crate::infrastructure::git::parse_diff_patch(&file.path, file.patch.as_bytes());
-    let complete = !diff.truncated
-        && diff.additions as u64 == file.additions
-        && diff.deletions as u64 == file.deletions;
+    let complete =
+        diff.additions as u64 == file.additions && diff.deletions as u64 == file.deletions;
+    diff.additions = file.additions as usize;
+    diff.deletions = file.deletions as usize;
     let mut sources = GitDiffSources::default();
-    match content {
+    if diff.truncated || diff.binary {
+        return (diff, sources);
+    }
+    let large =
+        || notice("Large file. Showing available changes only. Open the full file on GitHub.");
+    if !diff.supports_context()
+        || diff.additions.max(diff.deletions) > crate::ports::git::MAX_CONTEXT_LINES
+    {
+        diff.rows.push(large());
+        return (diff, sources);
+    }
+    match load() {
+        Ok(text) if crate::ports::git::exceeds_context_limit(&text) => diff.rows.push(large()),
         Ok(text) if complete => {
             if file.removed {
                 sources.old = Some(text);
@@ -57,8 +69,6 @@ fn prepare_review_file(
     if diff.rows.is_empty() {
         diff.rows.push(notice("No text changes in this file."));
     }
-    diff.additions = file.additions as usize;
-    diff.deletions = file.deletions as usize;
     (diff, sources)
 }
 
@@ -124,7 +134,7 @@ mod tests {
             ..Default::default()
         };
         let (diff, sources) =
-            prepare_review_file(&file, Ok("a\nb\nnew\ninserted\nd\ne\ntail\n".into()));
+            prepare_review_file(&file, || Ok("a\nb\nnew\ninserted\nd\ne\ntail\n".into()));
         assert_eq!(sources.old.as_deref(), Some("a\nb\nold\nd\ne\nend\ntail\n"));
         assert_eq!(
             sources.new.as_deref(),
@@ -143,7 +153,7 @@ mod tests {
             ..Default::default()
         };
         for content in [Err(anyhow::anyhow!("offline")), Ok("different\n".into())] {
-            let (diff, sources) = prepare_review_file(&file, content);
+            let (diff, sources) = prepare_review_file(&file, || content);
             assert!(sources.old.is_none());
             assert!(
                 diff.rows
@@ -173,13 +183,42 @@ mod tests {
     }
 
     #[test]
+    fn a_large_blob_never_expands_into_unbounded_rows_or_overwrites_a_truncated_patch() {
+        let mut file = WorkDiffFile {
+            path: "notes.txt".into(),
+            additions: 1,
+            ..Default::default()
+        };
+        let (diff, sources) = prepare_review_file(&file, || {
+            Ok("\n".repeat(crate::ports::git::MAX_CONTEXT_LINES + 1))
+        });
+        assert_eq!(sources, GitDiffSources::default());
+        assert_eq!(diff.rows.len(), 1);
+        assert!(diff.rows[0].text.contains("Large file"));
+        file.patch = format!(
+            "@@ -0,0 +1 @@\n{}",
+            "+a\n".repeat(crate::ports::git::MAX_DIFF_ROWS)
+        );
+        let (diff, _) =
+            prepare_review_file(&file, || panic!("truncated patches never load a blob"));
+        assert!(diff.truncated);
+        assert_eq!(diff.rows[1].text, "a");
+
+        file.patch = "@@ -90000 +90000 @@\n-a\n+b".into();
+        let (diff, _) =
+            prepare_review_file(&file, || panic!("the hunk alone rules out full context"));
+        assert_eq!(diff.rows[2].text, "b");
+        assert!(diff.rows.last().unwrap().text.contains("Large file"));
+    }
+
+    #[test]
     fn omitted_patches_do_not_invent_changed_lines_and_deleted_files_use_old_blob() {
         let mut file = WorkDiffFile {
             path: "lib.rs".into(),
             additions: 50,
             ..Default::default()
         };
-        let (diff, sources) = prepare_review_file(&file, Ok("fn main() {}\n".into()));
+        let (diff, sources) = prepare_review_file(&file, || Ok("fn main() {}\n".into()));
         assert!(sources.old.is_none() && sources.new.is_none());
         assert_eq!(diff.rows[0].kind, GitDiffRowKind::Notice);
         assert_eq!(diff.rows[1].kind, GitDiffRowKind::Context);
@@ -188,7 +227,7 @@ mod tests {
         file.additions = 0;
         file.deletions = 1;
         file.patch = "@@ -1 +0,0 @@\n-fn main() {}".into();
-        let (diff, sources) = prepare_review_file(&file, Ok("fn main() {}\n".into()));
+        let (diff, sources) = prepare_review_file(&file, || Ok("fn main() {}\n".into()));
         assert_eq!(sources.old.as_deref(), Some("fn main() {}\n"));
         assert_eq!(sources.new.as_deref(), Some(""));
         assert_eq!(diff.rows[1].kind, GitDiffRowKind::Deletion);

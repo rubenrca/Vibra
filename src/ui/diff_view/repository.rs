@@ -959,7 +959,17 @@ impl DiffView {
     }
 
     fn evict_diff_caches(&mut self) {
-        if self.documents.len() <= MAX_EXPANDED_DIFFS {
+        // Closing a few large files should release their rows even when the
+        // document count is small. Never evict an open file during a review.
+        const MAX_CACHED_ROWS: usize = 100_000;
+        if self.documents.len() <= MAX_EXPANDED_DIFFS
+            && self
+                .documents
+                .values()
+                .map(|cached| cached.document.diff.rows.len())
+                .sum::<usize>()
+                <= MAX_CACHED_ROWS
+        {
             return;
         }
         self.documents
@@ -1121,13 +1131,9 @@ impl DiffView {
             return;
         }
         let Some(source) = self.active_snapshot().and_then(|snapshot| {
-            let change = snapshot
-                .changes
-                .iter()
-                .find(|change| change.path == path)?
-                .clone();
+            let change = snapshot.changes.iter().find(|change| change.path == path)?;
             let (against, head) = self.active_revisions();
-            Some(self.source_for_change(snapshot, &change, against, head))
+            Some(self.source_for_change(snapshot, change, against, head))
         }) else {
             return;
         };
@@ -1182,16 +1188,17 @@ impl DiffView {
                 } else {
                     port.diff(&source.repository, &source.change)
                 }?;
-                // Whole files are optional: without them each row is highlighted
-                // on its own, exactly as before.
-                let sources = port
-                    .diff_sources(
+                let sources = if diff.supports_context() {
+                    port.diff_sources(
                         &source.repository,
                         &source.change,
                         source.against.as_deref(),
                         source.head.as_deref(),
                     )
-                    .ok();
+                    .ok()
+                } else {
+                    None
+                };
                 Ok::<_, anyhow::Error>(DiffDocument::prepare_with_sources(diff, sources.as_ref()))
             },
             move |this, result, cx| {

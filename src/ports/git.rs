@@ -56,6 +56,29 @@ pub struct GitDiff {
     pub truncated: bool,
 }
 
+/// Byte limits alone still allow millions of short lines. The patch and
+/// hidden source context have separate budgets, shared by local and PR reviews.
+pub const MAX_DIFF_ROWS: usize = 50_000;
+pub const MAX_CONTEXT_LINES: usize = 20_000;
+
+impl GitDiff {
+    pub fn supports_context(&self) -> bool {
+        !self.binary
+            && !self.truncated
+            && !self.rows.iter().any(|row| {
+                row.kind == GitDiffRowKind::Section
+                    || row
+                        .old_line
+                        .max(row.new_line)
+                        .is_some_and(|line| line > MAX_CONTEXT_LINES)
+            })
+    }
+}
+
+pub fn exceeds_context_limit(text: &str) -> bool {
+    text.len() > MAX_CONTEXT_LINES && text.lines().nth(MAX_CONTEXT_LINES).is_some()
+}
+
 /// Whole-file text on both sides of a diff, so syntax state (block comments,
 /// multi-line strings) is computed with full context instead of per hunk.
 /// `None` when a side does not exist, is binary, or is too large to read.

@@ -203,7 +203,7 @@ impl GitPort for GitCliPort {
             (change.staged, true, "git diff --cached", "STAGED CHANGES"),
             (change.unstaged, false, "git diff", "WORKING TREE"),
         ] {
-            if !enabled {
+            if !enabled || diff.truncated {
                 continue;
             }
             let mut args = vec!["--literal-pathspecs", "diff"];
@@ -223,7 +223,7 @@ impl GitPort for GitCliPort {
             diff.append(&patch, multiple_sections.then_some(section));
         }
 
-        if change.untracked {
+        if change.untracked && !diff.truncated {
             diff.append_untracked(
                 &root,
                 &change.path,
@@ -615,7 +615,7 @@ impl GitPort for GitCliPort {
         let patch = run_git_diff(&root, args, "git diff revision", false)?;
         let mixed_untracked = head.is_none() && change.untracked;
         diff.append(&patch, mixed_untracked.then_some("CHANGES FROM BASE"));
-        if mixed_untracked {
+        if mixed_untracked && !diff.truncated {
             diff.append_untracked(&root, &change.path, Some("UNTRACKED"))?;
         }
         Ok(diff.finish(change.path.clone()))

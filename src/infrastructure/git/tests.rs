@@ -1614,3 +1614,18 @@ fn branch_graph_reaches_branches_the_current_history_does_not() {
     assert!(!graph.truncated);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn large_patches_share_one_row_budget_and_one_notice_across_sections() {
+    use crate::ports::git::MAX_DIFF_ROWS;
+    let mut diff = DiffAccumulator::default();
+    let patch = format!("@@ -0,0 +1 @@\n{}", "+a\n".repeat(MAX_DIFF_ROWS - 2));
+    diff.append(patch.as_bytes(), Some("STAGED"));
+    assert_eq!(diff.rows.len(), MAX_DIFF_ROWS);
+    assert!(!diff.truncated);
+    diff.append(b"@@ -1 +1 @@\n-a\n+b", Some("WORKING TREE"));
+    diff.append(b"@@ -0,0 +1 @@\n+c", None);
+    assert!(diff.truncated);
+    assert_eq!(diff.rows.len(), MAX_DIFF_ROWS + 1);
+    assert!(diff.rows.last().unwrap().text.contains("50,000"));
+}
