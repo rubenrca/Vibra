@@ -246,7 +246,6 @@ pub struct TerminalView {
 /// A non-interactive, frozen rendering of a terminal used while its pane is
 /// being dragged. Keeping it separate from `TerminalView` ensures the drag
 /// image cannot resize or send input to the live terminal.
-#[derive(Clone)]
 pub(crate) struct TerminalDragPreview {
     snapshot: Arc<TerminalSnapshot>,
     width: f32,

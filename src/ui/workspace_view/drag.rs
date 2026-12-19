@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 use crate::domain::workspace::{PaneBranch, WorkspaceSplitAxis, WorkspaceTabId};
-use crate::ui::terminal::TerminalDragPreview;
+use crate::ui::terminal::{TerminalDragPreview, TerminalView};
 use crate::ui::theme::{colors, floating_surface};
 
 #[derive(Clone)]
@@ -43,7 +43,7 @@ pub(crate) struct TabDragView {
 pub(crate) struct PaneDrag {
     pub session_id: Uuid,
     pub title: String,
-    pub preview: TerminalDragPreview,
+    pub terminal: Option<gpui::WeakEntity<TerminalView>>,
 }
 
 impl TabDrag {
@@ -69,7 +69,13 @@ impl TabDrag {
 
 impl PaneDrag {
     pub fn preview(&self, cursor_offset: Point<Pixels>, cx: &mut App) -> Entity<TabDragView> {
-        let terminal = cx.new(|_| self.preview.clone().thumbnail(262.0, 120.0));
+        let preview = self
+            .terminal
+            .as_ref()
+            .and_then(|terminal| terminal.upgrade())
+            .map(|terminal| terminal.read(cx).drag_preview())
+            .unwrap_or_else(TerminalDragPreview::empty);
+        let terminal = cx.new(|_| preview.thumbnail(262.0, 120.0));
         cx.new(|_| TabDragView {
             title: self.title.clone(),
             label: "Moving pane",

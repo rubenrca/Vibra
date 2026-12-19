@@ -15,7 +15,6 @@ use crate::domain::workspace::{
 };
 use crate::ui::agent_marks::{agent_tile_stack, agent_tile_stack_shuffle};
 use crate::ui::tab_style::{self, lifted_tab};
-use crate::ui::terminal::TerminalDragPreview;
 use crate::ui::theme::{self, MONO_FONT, colors, frame, frame_hover, lift, mix, surface_tint};
 use crate::ui::tiles::Tile;
 use crate::{EqualizePanes, TogglePaneZoom};
@@ -226,6 +225,27 @@ fn pane_outline(corners: Corners<bool>) -> Div {
         .when(corners.top_right, |outline| outline.rounded_tr(radius))
         .when(corners.bottom_right, |outline| outline.rounded_br(radius))
         .when(corners.bottom_left, |outline| outline.rounded_bl(radius))
+}
+
+/// Shared focus transition for the content and the outline of a split pane.
+/// The style receives how strongly the pane is focused, from zero to one.
+fn fade_pane<E: IntoElement + 'static>(
+    element: E,
+    session_id: Uuid,
+    layer: &'static str,
+    fading: Option<(u64, bool)>,
+    style: impl Fn(E, f32) -> E + 'static,
+) -> AnyElement {
+    let Some((generation, gained)) = fading else {
+        return element.into_any_element();
+    };
+    element
+        .with_animation(
+            SharedString::from(format!("pane-{layer}-{session_id}-{generation}")),
+            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
+            move |element, progress| style(element, if gained { progress } else { 1.0 - progress }),
+        )
+        .into_any_element()
 }
 
 /// The area that drags a compact split's hairline: centered on the line,
@@ -721,283 +741,7 @@ impl super::WorkspaceView {
     ) -> AnyElement {
         match layout {
             PaneLayoutSnapshot::Terminal { id } => {
-                let session_id = *id;
-                let terminal = self.terminals.get(&session_id).cloned();
-                let drag_preview = terminal
-                    .as_ref()
-                    .map(|terminal| terminal.read(cx).drag_preview())
-                    .unwrap_or_else(TerminalDragPreview::empty);
-                let pane_count = self
-                    .snapshot
-                    .selected_tab()
-                    .map_or(1, |tab| tab.sessions.len());
-                let split = self.center_has_splits();
-                // Compact splits share one card, so each pane lies flat on it
-                // and rounds only the card's corners it reaches.
-                let flat = split && self.settings.compact_panes;
-                let joined = self.joined_inspector(cx);
-                let mut corners = if flat { corners } else { Corners::all(true) };
-                if joined {
-                    corners.top_right = false;
-                    corners.bottom_right = false;
-                }
-                if let Some(terminal) = &terminal {
-                    // The grip covers the terminal's top edge.
-                    let surface = Corners {
-                        top_left: false,
-                        top_right: false,
-                        ..corners
-                    };
-                    terminal.update(cx, |terminal, _| terminal.set_surface_corners(surface));
-                }
-                let highlighted = terminal
-                    .as_ref()
-                    .is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window));
-                let review_split = self.review_visible(cx) && !self.review_covers_terminal(cx);
-                let can_drag = pane_count > 1 || review_split;
-                let dragging_pane = match self.reorder_drag {
-                    Some(ReorderDrag::Pane(id)) if cx.has_active_drag() => Some(id),
-                    _ => None,
-                };
-                let is_source = dragging_pane == Some(session_id);
-                let identity = self.pane_identity_by_id(session_id, cx);
-                let drag = PaneDrag {
-                    session_id,
-                    title: identity
-                        .as_ref()
-                        .map(|identity| identity.title.clone())
-                        .unwrap_or_else(|| "Terminal".into()),
-                    preview: drag_preview,
-                };
-                // Among splits, the pane in front stands out from the others:
-                // its outline takes the accent and theirs fade, as set in
-                // Appearance. Both follow focus with a short fade.
-                let active = self.pane_focus.active == Some(session_id);
-                let highlight = split && self.settings.highlight_active_pane;
-                let dim = split && self.settings.dim_inactive_panes;
-                let fading = self.pane_focus.fading(session_id).filter(|_| split);
-                let lit_edge = gpui::Rgba {
-                    a: ACTIVE_PANE_EDGE_ALPHA,
-                    ..colors().accent
-                };
-                // In Glass the card's rim draws the quiet outline, and a
-                // visible border would clip it, so the border stays clear;
-                // a flat pane has no outline of its own. It is the accent's
-                // clear version so a fade to the accent never passes through
-                // another color.
-                let outlined = !theme::glass() && !flat;
-                let quiet_edge = if outlined {
-                    colors().border_subtle
-                } else {
-                    gpui::Rgba { a: 0.0, ..lit_edge }
-                };
-                let edge = if highlight {
-                    if active { lit_edge } else { quiet_edge }
-                } else if split && highlighted && outlined {
-                    // Without the highlight, the focused outline only brightens.
-                    mix(quiet_edge, colors().muted, 0.28)
-                } else {
-                    quiet_edge
-                };
-                let content_opacity = if dim && !active {
-                    INACTIVE_PANE_OPACITY
-                } else {
-                    1.0
-                };
-                // A single terminal under the horizontal strip already
-                // has a title. Continue its program surface to the top edge.
-                let grip = if !can_drag {
-                    let surface = terminal
-                        .as_ref()
-                        .and_then(|terminal| terminal.read(cx).program_surface());
-                    div()
-                        .h(px(PANE_GRIP_HEIGHT))
-                        .flex_none()
-                        .rounded_t(px(CARD_RADIUS - 1.0))
-                        .when_some(surface, |grip, surface| {
-                            grip.bg(surface_tint(surface.into(), colors().terminal))
-                        })
-                        .into_any_element()
-                } else {
-                    self.pane_header(
-                        drag,
-                        identity
-                            .as_ref()
-                            .map_or(Tile::TERMINAL, |identity| identity.tile),
-                        pane_count > 1,
-                        cx,
-                    )
-                };
-                let body = div()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(grip)
-                    .when(self.chats.contains_key(&session_id), |body| {
-                        body.child(self.chat_view(session_id, available_width, window, cx))
-                    })
-                    .when_some(terminal, |body, terminal| {
-                        body.child(
-                            div()
-                                .flex_1()
-                                .min_h(px(0.0))
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .child(terminal),
-                        )
-                    });
-                let body = match fading.filter(|_| dim) {
-                    Some((generation, gained)) => body
-                        .with_animation(
-                            SharedString::from(format!("pane-content-{session_id}-{generation}")),
-                            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-                            move |body, progress| {
-                                let (from, to) = if gained {
-                                    (INACTIVE_PANE_OPACITY, 1.0)
-                                } else {
-                                    (1.0, INACTIVE_PANE_OPACITY)
-                                };
-                                body.opacity(from + (to - from) * progress)
-                            },
-                        )
-                        .into_any_element(),
-                    None => body
-                        .when(content_opacity < 1.0, |body| body.opacity(content_opacity))
-                        .into_any_element(),
-                };
-                let pane = if flat {
-                    div().relative().overflow_hidden()
-                } else {
-                    card(colors().terminal)
-                        .border_color(edge)
-                        .when(joined, |panel| panel.rounded_r(px(0.0)).border_r(px(0.0)))
-                };
-                let pane = pane
-                    .id(SharedString::from(format!("pane-{session_id}")))
-                    .debug_selector(move || format!("pane-{session_id}"))
-                    .size_full()
-                    .min_w(px(80.0))
-                    .min_h(px(48.0))
-                    .flex()
-                    .flex_col()
-                    .when(is_source, |pane| pane.opacity(0.55))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(move |this, _, window, cx| {
-                            this.close_context_menu(cx);
-                            this.select_terminal(session_id, window, cx);
-                        }),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        cx.listener(move |this, event: &MouseDownEvent, window, cx| {
-                            this.select_terminal(session_id, window, cx);
-                            let x: f32 = event.position.x.into();
-                            let y: f32 = event.position.y.into();
-                            this.open_context_menu(ContextMenuKind::Pane { session_id }, x, y, cx);
-                            cx.stop_propagation();
-                        }),
-                    )
-                    .child(body)
-                    // GPUI registers drop listeners while laying out the element. Keep this
-                    // transparent target mounted before a drag begins; mounting it only once a
-                    // drag is active means it never receives the drop that started that drag.
-                    .child(
-                        div()
-                            .id(SharedString::from(format!("pane-drop-{session_id}")))
-                            .absolute()
-                            .top_0()
-                            .left_0()
-                            .right_0()
-                            .bottom_0()
-                            .rounded(px(CARD_RADIUS - 1.0))
-                            .can_drop(move |value, _, _| {
-                                value.is::<ExplorerPath>()
-                                    || value.is::<gpui::ExternalPaths>()
-                                    || value
-                                        .downcast_ref::<PaneDrag>()
-                                        .is_some_and(|drag| drag.session_id != session_id)
-                            })
-                            .drag_over::<ExplorerPath>(|style, _, _, _| {
-                                style
-                                    .border_2()
-                                    .border_color(colors().accent)
-                                    .bg(colors().selection)
-                            })
-                            .drag_over::<gpui::ExternalPaths>(|style, _, _, _| {
-                                style
-                                    .border_2()
-                                    .border_color(colors().accent)
-                                    .bg(colors().selection)
-                            })
-                            .on_drop(cx.listener(move |this, file: &ExplorerPath, window, cx| {
-                                this.drop_paths_in_pane(
-                                    session_id,
-                                    std::slice::from_ref(&file.0),
-                                    window,
-                                    cx,
-                                );
-                            }))
-                            .on_drop(cx.listener(
-                                move |this, files: &gpui::ExternalPaths, window, cx| {
-                                    this.drop_paths_in_pane(session_id, files.paths(), window, cx);
-                                },
-                            ))
-                            .drag_over::<PaneDrag>(|style, _, _, _| {
-                                style
-                                    .border_2()
-                                    .border_color(colors().accent)
-                                    .bg(colors().selection)
-                            })
-                            .on_drop(cx.listener(move |this, drag: &PaneDrag, window, cx| {
-                                this.swap_panes(drag.session_id, session_id, window, cx);
-                            })),
-                    )
-                    .child(self.pane_tab_drop_targets(session_id, cx));
-                let fade_edge = move |progress: f32, gained: bool| {
-                    let (from, to) = if gained {
-                        (quiet_edge, lit_edge)
-                    } else {
-                        (lit_edge, quiet_edge)
-                    };
-                    mix(from, to, progress)
-                };
-                let edge_animation = fading.filter(|_| highlight).map(|(generation, gained)| {
-                    (
-                        SharedString::from(format!("pane-edge-{session_id}-{generation}")),
-                        gained,
-                    )
-                });
-                if flat {
-                    // A flat pane draws its outline over its content instead:
-                    // the shared card's border is not its own.
-                    let outline = pane_outline(corners).border_color(edge);
-                    let outline = match edge_animation {
-                        Some((id, gained)) => outline
-                            .with_animation(
-                                id,
-                                Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-                                move |outline, progress| {
-                                    outline.border_color(fade_edge(progress, gained))
-                                },
-                            )
-                            .into_any_element(),
-                        None => outline.into_any_element(),
-                    };
-                    return pane.child(outline).into_any_element();
-                }
-                match edge_animation {
-                    Some((id, gained)) => pane
-                        .with_animation(
-                            id,
-                            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-                            move |pane, progress| pane.border_color(fade_edge(progress, gained)),
-                        )
-                        .into_any_element(),
-                    None => pane.into_any_element(),
-                }
+                self.render_pane(*id, available_width, corners, window, cx)
             }
             PaneLayoutSnapshot::Split {
                 axis,
@@ -1041,112 +785,344 @@ impl super::WorkspaceView {
                     window,
                     cx,
                 );
-                let divider_id = format!(
-                    "pane-divider-{}",
-                    path.iter()
-                        .map(|branch| match branch {
-                            PaneBranch::First => '0',
-                            PaneBranch::Second => '1',
-                        })
-                        .collect::<String>()
-                );
-                let drag = PaneDividerDrag {
-                    path: path.clone(),
-                    axis,
-                };
-                let on_drag = move |drag: &PaneDividerDrag,
-                                    _: gpui::Point<Pixels>,
-                                    _: &mut Window,
-                                    cx: &mut App| {
-                    cx.new(|_| PaneDividerDragView { axis: drag.axis })
-                };
-                // Compact splits divide their panes with a hairline; a wider
-                // grab area over it, laid on last, keeps it easy to drag.
-                let compact = self.settings.compact_panes;
-                let (divider, grab) = if compact {
-                    let line = div().flex_none().bg(colors().border_subtle);
-                    let line = match axis {
-                        WorkspaceSplitAxis::Horizontal => line.w(px(1.0)).h_full(),
-                        WorkspaceSplitAxis::Vertical => line.h(px(1.0)).w_full(),
-                    };
-                    let grab =
-                        compact_divider_grab(divider_id, axis, fraction).on_drag(drag, on_drag);
-                    (line.into_any_element(), Some(grab))
-                } else {
-                    let gutter = split_gutter(divider_id, axis).on_drag(drag, on_drag);
-                    (gutter.into_any_element(), None)
-                };
-                let listener_path = path;
-                div()
-                    .relative()
-                    .size_full()
-                    .min_w(px(0.0))
-                    .min_h(px(0.0))
-                    .flex()
-                    .when(axis == WorkspaceSplitAxis::Horizontal, |split| {
-                        split.flex_row()
-                    })
-                    .when(axis == WorkspaceSplitAxis::Vertical, |split| {
-                        split.flex_col()
-                    })
-                    .on_drag_move(cx.listener(
-                        move |this, event: &DragMoveEvent<PaneDividerDrag>, _, cx| {
-                            let drag = event.drag(cx).clone();
-                            if drag.path != listener_path || drag.axis != axis {
-                                return;
-                            }
-                            let (offset, length): (f32, f32) = match axis {
-                                WorkspaceSplitAxis::Horizontal => (
-                                    (event.event.position.x - event.bounds.left()).into(),
-                                    event.bounds.size.width.into(),
-                                ),
-                                WorkspaceSplitAxis::Vertical => (
-                                    (event.event.position.y - event.bounds.top()).into(),
-                                    event.bounds.size.height.into(),
-                                ),
-                            };
-                            if length <= 0.0 {
-                                return;
-                            }
-                            let ratio = ((offset / length) * 10_000.0).round() as u16;
-                            if this.snapshot.set_selected_split_ratio(&drag.path, ratio) {
-                                this.pane_resize_dirty = true;
-                                cx.notify();
-                            }
-                        },
-                    ))
-                    .child(
-                        div()
-                            .min_w(px(0.0))
-                            .min_h(px(0.0))
-                            .flex_none()
-                            .when(axis == WorkspaceSplitAxis::Horizontal, |pane| {
-                                pane.w(relative(fraction)).h_full()
-                            })
-                            .when(axis == WorkspaceSplitAxis::Vertical, |pane| {
-                                pane.h(relative(fraction)).w_full()
-                            })
-                            .child(first),
-                    )
-                    .child(divider)
-                    .child(div().min_w(px(0.0)).min_h(px(0.0)).flex_1().child(second))
-                    .children(grab)
-                    .into_any_element()
+                self.split_panes(path, axis, fraction, first, second, cx)
             }
         }
+    }
+
+    fn split_panes(
+        &self,
+        path: Vec<PaneBranch>,
+        axis: WorkspaceSplitAxis,
+        fraction: f32,
+        first: AnyElement,
+        second: AnyElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let divider_id = format!(
+            "pane-divider-{}",
+            path.iter()
+                .map(|branch| match branch {
+                    PaneBranch::First => '0',
+                    PaneBranch::Second => '1',
+                })
+                .collect::<String>()
+        );
+        let drag = PaneDividerDrag {
+            path: path.clone(),
+            axis,
+        };
+        let on_drag =
+            move |drag: &PaneDividerDrag, _: gpui::Point<Pixels>, _: &mut Window, cx: &mut App| {
+                cx.new(|_| PaneDividerDragView { axis: drag.axis })
+            };
+        // Compact splits divide their panes with a hairline; a wider
+        // grab area over it, laid on last, keeps it easy to drag.
+        let compact = self.settings.compact_panes;
+        let (divider, grab) = if compact {
+            let line = div().flex_none().bg(colors().border_subtle);
+            let line = match axis {
+                WorkspaceSplitAxis::Horizontal => line.w(px(1.0)).h_full(),
+                WorkspaceSplitAxis::Vertical => line.h(px(1.0)).w_full(),
+            };
+            let grab = compact_divider_grab(divider_id, axis, fraction).on_drag(drag, on_drag);
+            (line.into_any_element(), Some(grab))
+        } else {
+            let gutter = split_gutter(divider_id, axis).on_drag(drag, on_drag);
+            (gutter.into_any_element(), None)
+        };
+        let listener_path = path;
+        div()
+            .relative()
+            .size_full()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .when(axis == WorkspaceSplitAxis::Horizontal, |split| {
+                split.flex_row()
+            })
+            .when(axis == WorkspaceSplitAxis::Vertical, |split| {
+                split.flex_col()
+            })
+            .on_drag_move(cx.listener(
+                move |this, event: &DragMoveEvent<PaneDividerDrag>, _, cx| {
+                    let drag = event.drag(cx);
+                    if drag.path != listener_path || drag.axis != axis {
+                        return;
+                    }
+                    let (offset, length): (f32, f32) = match axis {
+                        WorkspaceSplitAxis::Horizontal => (
+                            (event.event.position.x - event.bounds.left()).into(),
+                            event.bounds.size.width.into(),
+                        ),
+                        WorkspaceSplitAxis::Vertical => (
+                            (event.event.position.y - event.bounds.top()).into(),
+                            event.bounds.size.height.into(),
+                        ),
+                    };
+                    if length <= 0.0 {
+                        return;
+                    }
+                    let ratio = ((offset / length) * 10_000.0).round() as u16;
+                    if this.snapshot.set_selected_split_ratio(&drag.path, ratio) {
+                        this.pane_resize_dirty = true;
+                        cx.notify();
+                    }
+                },
+            ))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .flex_none()
+                    .when(axis == WorkspaceSplitAxis::Horizontal, |pane| {
+                        pane.w(relative(fraction)).h_full()
+                    })
+                    .when(axis == WorkspaceSplitAxis::Vertical, |pane| {
+                        pane.h(relative(fraction)).w_full()
+                    })
+                    .child(first),
+            )
+            .child(divider)
+            .child(div().min_w(px(0.0)).min_h(px(0.0)).flex_1().child(second))
+            .children(grab)
+            .into_any_element()
+    }
+
+    fn render_pane(
+        &mut self,
+        session_id: Uuid,
+        available_width: f32,
+        corners: Corners<bool>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let terminal = self.terminals.get(&session_id).cloned();
+        let pane_count = self
+            .snapshot
+            .selected_tab()
+            .map_or(1, |tab| tab.sessions.len());
+        let split = self.center_has_splits();
+        // Compact splits share one card, so each pane lies flat on it
+        // and rounds only the card's corners it reaches.
+        let flat = split && self.settings.compact_panes;
+        let joined = self.joined_inspector(cx);
+        let mut corners = if flat { corners } else { Corners::all(true) };
+        if joined {
+            corners.top_right = false;
+            corners.bottom_right = false;
+        }
+        if let Some(terminal) = &terminal {
+            // The grip covers the terminal's top edge.
+            let surface = Corners {
+                top_left: false,
+                top_right: false,
+                ..corners
+            };
+            terminal.update(cx, |terminal, _| terminal.set_surface_corners(surface));
+        }
+        let highlighted = terminal
+            .as_ref()
+            .is_some_and(|terminal| terminal.read(cx).focus_handle(cx).is_focused(window));
+        let review_split = self.review_visible(cx) && !self.review_covers_terminal(cx);
+        let can_drag = pane_count > 1 || review_split;
+        let dragging_pane = match self.reorder_drag {
+            Some(ReorderDrag::Pane(id)) if cx.has_active_drag() => Some(id),
+            _ => None,
+        };
+        let is_source = dragging_pane == Some(session_id);
+        // Among splits, the pane in front stands out from the others:
+        // its outline takes the accent and theirs fade, as set in
+        // Appearance. Both follow focus with a short fade.
+        let active = self.pane_focus.active == Some(session_id);
+        let highlight = split && self.settings.highlight_active_pane;
+        let dim = split && self.settings.dim_inactive_panes;
+        let fading = self.pane_focus.fading(session_id).filter(|_| split);
+        let lit_edge = gpui::Rgba {
+            a: ACTIVE_PANE_EDGE_ALPHA,
+            ..colors().accent
+        };
+        // In Glass the card's rim draws the quiet outline, and a
+        // visible border would clip it, so the border stays clear;
+        // a flat pane has no outline of its own. It is the accent's
+        // clear version so a fade to the accent never passes through
+        // another color.
+        let outlined = !theme::glass() && !flat;
+        let quiet_edge = if outlined {
+            colors().border_subtle
+        } else {
+            gpui::Rgba { a: 0.0, ..lit_edge }
+        };
+        let edge = if highlight {
+            if active { lit_edge } else { quiet_edge }
+        } else if split && highlighted && outlined {
+            // Without the highlight, the focused outline only brightens.
+            mix(quiet_edge, colors().muted, 0.28)
+        } else {
+            quiet_edge
+        };
+        // A single terminal under the horizontal strip already
+        // has a title. Continue its program surface to the top edge.
+        let grip = if !can_drag {
+            let surface = terminal
+                .as_ref()
+                .and_then(|terminal| terminal.read(cx).program_surface());
+            div()
+                .h(px(PANE_GRIP_HEIGHT))
+                .flex_none()
+                .rounded_t(px(CARD_RADIUS - 1.0))
+                .when_some(surface, |grip, surface| {
+                    grip.bg(surface_tint(surface.into(), colors().terminal))
+                })
+                .into_any_element()
+        } else {
+            self.pane_header(session_id, pane_count > 1, cx)
+        };
+        let body = div()
+            .flex_1()
+            .min_h(px(0.0))
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(grip)
+            .when(self.chats.contains_key(&session_id), |body| {
+                body.child(self.chat_view(session_id, available_width, window, cx))
+            })
+            .when_some(terminal, |body, terminal| {
+                body.child(
+                    div()
+                        .flex_1()
+                        .min_h(px(0.0))
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .child(terminal),
+                )
+            });
+        let body = fade_pane(
+            body.when(dim && !active, |body| body.opacity(INACTIVE_PANE_OPACITY)),
+            session_id,
+            "content",
+            fading.filter(|_| dim),
+            |body, focus| {
+                body.opacity(INACTIVE_PANE_OPACITY + (1.0 - INACTIVE_PANE_OPACITY) * focus)
+            },
+        );
+        let pane = if flat {
+            div().relative().overflow_hidden()
+        } else {
+            card(colors().terminal)
+                .border_color(edge)
+                .when(joined, |panel| panel.rounded_r(px(0.0)).border_r(px(0.0)))
+        };
+        let pane = pane
+            .id(SharedString::from(format!("pane-{session_id}")))
+            .debug_selector(move || format!("pane-{session_id}"))
+            .size_full()
+            .min_w(px(80.0))
+            .min_h(px(48.0))
+            .flex()
+            .flex_col()
+            .when(is_source, |pane| pane.opacity(0.55))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, window, cx| {
+                    this.close_context_menu(cx);
+                    this.select_terminal(session_id, window, cx);
+                }),
+            )
+            .on_mouse_down(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    this.select_terminal(session_id, window, cx);
+                    let x: f32 = event.position.x.into();
+                    let y: f32 = event.position.y.into();
+                    this.open_context_menu(ContextMenuKind::Pane { session_id }, x, y, cx);
+                    cx.stop_propagation();
+                }),
+            )
+            .child(body)
+            .child(self.pane_drop_target(session_id, cx))
+            .child(self.pane_tab_drop_targets(session_id, cx));
+        let transition = fading.filter(|_| highlight);
+        let border = move |focus| mix(quiet_edge, lit_edge, focus);
+        if flat {
+            // A flat pane draws its outline over the content of a shared card.
+            let outline = pane_outline(corners).border_color(edge);
+            let outline = fade_pane(
+                outline,
+                session_id,
+                "edge",
+                transition,
+                move |outline, focus| outline.border_color(border(focus)),
+            );
+            pane.child(outline).into_any_element()
+        } else {
+            fade_pane(pane, session_id, "edge", transition, move |pane, focus| {
+                pane.border_color(border(focus))
+            })
+        }
+    }
+
+    // GPUI registers drop listeners during layout, before the drag starts.
+    fn pane_drop_target(&self, session_id: Uuid, cx: &mut Context<Self>) -> Stateful<Div> {
+        fn highlight<T>(
+            style: gpui::StyleRefinement,
+            _: &T,
+            _: &mut Window,
+            _: &mut App,
+        ) -> gpui::StyleRefinement {
+            style
+                .border_2()
+                .border_color(colors().accent)
+                .bg(colors().selection)
+        }
+        div()
+            .id(SharedString::from(format!("pane-drop-{session_id}")))
+            .absolute()
+            .top_0()
+            .left_0()
+            .right_0()
+            .bottom_0()
+            .rounded(px(CARD_RADIUS - 1.0))
+            .can_drop(move |value, _, _| {
+                value.is::<ExplorerPath>()
+                    || value.is::<gpui::ExternalPaths>()
+                    || value
+                        .downcast_ref::<PaneDrag>()
+                        .is_some_and(|drag| drag.session_id != session_id)
+            })
+            .drag_over::<ExplorerPath>(highlight)
+            .drag_over::<gpui::ExternalPaths>(highlight)
+            .on_drop(cx.listener(move |this, file: &ExplorerPath, window, cx| {
+                this.drop_paths_in_pane(session_id, std::slice::from_ref(&file.0), window, cx);
+            }))
+            .on_drop(
+                cx.listener(move |this, files: &gpui::ExternalPaths, window, cx| {
+                    this.drop_paths_in_pane(session_id, files.paths(), window, cx);
+                }),
+            )
+            .drag_over::<PaneDrag>(highlight)
+            .on_drop(cx.listener(move |this, drag: &PaneDrag, window, cx| {
+                this.swap_panes(drag.session_id, session_id, window, cx);
+            }))
     }
 
     /// The title moves a split pane.
     /// Keep the buttons outside the drag target so a click on an inactive
     /// pane always acts on that pane and never starts a reorder.
-    fn pane_header(
-        &self,
-        drag: PaneDrag,
-        tile: Tile,
-        can_zoom: bool,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let session_id = drag.session_id;
+    fn pane_header(&self, session_id: Uuid, can_zoom: bool, cx: &mut Context<Self>) -> AnyElement {
+        let (title, tile) = self
+            .pane_identity_by_id(session_id, cx)
+            .map(|identity| (identity.title, identity.tile))
+            .unwrap_or_else(|| ("Terminal".into(), Tile::TERMINAL));
+        let drag = PaneDrag {
+            session_id,
+            title,
+            terminal: self
+                .terminals
+                .get(&session_id)
+                .map(|terminal| terminal.downgrade()),
+        };
         let active = self.pane_focus.active == Some(session_id);
         let zoomed = self
             .snapshot
