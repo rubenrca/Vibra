@@ -274,10 +274,12 @@ pub struct DiffView {
     file_preview: Option<(PathBuf, gpui::Entity<FileView>)>,
     focus_handle: FocusHandle,
     refreshing: bool,
+    refresh_pending: bool,
     /// First snapshot for the current root has finished (success, none, or error).
     snapshot_settled: bool,
     branch_refreshing: bool,
     history_refreshing: bool,
+    snapshot_error: Option<SharedString>,
     error: Option<SharedString>,
     snapshot_request_id: u64,
     branch_request_id: u64,
@@ -476,9 +478,11 @@ impl DiffView {
             file_preview: None,
             focus_handle: cx.focus_handle(),
             refreshing: false,
+            refresh_pending: false,
             snapshot_settled: false,
             branch_refreshing: false,
             history_refreshing: false,
+            snapshot_error: None,
             error: None,
             snapshot_request_id: 0,
             branch_request_id: 0,
@@ -739,7 +743,7 @@ impl DiffView {
         Option<PathBuf>,
         Arc<crate::ui::workspace_view::FileStatusIndex>,
     ) {
-        let snapshot = self.snapshot.as_ref();
+        let snapshot = self.worktree().1;
         let index = self.status_index.get_or_init(|| {
             Arc::new(
                 snapshot
@@ -851,6 +855,28 @@ impl DiffView {
         cx.notify();
     }
 
+    pub(crate) fn worktree(&self) -> (&std::path::Path, Option<&GitRepositorySnapshot>) {
+        let snapshot = self
+            .snapshot
+            .as_ref()
+            .filter(|_| self.snapshot_error.is_none());
+        (&self.context_root, snapshot)
+    }
+
+    fn visible_error(&self) -> Option<SharedString> {
+        let mode_error = match self.mode {
+            GitPanelMode::Branch => self.branch_error.as_ref(),
+            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => self.turn_error.as_ref(),
+            GitPanelMode::History => self.commit_error.as_ref(),
+            GitPanelMode::Worktree => None,
+        };
+        mode_error
+            .or(self.snapshot_error.as_ref())
+            .or(self.error.as_ref())
+            .cloned()
+    }
+
+    /// Visibility of Changes itself. Files and the footer only need the worktree.
     pub fn set_panel_visible(&mut self, visible: bool, cx: &mut Context<Self>) {
         if self.panel_visible == visible {
             return;
@@ -1145,14 +1171,7 @@ impl Render for DiffView {
                 .child(file.clone())
                 .into_any_element();
         }
-        let error = match self.mode {
-            GitPanelMode::Branch => self.branch_error.clone().or_else(|| self.error.clone()),
-            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => {
-                self.turn_error.clone().or_else(|| self.error.clone())
-            }
-            GitPanelMode::History => self.commit_error.clone().or_else(|| self.error.clone()),
-            GitPanelMode::Worktree => self.error.clone(),
-        };
+        let error = self.visible_error();
         let empty_message = self.empty_message().or_else(|| {
             (self.mode == GitPanelMode::History && self.selected_commit.is_none())
                 .then_some("Select a commit to browse its changes.")

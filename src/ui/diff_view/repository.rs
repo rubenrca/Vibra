@@ -200,7 +200,9 @@ impl DiffView {
         self.history_request_id = self.history_request_id.wrapping_add(1);
         self.diff_request_id = self.diff_request_id.wrapping_add(1);
         self.refreshing = false;
+        self.refresh_pending = false;
         self.snapshot_settled = false;
+        self.snapshot_error = None;
         self.branch_refreshing = false;
         self.history_refreshing = false;
         self.branch_changes = None;
@@ -210,13 +212,16 @@ impl DiffView {
         self.h_offset = 0.0;
         cx.emit(DiffViewEvent::Changed);
         cx.notify();
-        if self.panel_visible {
-            self.refresh_visible_sources(true, cx);
-        }
+        self.refresh_visible_sources(true, cx);
     }
 
     pub fn refresh_now(&mut self, cx: &mut Context<Self>) {
+        self.refresh_pending = self.refreshing;
         self.refresh_visible_sources(true, cx);
+    }
+
+    pub(crate) fn poll(&mut self, cx: &mut Context<Self>) {
+        self.refresh_visible_sources(false, cx);
     }
 
     /// Quiet refresh from workspace file events (no loading flash).
@@ -224,9 +229,9 @@ impl DiffView {
         if reload_preview && let Some((_, file)) = &self.file_preview {
             file.update(cx, |file, cx| file.reload(cx));
         }
-        if self.panel_visible {
-            self.refresh_visible_sources(false, cx);
-        }
+        // Replay one refresh if files changed while Git was scanning.
+        self.refresh_pending = self.refreshing;
+        self.poll(cx);
     }
 
     pub(super) fn refresh_visible_sources(&mut self, notify_loading: bool, cx: &mut Context<Self>) {
@@ -234,7 +239,12 @@ impl DiffView {
             return;
         }
         self.refresh(notify_loading, cx);
-        if self.mode != GitPanelMode::History || self.return_to_scope.is_some() {
+        if !self.panel_visible && !self.review_expanded {
+            return;
+        }
+        if self.panel_visible
+            && (self.mode != GitPanelMode::History || self.return_to_scope.is_some())
+        {
             self.refresh_graph(notify_loading, cx);
         }
         match self.mode {
@@ -307,18 +317,16 @@ impl DiffView {
             async move { port.snapshot(&root) },
             |this, result, cx| {
                 this.refreshing = false;
-                let mut changed = !this.snapshot_settled;
+                let mut changed =
+                    !this.snapshot_settled || this.snapshot_error.is_some() || this.error.is_some();
                 this.snapshot_settled = true;
                 match result {
                     Ok(Some(snapshot)) => {
-                        changed = this.snapshot.as_ref() != Some(&snapshot);
-                        this.apply_snapshot(snapshot, cx);
+                        changed |= this.apply_snapshot(snapshot, cx);
                     }
                     Ok(None) => {
-                        if this.snapshot.is_some() || this.error.is_some() {
-                            changed = true;
-                        }
-                        this.snapshot = None;
+                        changed |= this.snapshot.take().is_some();
+                        this.snapshot_error = None;
                         this.status_index.take();
                         if this.mode == GitPanelMode::Worktree {
                             this.expanded.clear();
@@ -328,8 +336,11 @@ impl DiffView {
                         this.error = None;
                     }
                     Err(error) => {
-                        this.error = Some(format!("Git: {error:#}").into());
-                        changed = true;
+                        let error = gpui::SharedString::from(format!("Git: {error:#}"));
+                        // Preserve open documents through a transient Git error,
+                        // but don't publish stale status to the footer or Files.
+                        changed = this.snapshot_error.as_ref() != Some(&error);
+                        this.snapshot_error = Some(error);
                     }
                 }
                 if matches!(this.mode, GitPanelMode::LatestTurn | GitPanelMode::ChatTurn) && changed
@@ -337,7 +348,11 @@ impl DiffView {
                     this.refresh_turn(false, cx);
                 }
                 if changed {
+                    cx.emit(DiffViewEvent::Changed);
                     cx.notify();
+                }
+                if std::mem::take(&mut this.refresh_pending) {
+                    this.poll(cx);
                 }
             },
         ));
@@ -941,24 +956,22 @@ impl DiffView {
         &mut self,
         snapshot: GitRepositorySnapshot,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
+        self.snapshot_error = None;
         self.error = None;
-        let snapshot_unchanged = self.snapshot.as_ref() == Some(&snapshot);
         if self.mode == GitPanelMode::Worktree {
+            // Even equal counts may hide changes in an expanded file on disk.
             self.reconcile_documents(&snapshot, None, None);
         }
-        if snapshot_unchanged {
-            if self.mode == GitPanelMode::Worktree {
-                self.load_missing_expanded(cx);
-            }
-            return;
+        let changed = self.snapshot.as_ref() != Some(&snapshot);
+        if changed {
+            self.status_index.take();
+            self.snapshot = Some(snapshot);
         }
-        self.status_index.take();
-        self.snapshot = Some(snapshot);
         if self.mode == GitPanelMode::Worktree {
             self.load_missing_expanded(cx);
         }
-        cx.emit(DiffViewEvent::Changed);
+        changed
     }
 
     fn evict_diff_caches(&mut self) {

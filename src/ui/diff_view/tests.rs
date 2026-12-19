@@ -1070,3 +1070,33 @@ fn reconcile_keeps_cached_and_pending_sources_only_while_current(cx: &mut gpui::
     });
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui::test]
+fn status_recovers_after_a_git_error_even_when_the_files_did_not_change(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::infrastructure::git::GitCliPort;
+    let root = committed_repository();
+    let view = cx.new(|cx| DiffView::new(root.clone(), Arc::new(GitCliPort::default()), cx));
+    view.update(cx, |view, cx| view.poll(cx));
+    cx.run_until_parked();
+    let before = view.update(cx, |view, _| view.worktree().1.unwrap().clone());
+    let index = root.join(".git/index");
+    let original = std::fs::read(&index).unwrap();
+    std::fs::write(&index, "invalid index").unwrap();
+    view.update(cx, |view, cx| view.poll(cx));
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert!(view.visible_error().is_some());
+        assert!(view.worktree().1.is_none());
+        assert!(view.status_index().0.is_none());
+    });
+    std::fs::write(index, original).unwrap();
+    view.update(cx, |view, cx| view.refresh_now(cx));
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert!(view.visible_error().is_none());
+        assert_eq!(view.worktree().1, Some(&before));
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}

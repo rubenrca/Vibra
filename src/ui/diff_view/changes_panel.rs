@@ -116,14 +116,7 @@ impl DiffView {
         let show_history =
             history && self.selected_commit.is_none() && self.empty_message().is_none();
         let show_graph = !history || self.return_to_scope.is_some();
-        let error = match self.mode {
-            GitPanelMode::Branch => self.branch_error.clone().or_else(|| self.error.clone()),
-            GitPanelMode::LatestTurn | GitPanelMode::ChatTurn => {
-                self.turn_error.clone().or_else(|| self.error.clone())
-            }
-            GitPanelMode::History => self.commit_error.clone().or_else(|| self.error.clone()),
-            GitPanelMode::Worktree => self.error.clone(),
-        };
+        let error = self.visible_error();
         div()
             .id("git-changes-panel")
             .debug_selector(|| "git-changes-panel".into())

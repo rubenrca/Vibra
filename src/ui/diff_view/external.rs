@@ -35,7 +35,9 @@ impl DiffView {
         self.review_expanded = true;
         self.snapshot_settled = true;
         self.error = None;
-        self.apply_snapshot(snapshot, cx);
+        if self.apply_snapshot(snapshot, cx) {
+            cx.emit(DiffViewEvent::Changed);
+        }
         cx.notify();
     }
 
