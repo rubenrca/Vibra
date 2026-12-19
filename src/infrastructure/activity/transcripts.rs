@@ -20,7 +20,8 @@ use crate::domain::agents::AgentKind;
 
 /// The end of a transcript holds its latest turn; tool output can make a
 /// single line long, so the first look is generous and the second more so.
-const TAIL_BYTES: [u64; 2] = [2 * 1024 * 1024, 16 * 1024 * 1024];
+const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
+const TAIL_BYTES: [u64; 2] = [2 * 1024 * 1024, MAX_RECORD_BYTES];
 /// A session that has not written its transcript yet is looked for again after this.
 const MISSING_RETRY: Duration = Duration::from_secs(10);
 /// How deep the transcript folders nest: subagents sit below their session.
@@ -137,8 +138,14 @@ impl ContextReader {
 #[derive(Default)]
 pub struct TokenCounter {
     ledger: TokenLedger,
-    /// How far each transcript has been read.
-    cursors: HashMap<PathBuf, u64>,
+    cursors: HashMap<PathBuf, TranscriptCursor>,
+}
+
+#[derive(Clone, Copy, Default)]
+struct TranscriptCursor {
+    length: u64,
+    offset: u64,
+    skipping: bool,
 }
 
 impl TokenCounter {
@@ -167,31 +174,40 @@ impl TokenCounter {
         let Ok(length) = fs::metadata(path).map(|metadata| metadata.len()) else {
             return;
         };
-        let mut start = self.cursors.get(path).copied().unwrap_or(0);
-        if length < start {
-            // Rewritten rather than appended: read it again.
-            start = 0;
-        }
-        if length == start {
+        let mut cursor = self.cursors.get(path).copied().unwrap_or_default();
+        if length == cursor.length {
             return;
+        }
+        if length < cursor.length {
+            cursor = TranscriptCursor::default();
         }
         let Ok(mut file) = File::open(path) else {
             return;
         };
-        if file.seek(SeekFrom::Start(start)).is_err() {
+        if file.seek(SeekFrom::Start(cursor.offset)).is_err() {
             return;
         }
-        let session = path.to_string_lossy().into_owned();
-        let mut reader = BufReader::with_capacity(64 * 1024, file);
+        let session = path.to_string_lossy();
+        let mut reader = BufReader::with_capacity(64 * 1024, file.take(length - cursor.offset));
         let mut line = Vec::new();
-        let mut consumed = start;
         loop {
             line.clear();
-            match reader.read_until(b'\n', &mut line) {
-                Ok(0) | Err(_) => break,
-                // A line still being written is read next time, whole.
-                Ok(_) if line.last() != Some(&b'\n') => break,
-                Ok(read) => consumed += read as u64,
+            let Ok(read) = Read::by_ref(&mut reader)
+                .take(MAX_RECORD_BYTES)
+                .read_until(b'\n', &mut line)
+            else {
+                return;
+            };
+            let complete = line.last() == Some(&b'\n');
+            // Retry a partial record when the file grows. Discard oversized
+            // tool output in bounded chunks through its terminating newline.
+            if read == 0 || (!complete && !cursor.skipping && (read as u64) < MAX_RECORD_BYTES) {
+                break;
+            }
+            cursor.offset += read as u64;
+            if cursor.skipping || !complete {
+                cursor.skipping = !complete;
+                continue;
             }
             let Ok(text) = std::str::from_utf8(&line) else {
                 continue;
@@ -209,7 +225,8 @@ impl TokenCounter {
                 }
             }
         }
-        self.cursors.insert(path.to_path_buf(), consumed);
+        cursor.length = length;
+        self.cursors.insert(path.to_path_buf(), cursor);
     }
 }
 
@@ -217,11 +234,16 @@ impl TokenCounter {
 fn latest_context(path: &Path, provider: Provider, length: u64) -> Option<ContextFill> {
     for tail in TAIL_BYTES {
         let start = length.saturating_sub(tail);
-        let text = read_from(path, start)?;
-        // A tail that starts mid-line drops that first, partial line.
-        let lines = text.lines().skip(usize::from(start > 0));
-        let lines: Vec<&str> = lines.collect();
-        let fill = lines.iter().rev().find_map(|line| match provider {
+        let mut file = File::open(path).ok()?;
+        file.seek(SeekFrom::Start(start)).ok()?;
+        let mut bytes = Vec::with_capacity((length - start) as usize);
+        file.take(length - start).read_to_end(&mut bytes).ok()?;
+        let text = String::from_utf8_lossy(&bytes);
+        let mut lines = text.lines();
+        if start > 0 {
+            lines.next();
+        }
+        let fill = lines.rev().find_map(|line| match provider {
             Provider::Claude => claude_turn(line)
                 .filter(|turn| !turn.sidechain && turn.context > 0)
                 .map(|turn| ContextFill {
@@ -244,14 +266,6 @@ fn latest_context(path: &Path, provider: Provider, length: u64) -> Option<Contex
         }
     }
     None
-}
-
-fn read_from(path: &Path, start: u64) -> Option<String> {
-    let mut file = File::open(path).ok()?;
-    file.seek(SeekFrom::Start(start)).ok()?;
-    let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).ok()?;
-    Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
 /// Session ids name files, so only plain ids are looked up.
@@ -463,6 +477,28 @@ mod tests {
                 window: 475_000
             }
         );
+        fs::remove_dir_all(home).unwrap();
+    }
+
+    #[test]
+    fn oversized_records_are_skipped_even_across_appends() {
+        let home = temp_home();
+        let path = home.join("test.jsonl");
+        let mut file = File::create(&path).unwrap();
+        file.set_len(MAX_RECORD_BYTES + 1).unwrap();
+        file.seek(SeekFrom::End(0)).unwrap();
+        let mut counter = TokenCounter::default();
+        counter.read(&path, Provider::Claude, 0);
+        assert_eq!(counter.cursors[&path].offset, MAX_RECORD_BYTES + 1);
+
+        let now = crate::domain::clock::unix_now() as i64;
+        let at = chrono::DateTime::from_timestamp(now, 0)
+            .unwrap()
+            .to_rfc3339();
+        writeln!(file, "{}", claude_line("tail", &at, 0, false)).unwrap();
+        writeln!(file, "{}", claude_line("next", &at, 0, false)).unwrap();
+        counter.read(&path, Provider::Claude, 0);
+        assert_eq!(counter.ledger.history(local_day(now, 0)).total(), 15);
         fs::remove_dir_all(home).unwrap();
     }
 
