@@ -827,9 +827,10 @@ fn last_turn_excludes_earlier_and_later_edits_and_survives_graph_review(
     let head = read_git(&root, &["rev-parse", "HEAD"]);
     let index = read_git(&root, &["ls-files", "--stage"]);
     let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
-    let (ready, summary) = view.update(cx, |view, cx| {
+    let (signal, ready) = async_channel::bounded(1);
+    let summary = view.update(cx, |view, cx| {
         view.set_mode(GitPanelMode::LatestTurn, cx);
-        view.mark_turn_started(pane, root.clone(), "Codex".into(), cx)
+        view.mark_turn_started(pane, root.clone(), "Codex".into(), Some(signal), cx)
     });
     cx.run_until_parked();
     ready.try_recv().unwrap();
@@ -874,8 +875,9 @@ fn last_turn_excludes_earlier_and_later_edits_and_survives_graph_review(
 
     // The next turn must stay in Last turn while the chat can independently
     // revisit an old comparison, even if the worktree no longer matches.
-    let (ready, next) = view.update(cx, |view, cx| {
-        view.mark_turn_started(pane, root.clone(), "Codex".into(), cx)
+    let (signal, ready) = async_channel::bounded(1);
+    let next = view.update(cx, |view, cx| {
+        view.mark_turn_started(pane, root.clone(), "Codex".into(), Some(signal), cx)
     });
     cx.run_until_parked();
     ready.try_recv().unwrap();
@@ -917,7 +919,7 @@ fn latest_turn_is_scoped_to_the_repository_even_when_switched_mid_capture(
     let pane = Uuid::new_v4();
     let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
     view.update(cx, |view, cx| {
-        view.mark_turn_started(pane, root.clone(), "Claude".into(), cx);
+        view.mark_turn_started(pane, root.clone(), "Claude".into(), None, cx);
         view.set_mode(GitPanelMode::LatestTurn, cx);
         view.set_root(second.clone(), cx);
     });
@@ -941,4 +943,22 @@ fn latest_turn_is_scoped_to_the_repository_even_when_switched_mid_capture(
     });
     std::fs::remove_dir_all(root).unwrap();
     std::fs::remove_dir_all(second).unwrap();
+}
+
+#[gpui::test]
+fn aborted_chat_does_not_replace_last_turn(cx: &mut gpui::TestAppContext) {
+    let root = committed_repository();
+    let (view, cx) = cx.add_window_view(|_, cx| review_view(&root, cx));
+    let (signal, ready) = async_channel::bounded(1);
+    let summary = view.update(cx, |view, cx| {
+        let pane = Uuid::new_v4();
+        let summary = view.mark_turn_started(pane, root.clone(), "Codex".into(), Some(signal), cx);
+        ready.close();
+        view.mark_turn_finished(pane);
+        summary
+    });
+    cx.run_until_parked();
+    assert!(summary.is_closed());
+    view.update(cx, |view, _| assert!(view.turn_baselines.is_empty()));
+    std::fs::remove_dir_all(root).unwrap();
 }

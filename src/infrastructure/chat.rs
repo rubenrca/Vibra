@@ -48,11 +48,30 @@ pub enum ChatEvent {
     Finished(Result<(), String>),
 }
 
-pub struct ChatJob(Arc<AtomicBool>);
+pub struct ChatJob(Arc<JobState>);
+
+struct JobState {
+    baseline: Receiver<()>,
+    cancelled: AtomicBool,
+    started: AtomicBool,
+}
 
 impl ChatJob {
+    fn new(baseline: Receiver<()>) -> Self {
+        Self(Arc::new(JobState {
+            baseline,
+            cancelled: AtomicBool::new(false),
+            started: AtomicBool::new(false),
+        }))
+    }
+
     pub fn stop(&self) {
-        self.0.store(true, Ordering::Release);
+        self.0.cancelled.store(true, Ordering::Release);
+        self.0.baseline.close();
+    }
+
+    pub fn started(&self) -> bool {
+        self.0.started.load(Ordering::Acquire)
     }
 }
 
@@ -71,16 +90,21 @@ pub fn start(
         "Enter a message of up to 64 KiB."
     );
     let command = agent_command(&request)?;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    let job = ChatJob(cancelled.clone());
+    let job = ChatJob::new(baseline);
+    let state = job.0.clone();
     let (tx, rx) = async_channel::bounded(128);
     std::thread::Builder::new()
         .name("vibra-chat".into())
         .spawn(move || {
             // Even a very fast tool must not race the initial Git snapshot.
             // A missing repository or a failed capture never blocks chat.
-            let _ = baseline.recv_blocking();
-            let result = run(command, &request, &cancelled, &tx);
+            let _ = state.baseline.recv_blocking();
+            let result = if state.cancelled.load(Ordering::Acquire) {
+                Err(anyhow::anyhow!("Stopped."))
+            } else {
+                state.started.store(true, Ordering::Release);
+                run(command, &request, &state.cancelled, &tx)
+            };
             let _ = tx.send_blocking(ChatEvent::Finished(result.map_err(|e| format!("{e:#}"))));
         })
         .context("Could not start the chat worker.")?;
@@ -624,19 +648,32 @@ $(exit 12)' ] || exit 17
     }
 
     #[test]
+    fn cancellation_releases_the_worker_even_if_git_never_answers() {
+        let (ready, baseline) = async_channel::bounded(1);
+        let (job, events) = start(request(), baseline).unwrap();
+        job.stop();
+        assert!(ready.is_closed());
+        assert_eq!(
+            events.recv_blocking(),
+            Ok(ChatEvent::Finished(Err("Stopped.".into())))
+        );
+        assert!(!job.started());
+    }
+
+    #[test]
     fn cancelling_a_silent_agent_returns_without_waiting_for_its_descendant() {
         let (tx, _) = async_channel::bounded(4);
         let mut command = Command::new("/bin/sh");
         command.args(["-c", "cat >/dev/null; sleep 30 & wait"]);
         let start = std::time::Instant::now();
-        let cancelled = Arc::new(AtomicBool::new(false));
-        let job = ChatJob(cancelled.clone());
+        let job = ChatJob::new(async_channel::bounded(1).1);
+        let state = job.0.clone();
         let stop = std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(70));
             drop(job);
         });
         assert_eq!(
-            run(command, &request(), &cancelled, &tx)
+            run(command, &request(), &state.cancelled, &tx)
                 .unwrap_err()
                 .to_string(),
             "Stopped."

@@ -49,6 +49,8 @@ pub(super) fn stream_command(
     cancelled: &AtomicBool,
     mut on_line: impl FnMut(&[u8]) -> Result<()>,
 ) -> Result<(std::process::ExitStatus, Vec<u8>)> {
+    // A chat can be cancelled while its initial Git capture is in flight.
+    anyhow::ensure!(!cancelled.load(Ordering::Acquire), "Stopped.");
     let child = command
         .process_group(0)
         .stdin(Stdio::piped())
@@ -393,6 +395,19 @@ mod tests {
             stdout: 256 * 1024,
             stderr: 1024,
         }
+    }
+
+    #[test]
+    fn an_already_cancelled_turn_does_not_attempt_to_start_an_agent() {
+        let error = stream_command(
+            &mut Command::new("/dev/null/no-command"),
+            b"",
+            limits(),
+            &AtomicBool::new(true),
+            |_| Ok(()),
+        )
+        .unwrap_err();
+        assert_eq!(error.to_string(), "Stopped.");
     }
 
     #[test]

@@ -370,11 +370,13 @@ impl WorkspaceView {
             model: chat.model.clone(),
             effort: chat.effort,
         };
-        let (baseline, comparison) = self.diff_view.update(cx, |view, cx| {
+        let (ready, baseline) = async_channel::bounded(1);
+        let comparison = self.diff_view.update(cx, |view, cx| {
             view.mark_turn_started(
                 id,
                 request.directory.clone(),
                 chat.agent.label().to_owned(),
+                Some(ready),
                 cx,
             )
         });
@@ -427,22 +429,27 @@ impl WorkspaceView {
                     Err(_) => return,
                 }
             };
-            if this
-                .update(cx, |this, cx| {
-                    this.diff_view
-                        .update(cx, |view, _| view.mark_turn_finished(id));
-                    if let Some(turn) = this.chats.get_mut(&id).and_then(|pane| pane.turn.as_mut())
-                    {
-                        turn.work.duration = turn.started.elapsed().as_secs();
-                        turn.activity = "Checking changes".into();
-                    }
-                    cx.notify();
-                })
-                .is_err()
-            {
+            let Ok(started) = this.update(cx, |this, cx| {
+                this.diff_view
+                    .update(cx, |view, _| view.mark_turn_finished(id));
+                let Some(turn) = this.chats.get_mut(&id).and_then(|pane| pane.turn.as_mut()) else {
+                    return false;
+                };
+                turn.work.duration = turn.started.elapsed().as_secs();
+                if !turn.job.started() {
+                    return false;
+                }
+                turn.activity = "Checking changes".into();
+                cx.notify();
+                true
+            }) else {
                 return;
-            }
-            let changes = comparison.recv().await.ok();
+            };
+            let changes = if started {
+                comparison.recv().await.ok()
+            } else {
+                None
+            };
             let _ = this.update(cx, |this, cx| {
                 this.finish_chat(id, result.err(), changes, cx)
             });

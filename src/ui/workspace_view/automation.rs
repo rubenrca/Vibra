@@ -413,7 +413,7 @@ impl WorkspaceView {
         {
             let cwd = terminal.read(cx).current_working_directory();
             self.diff_view.update(cx, |view, cx| {
-                view.mark_turn_started(pane_id, cwd, current.kind.clone(), cx);
+                view.mark_turn_started(pane_id, cwd, current.kind.clone(), None, cx);
             });
         } else if matches!(
             previous,

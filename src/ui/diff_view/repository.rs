@@ -45,19 +45,16 @@ impl DiffView {
     }
 
     /// Start and finish captures are serialized per turn, even when a short
-    /// command exits before the first capture finishes. Chat workers use the
-    /// returned signal to wait for their baseline before starting the CLI.
+    /// command exits before the first capture finishes. Only chats wait for
+    /// the baseline. A closed ready channel means the user stopped before launch.
     pub fn mark_turn_started(
         &mut self,
         pane: uuid::Uuid,
         cwd: PathBuf,
         agent: String,
+        ready: Option<async_channel::Sender<()>>,
         cx: &mut Context<Self>,
-    ) -> (
-        async_channel::Receiver<()>,
-        async_channel::Receiver<ChatChanges>,
-    ) {
-        let (ready, ready_rx) = async_channel::bounded(1);
+    ) -> async_channel::Receiver<ChatChanges> {
         let (summary, summary_rx) = async_channel::bounded(1);
         let (stop, stopped) = async_channel::bounded(1);
         self.turn_stops.insert(pane, stop);
@@ -65,7 +62,11 @@ impl DiffView {
         let started = Instant::now();
         let task = cx.background_spawn(async move {
             let capture = port.capture_worktree(&cwd);
-            let _ = ready.try_send(());
+            if let Some(ready) = ready
+                && ready.try_send(()).is_err()
+            {
+                return Ok(None);
+            }
             capture
         });
         let port = self.git_port.clone();
@@ -150,7 +151,7 @@ impl DiffView {
             });
         })
         .detach();
-        (ready_rx, summary_rx)
+        summary_rx
     }
 
     pub fn mark_turn_finished(&mut self, pane: uuid::Uuid) {
