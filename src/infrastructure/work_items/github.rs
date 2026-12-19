@@ -113,9 +113,14 @@ pub(super) fn graphql(query: &str, variables: Value) -> Result<Value> {
     )?)
 }
 
-pub(super) fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
+pub(super) fn repositories(query: &WorkQuery) -> BTreeMap<String, uuid::Uuid> {
     let mut repositories = BTreeMap::new();
+    let mut seen = std::collections::HashSet::new();
     for project in &query.projects {
+        if !seen.insert(&project.root) {
+            continue;
+        }
+
         if let Ok(bytes) = bounded_output(
             Command::new(crate::infrastructure::git::git_program())
                 .args(["remote", "-v"])
@@ -133,6 +138,13 @@ pub(super) fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
             }
         }
     }
+    repositories
+}
+
+pub(super) fn list(
+    query: &WorkQuery,
+    repositories: &BTreeMap<String, uuid::Uuid>,
+) -> Result<WorkItemsPage> {
     if repositories.is_empty() {
         // A local-only space has nothing to query. Do not ask the CLI for
         // credentials or cache this result as a successful GitHub refresh.
@@ -183,7 +195,6 @@ pub(super) fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
             let jobs: Vec<_> = chunk
                 .iter()
                 .map(|(repo, kind, search)| {
-                    let repositories = &repositories;
                     scope.spawn(move || {
                         let result =
                             fetch_search(search).and_then(|data| parse_page(&data, repositories));
@@ -461,17 +472,42 @@ mod tests {
 
     #[test]
     fn no_remotes_never_require_a_github_account() {
+        let root = std::env::temp_dir().join(format!("vibra-local-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).unwrap();
+        for args in [
+            &["init", "-q"][..],
+            &[
+                "remote",
+                "add",
+                "origin",
+                "https://git.example.invalid/project/repo.git",
+            ],
+        ] {
+            assert!(
+                Command::new(crate::infrastructure::git::git_program())
+                    .current_dir(&root)
+                    .args(args)
+                    .status()
+                    .unwrap()
+                    .success()
+            );
+        }
         for assigned_to_me in [false, true] {
-            let page = list(&WorkQuery {
-                projects: Vec::new(),
+            let request = super::super::WorkList::new(WorkQuery {
+                projects: vec![super::super::InboxProject {
+                    id: uuid::Uuid::new_v4(),
+                    root: root.clone(),
+                }],
                 assigned_to_me,
                 status: None,
-            })
-            .unwrap();
+            });
+            assert!(request.cache.is_none());
+            let page = request.fetch().unwrap();
             assert!(!page.connected);
             assert!(page.items.is_empty());
             assert!(page.warning.as_deref().unwrap().contains("GitHub remote"));
         }
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

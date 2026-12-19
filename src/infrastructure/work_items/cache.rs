@@ -39,17 +39,20 @@ impl ListCache {
     /// Run off the UI thread. `gh auth token` only reads local credentials;
     /// no network request is needed to identify the cache's account. Only its
     /// digest is persisted, never the token itself.
-    pub fn new(query: &WorkQuery) -> Option<Self> {
+    pub fn new(
+        query: &WorkQuery,
+        repositories: &std::collections::BTreeMap<String, uuid::Uuid>,
+    ) -> Option<Self> {
         let credential =
             github::gh_output(&["auth", "token", "--hostname", "github.com"], None).ok()?;
         let credential = credential.trim_ascii();
         if credential.is_empty() {
             return None;
         }
-        Self::at(cache_root()?, query, credential)
+        Self::at(cache_root()?, &(query, repositories), credential)
     }
 
-    fn at(root: PathBuf, query: &WorkQuery, credential: &[u8]) -> Option<Self> {
+    fn at(root: PathBuf, query: &impl Serialize, credential: &[u8]) -> Option<Self> {
         let mut digest = Sha256::new();
         digest.update(Sha256::digest(credential));
         digest.update(serde_json::to_vec(query).ok()?);

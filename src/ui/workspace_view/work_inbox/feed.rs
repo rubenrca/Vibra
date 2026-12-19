@@ -209,16 +209,15 @@ impl WorkspaceView {
         feed.query = Some(query.clone());
         feed.loading = true;
         feed._task = Some(cx.spawn(async move |this, cx| {
-            let cache_query = query.clone();
-            let (cache, cached) = cx
+            let (request, cached) = cx
                 .background_spawn(async move {
-                    let cache = work_items::ListCache::new(&cache_query);
+                    let request = work_items::WorkList::new(query);
                     let cached = if restore_cache {
-                        cache.as_ref().and_then(work_items::ListCache::load)
+                        request.cached()
                     } else {
                         None
                     };
-                    (cache, cached)
+                    (request, cached)
                 })
                 .await;
             if let Some(page) = cached {
@@ -228,15 +227,7 @@ impl WorkspaceView {
                     }
                 });
             }
-            let result = cx
-                .background_spawn(async move {
-                    let result = work_items::list(&query);
-                    if let (Some(cache), Ok(page)) = (cache, &result) {
-                        cache.save(page);
-                    }
-                    result
-                })
-                .await;
+            let result = cx.background_spawn(async move { request.fetch() }).await;
             let _ = this.update(cx, |this, cx| {
                 if this.work_inbox.github.accept(generation, result) {
                     this.inbox_items_updated(true, cx);

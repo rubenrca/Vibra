@@ -4,7 +4,7 @@ mod cache;
 mod detail;
 mod github;
 mod review;
-pub use cache::ListCache;
+use cache::ListCache;
 pub use detail::{
     checkout_pull_request, github_check_job, load_check_log, load_checks, load_commit_diff,
     load_commits, load_compare_diff, load_detail, load_diff, load_full_file, post_comment,
@@ -46,8 +46,39 @@ pub struct WorkItemsPage {
     pub failed_scopes: Vec<(String, WorkKind)>,
 }
 
-pub fn list(query: &WorkQuery) -> Result<WorkItemsPage> {
-    github::list(query)
+/// Resolve local remotes once, before consulting the account-specific cache.
+pub struct WorkList {
+    query: WorkQuery,
+    repositories: std::collections::BTreeMap<String, Uuid>,
+    cache: Option<ListCache>,
+}
+
+impl WorkList {
+    pub fn new(query: WorkQuery) -> Self {
+        let repositories = github::repositories(&query);
+        let cache = if repositories.is_empty() {
+            None
+        } else {
+            ListCache::new(&query, &repositories)
+        };
+        Self {
+            query,
+            repositories,
+            cache,
+        }
+    }
+
+    pub fn cached(&self) -> Option<WorkItemsPage> {
+        self.cache.as_ref()?.load()
+    }
+
+    pub fn fetch(self) -> Result<WorkItemsPage> {
+        let page = github::list(&self.query, &self.repositories)?;
+        if let Some(cache) = self.cache {
+            cache.save(&page);
+        }
+        Ok(page)
+    }
 }
 
 /// Vibra no longer connects to Linear. Delete the API key and the list
