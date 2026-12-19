@@ -166,7 +166,8 @@ fn native_engine_errors_invalidate_the_terminal_once() {
         failure: Mutex::new(None),
         last_snapshot: Mutex::new(Arc::new(TerminalSnapshot::default())),
         events,
-        shutdown_requested: Arc::new(AtomicBool::new(false)),
+        signal: UnixStream::pair().unwrap().0,
+        shutdown_requested: AtomicBool::new(false),
     };
     assert!(
         engine
@@ -881,6 +882,28 @@ fn profile_sessions() {
         "PROFILE PTY roundtrip (100us observation polling): median_ms={:.3} p95_ms={:.3}",
         latency[15], latency[28]
     );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn child_exit_wakes_poll_independently_of_pty_output() {
+    let mut child = std::process::Command::new("/bin/sh")
+        .args(["-c", "read line; exit 7"])
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    let watch = child_exit_notification(&child).unwrap();
+    let mut event = libc::pollfd {
+        fd: watch.as_raw_fd(),
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    assert_eq!(unsafe { libc::poll(&mut event, 1, 0) }, 0);
+    drop(child.stdin.take());
+    let ready = unsafe { libc::poll(&mut event, 1, 2000) };
+    assert_eq!(child.wait().unwrap().code(), Some(7));
+    assert_eq!(ready, 1);
+    assert_ne!(event.revents & libc::POLLIN, 0);
 }
 
 #[test]

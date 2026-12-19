@@ -68,7 +68,6 @@ enum PtyInput {
 struct PtyWorkerControl {
     inputs: mpsc::Receiver<PtyInput>,
     signal: UnixStream,
-    shutdown_requested: Arc<AtomicBool>,
     pending_resize: Arc<Mutex<Option<TerminalSize>>>,
     program_status: Arc<Mutex<ProgramStatusTracker>>,
 }
@@ -81,10 +80,21 @@ struct TerminalEngine {
     failure: Mutex<Option<String>>,
     last_snapshot: Mutex<Arc<TerminalSnapshot>>,
     events: Sender<TerminalEvent>,
-    shutdown_requested: Arc<AtomicBool>,
+    signal: UnixStream,
+    shutdown_requested: AtomicBool,
 }
 
 impl TerminalEngine {
+    fn wake_worker(&self) {
+        // A full socket already holds a wakeup. The queues own the payload.
+        let _ = (&self.signal).write_all(&[1]);
+    }
+
+    fn shutdown(&self) {
+        self.shutdown_requested.store(true, Ordering::Release);
+        self.wake_worker();
+    }
+
     fn fail(&self, message: impl Into<String>) {
         let mut failure = self
             .failure
@@ -98,7 +108,7 @@ impl TerminalEngine {
                 .force_send(TerminalEvent::Failed(message.clone()));
             *failure = Some(message);
             self.failed.store(true, Ordering::Release);
-            self.shutdown_requested.store(true, Ordering::Release);
+            self.shutdown();
         }
     }
 
@@ -155,12 +165,10 @@ struct GhosttyTerminal {
     events: Receiver<TerminalEvent>,
     wakeup: Arc<AtomicBool>,
     alive: Arc<AtomicBool>,
-    shutdown_requested: Arc<AtomicBool>,
     pending_resize: Arc<Mutex<Option<TerminalSize>>>,
     program_status: Arc<Mutex<ProgramStatusTracker>>,
     pid: u32,
     probe: File,
-    signal: UnixStream,
 }
 fn window_size(s: TerminalSize) -> libc::winsize {
     libc::winsize {
@@ -179,14 +187,17 @@ impl GhosttyTerminal {
     ) -> Result<Arc<Self>> {
         let size = TerminalSize::default();
         let (tx, events) = async_channel::bounded(MAX_TERMINAL_EVENTS);
-        let shutdown_requested = Arc::new(AtomicBool::new(false));
+        let (signal, worker_signal) = UnixStream::pair()?;
+        signal.set_nonblocking(true)?;
+        worker_signal.set_nonblocking(true)?;
         let engine = Arc::new(TerminalEngine {
             inner: Mutex::new(Engine::new(size, tx.clone())?),
             failed: AtomicBool::new(false),
             failure: Mutex::new(None),
             last_snapshot: Mutex::new(Arc::new(TerminalSnapshot::default())),
             events: tx.clone(),
-            shutdown_requested: shutdown_requested.clone(),
+            signal,
+            shutdown_requested: AtomicBool::new(false),
         });
         let mut master = -1;
         let mut slave = -1;
@@ -269,9 +280,6 @@ impl GhosttyTerminal {
             return Err(std::io::Error::last_os_error().into());
         }
         let probe = master.try_clone()?;
-        let (signal, worker_signal) = UnixStream::pair()?;
-        signal.set_nonblocking(true)?;
-        worker_signal.set_nonblocking(true)?;
         let child = command
             .spawn()
             .with_context(|| format!("could not start {program}"))?;
@@ -285,7 +293,6 @@ impl GhosttyTerminal {
         let worker_engine = engine.clone();
         let worker_wakeup = wakeup.clone();
         let worker_alive = alive.clone();
-        let worker_shutdown_requested = shutdown_requested.clone();
         let worker_pending_resize = pending_resize.clone();
         // A failed thread spawn drops Child without reaping it; retain it in a
         // shared slot until the worker actually starts to cover that error path.
@@ -307,7 +314,6 @@ impl GhosttyTerminal {
                     PtyWorkerControl {
                         inputs: input_rx,
                         signal: worker_signal,
-                        shutdown_requested: worker_shutdown_requested,
                         pending_resize: worker_pending_resize,
                         program_status: worker_program_status,
                     },
@@ -334,12 +340,10 @@ impl GhosttyTerminal {
             events,
             wakeup,
             alive,
-            shutdown_requested,
             pending_resize,
             program_status,
             pid,
             probe,
-            signal,
         }))
     }
     fn enqueue_input(&self, input: PtyInput) -> Result<()> {
@@ -352,9 +356,7 @@ impl GhosttyTerminal {
             }
             mpsc::TrySendError::Disconnected(_) => anyhow::anyhow!("PTY closed"),
         })?;
-        // A full socket already contains a wakeup. The input queue is the
-        // source of truth, so the signal carries no payload and can coalesce.
-        let _ = (&self.signal).write(&[1]);
+        self.engine.wake_worker();
         Ok(())
     }
     fn foreground(&self) -> Option<u32> {
@@ -431,6 +433,29 @@ fn flush_pending_writes(
     Ok(())
 }
 
+/// A descendant can keep the slave PTY open after the shell exits. Watch the
+/// actual child as well, so an otherwise idle terminal can sleep indefinitely.
+#[cfg(target_os = "macos")]
+fn child_exit_notification(child: &Child) -> Option<File> {
+    // kqueue returns a new close-on-exec descriptor owned by this worker.
+    let fd = unsafe { libc::kqueue() };
+    if fd < 0 {
+        return None;
+    }
+    let queue = unsafe { File::from_raw_fd(fd) };
+    let event = libc::kevent {
+        ident: child.id() as _,
+        filter: libc::EVFILT_PROC,
+        flags: libc::EV_ADD | libc::EV_ONESHOT,
+        fflags: libc::NOTE_EXIT,
+        data: 0,
+        udata: std::ptr::null_mut(),
+    };
+    // Register only. If the process already exited, try_wait will reap it.
+    let result = unsafe { libc::kevent(fd, &event, 1, std::ptr::null_mut(), 0, std::ptr::null()) };
+    (result == 0).then_some(queue)
+}
+
 fn pty_worker(
     mut master: File,
     mut child: Child,
@@ -443,7 +468,6 @@ fn pty_worker(
     let PtyWorkerControl {
         inputs,
         mut signal,
-        shutdown_requested,
         pending_resize,
         program_status,
     } = control;
@@ -457,10 +481,14 @@ fn pty_worker(
     let mut write_offset = 0;
     let mut shutdown = None;
     let mut exit = None;
+    #[cfg(target_os = "macos")]
+    let mut exit_watch = child_exit_notification(&child);
+    #[cfg(not(target_os = "macos"))]
+    let mut exit_watch: Option<File> = None;
     let mut read_closed = false;
     let mut refresh_needed = false;
     loop {
-        if shutdown_requested.load(Ordering::Acquire) {
+        if engine.shutdown_requested.load(Ordering::Acquire) {
             shutdown.get_or_insert_with(Instant::now);
         }
         if shutdown.is_none()
@@ -485,6 +513,7 @@ fn pty_worker(
                 shutdown.get_or_insert_with(Instant::now);
             }
         }
+        let mut input_drained = false;
         for _ in 0..MAX_QUEUED_PTY_INPUTS {
             if queued_bytes >= MAX_PENDING_PTY_WRITE_BYTES || shutdown.is_some() {
                 break;
@@ -502,7 +531,10 @@ fn pty_worker(
                     shutdown.get_or_insert_with(Instant::now);
                     break;
                 }
-                Err(mpsc::TryRecvError::Empty) => break,
+                Err(mpsc::TryRecvError::Empty) => {
+                    input_drained = true;
+                    break;
+                }
             }
         }
         if let Some(start) = shutdown
@@ -633,6 +665,9 @@ fn pty_worker(
         if read_closed && shutdown.is_none() {
             shutdown = Some(Instant::now());
         }
+        if exit.is_some() {
+            exit_watch = None;
+        }
         let mut polls = [
             libc::pollfd {
                 fd: if read_closed { -1 } else { master.as_raw_fd() },
@@ -648,15 +683,28 @@ fn pty_worker(
                 events: libc::POLLIN,
                 revents: 0,
             },
+            libc::pollfd {
+                fd: exit_watch.as_ref().map_or(-1, AsRawFd::as_raw_fd),
+                events: libc::POLLIN,
+                revents: 0,
+            },
         ];
-        // Input/resize/close wake immediately. The timeout is only for child
-        // reaping (descendants can retain the slave) and shutdown escalation.
-        unsafe {
-            libc::poll(
-                polls.as_mut_ptr(),
-                2,
-                if shutdown.is_some() { 10 } else { 100 },
-            );
+        // Keep bounded waits during shutdown or when exit notifications are unavailable.
+        let timeout = if shutdown.is_some() {
+            10
+        } else if !input_drained && writes.is_empty() {
+            // A full input batch may have consumed a coalesced wakeup.
+            0
+        } else if refresh_needed || exit_watch.is_none() {
+            100
+        } else {
+            -1
+        };
+        let ready = unsafe { libc::poll(polls.as_mut_ptr(), polls.len() as _, timeout) };
+        if ready < 0 && std::io::Error::last_os_error().kind() != std::io::ErrorKind::Interrupted
+            || polls[2].revents != 0
+        {
+            exit_watch = None;
         }
         let mut notifications = [0u8; 256];
         while let Ok(n) = signal.read(&mut notifications) {
@@ -698,7 +746,7 @@ impl TerminalHandle for GhosttyTerminal {
             .pending_resize
             .lock()
             .unwrap_or_else(|error| error.into_inner()) = Some(size);
-        let _ = (&self.signal).write(&[1]);
+        self.engine.wake_worker();
         Ok(())
     }
     fn scroll(&self, lines: i32) {
@@ -865,8 +913,7 @@ impl TerminalHandle for GhosttyTerminal {
         self.wakeup.store(false, Ordering::Release);
     }
     fn shutdown(&self) {
-        self.shutdown_requested.store(true, Ordering::Release);
-        let _ = (&self.signal).write(&[1]);
+        self.engine.shutdown();
     }
 }
 
