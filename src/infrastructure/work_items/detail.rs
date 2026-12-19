@@ -342,17 +342,14 @@ pub fn load_compare_diff(item: &WorkItem, base: &str, head: &str) -> Result<Work
 }
 
 /// Sync a file's "Viewed" mark with GitHub, where it is per user.
-pub fn set_file_viewed(item: &WorkItem, path: &str, viewed: bool) -> Result<()> {
-    if item.kind != WorkKind::PullRequest {
-        bail!("Only pull requests track viewed files.");
-    }
+pub fn set_file_viewed(pull_request_id: &str, path: &str, viewed: bool) -> Result<()> {
     github::graphql(
         if viewed {
             GITHUB_MARK_VIEWED
         } else {
             GITHUB_UNMARK_VIEWED
         },
-        json!({ "id": item.remote_id, "path": path }),
+        json!({ "id": pull_request_id, "path": path }),
     )?;
     Ok(())
 }

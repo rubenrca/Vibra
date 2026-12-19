@@ -7,7 +7,8 @@ use gpui::Task;
 use uuid::Uuid;
 
 use crate::domain::work_items::{
-    PrAction, ReviewVerdict, WorkCheck, WorkCommits, WorkDetail, WorkDiff, WorkFilter, WorkItem,
+    FileViewed, PrAction, ReviewVerdict, WorkCheck, WorkCommits, WorkDetail, WorkDiff, WorkFilter,
+    WorkItem,
 };
 use crate::infrastructure::work_items::{WorkItemsPage, WorkQuery};
 use crate::ports::git::{GitHistory, GitRepositoryRefs};
@@ -211,10 +212,11 @@ pub(super) struct ItemState {
     pub(super) previous_head: String,
     pub(super) since_review: Option<gpui::Entity<crate::ui::diff_view::DiffView>>,
     pub(super) _since_review_subscription: Option<gpui::Subscription>,
-    /// Viewed marks sent to GitHub and not yet confirmed by a refresh.
+    /// The last requested value while a write is in flight for this file.
     pub(super) viewed_pending: HashMap<String, bool>,
     pub(super) viewed_error: Option<String>,
-    pub(super) _viewed_tasks: Vec<Task<()>>,
+    // A summary requested before a successful write can still return the old mark.
+    viewed_during_refresh: HashMap<String, (Option<String>, FileViewed)>,
     pub(super) review_draft: ReviewDraft,
 }
 
@@ -247,6 +249,14 @@ impl ItemState {
             .sum()
     }
 
+    pub(super) fn viewed_mark(&self, path: &str) -> Option<FileViewed> {
+        self.viewed_pending
+            .get(path)
+            .copied()
+            .map(FileViewed::from)
+            .or_else(|| self.summary.data.as_ref()?.viewed.get(path).copied())
+    }
+
     /// Compare with the latest review, or the head seen earlier this session.
     pub(super) fn since_base(&self) -> Option<&str> {
         let detail = self.summary.data.as_ref()?;
@@ -263,6 +273,56 @@ impl ItemState {
             .data
             .as_ref()
             .map(|detail| detail.head_oid.as_str())
+    }
+
+    pub(super) fn invalidate_summary(&mut self) {
+        self.summary.invalidate();
+        self.viewed_during_refresh.clear();
+    }
+
+    /// One writer per file. Remember each confirmed value for rollback,
+    /// then send the newest intent only if it differs from the completed one.
+    pub(super) fn finish_viewed(
+        &mut self,
+        path: &str,
+        sent: bool,
+        head: Option<String>,
+        result: anyhow::Result<()>,
+    ) -> Option<bool> {
+        let desired = *self.viewed_pending.get(path)?;
+        if result.is_ok()
+            && head
+                .as_deref()
+                .zip(self.head_oid())
+                .is_none_or(|(sent, current)| sent == current)
+        {
+            let mark = FileViewed::from(sent);
+            if let Some(detail) = &mut self.summary.data {
+                detail.viewed.insert(path.to_owned(), mark);
+            }
+            if self.summary.loading {
+                self.viewed_during_refresh
+                    .insert(path.to_owned(), (head, mark));
+            }
+        }
+        if sent != desired {
+            return Some(desired);
+        }
+        self.viewed_pending.remove(path);
+        if let Err(error) = result {
+            self.viewed_error = Some(format!("{error:#}"));
+        }
+        None
+    }
+
+    pub(super) fn merge_viewed_marks(&mut self) {
+        for (path, (head, mark)) in self.viewed_during_refresh.drain() {
+            if let Some(detail) = &mut self.summary.data
+                && head.is_none_or(|oid| oid == detail.head_oid)
+            {
+                detail.viewed.insert(path, mark);
+            }
+        }
     }
 
     pub(super) fn has_local_work(&self, cx: &gpui::App) -> bool {

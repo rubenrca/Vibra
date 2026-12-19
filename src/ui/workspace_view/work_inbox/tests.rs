@@ -1141,6 +1141,84 @@ fn pull_detail_targets_stay_in_place_as_results_arrive_and_list_resets(
     std::fs::remove_dir_all(root).unwrap();
 }
 
+#[test]
+fn viewed_writes_coalesce_reversals_and_keep_the_last_confirmed_mark_on_error() {
+    use crate::domain::work_items::FileViewed;
+    let mut state = ItemState::default();
+    state.summary.data = Some(WorkDetail::default());
+    state.summary.loading = true;
+    let path = "lib.rs";
+    state.viewed_pending.insert(path.into(), true);
+    state.viewed_pending.insert(path.into(), false);
+    assert_eq!(state.finish_viewed(path, true, None, Ok(())), Some(false));
+    assert!(state.viewed_pending.contains_key(path));
+    state.summary.data = Some(WorkDetail::default());
+    state.summary.loading = false;
+    state.merge_viewed_marks();
+    assert_eq!(
+        state.finish_viewed(path, false, None, Err(anyhow::anyhow!("offline"))),
+        None
+    );
+    assert_eq!(
+        state.summary.data.as_ref().unwrap().viewed[path],
+        FileViewed::Viewed
+    );
+    assert_eq!(state.viewed_error.as_deref(), Some("offline"));
+    assert!(state.viewed_pending.is_empty());
+
+    state.viewed_error = None;
+    for desired in [true, false, true] {
+        state.viewed_pending.insert(path.into(), desired);
+    }
+    assert_eq!(state.finish_viewed(path, true, None, Ok(())), None);
+    assert!(state.viewed_pending.is_empty());
+    assert!(state.viewed_error.is_none());
+    assert_eq!(state.finish_viewed(path, false, None, Ok(())), None);
+    assert_eq!(
+        state.summary.data.as_ref().unwrap().viewed[path],
+        FileViewed::Viewed
+    );
+}
+
+#[test]
+fn viewed_confirmations_for_an_old_commit_never_hide_new_changes() {
+    use crate::domain::work_items::FileViewed;
+    let path = "file.rs";
+    for refresh_first in [false, true] {
+        let mut state = ItemState::default();
+        state.summary.data = Some(WorkDetail {
+            head_oid: "old".into(),
+            ..Default::default()
+        });
+        state.summary.loading = true;
+        state.viewed_pending.insert(path.into(), true);
+        let mut refresh = WorkDetail {
+            head_oid: "new".into(),
+            ..Default::default()
+        };
+        refresh.viewed.insert(path.into(), FileViewed::Dismissed);
+        let confirm = |state: &mut ItemState| {
+            assert_eq!(
+                state.finish_viewed(path, true, Some("old".into()), Ok(())),
+                None
+            )
+        };
+        if !refresh_first {
+            confirm(&mut state);
+        }
+        assert!(state.summary.apply(0, Ok(refresh)));
+        state.merge_viewed_marks();
+        if refresh_first {
+            confirm(&mut state);
+        }
+        assert!(state.viewed_pending.is_empty());
+        assert_eq!(
+            state.summary.data.unwrap().viewed[path],
+            FileViewed::Dismissed
+        );
+    }
+}
+
 #[gpui::test]
 fn switching_commits_releases_the_diff_and_keeps_comments_on_their_own_commit(
     cx: &mut gpui::TestAppContext,

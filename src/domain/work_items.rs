@@ -121,6 +121,12 @@ pub enum FileViewed {
     Dismissed,
 }
 
+impl From<bool> for FileViewed {
+    fn from(viewed: bool) -> Self {
+        if viewed { Self::Viewed } else { Self::Unviewed }
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct WorkThread {
     pub id: String,

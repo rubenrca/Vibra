@@ -203,33 +203,15 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let detail = state.and_then(|state| state.summary.data.as_ref());
-        let viewed_state = |path: &str| {
-            state
-                .and_then(|state| state.viewed_pending.get(path).copied())
-                .map(|viewed| {
-                    if viewed {
-                        FileViewed::Viewed
-                    } else {
-                        FileViewed::Unviewed
-                    }
-                })
-                .or_else(|| detail.and_then(|detail| detail.viewed.get(path).copied()))
-        };
-        let viewed = diff
-            .files
-            .iter()
-            .filter(|file| viewed_state(&file.path) == Some(FileViewed::Viewed))
-            .count();
+        let mut unresolved = std::collections::HashMap::new();
+        if let Some(detail) = detail {
+            for thread in detail.threads.iter().filter(|thread| !thread.resolved) {
+                *unresolved.entry(thread.path.as_str()).or_insert(0usize) += 1;
+            }
+        }
+        let (mut viewed, mut additions, mut deletions) = (0, 0, 0);
         let total = diff.files.len();
-        let (additions, deletions) = diff.files.iter().fold((0, 0), |(added, deleted), file| {
-            (added + file.additions, deleted + file.deletions)
-        });
         let current = view.read(cx).current_path();
-        let progress = if total == 0 {
-            0.0
-        } else {
-            viewed as f32 / total as f32
-        };
         let mut rows: Vec<AnyElement> = Vec::new();
         let mut folder: Option<&str> = None;
         for (index, file) in diff.files.iter().enumerate() {
@@ -244,14 +226,12 @@ impl WorkspaceView {
                 }
             }
             let path = file.path.clone();
-            let is_viewed = viewed_state(&file.path) == Some(FileViewed::Viewed);
-            let threads = detail.map_or(0, |detail| {
-                detail
-                    .threads
-                    .iter()
-                    .filter(|thread| thread.path == file.path && !thread.resolved)
-                    .count()
-            });
+            let is_viewed =
+                state.and_then(|state| state.viewed_mark(&path)) == Some(FileViewed::Viewed);
+            viewed += usize::from(is_viewed);
+            additions += file.additions;
+            deletions += file.deletions;
+            let threads = unresolved.get(path.as_str()).copied().unwrap_or_default();
             let selected = current.as_deref() == Some(file.path.as_str());
             let reveal = view.clone();
             let toggle = view.clone();
@@ -352,6 +332,7 @@ impl WorkspaceView {
                     .into_any_element(),
             );
         }
+        let progress = viewed as f32 / total.max(1) as f32;
         div()
             .id("inbox-code-files")
             .w(px(260.0))

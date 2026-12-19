@@ -552,6 +552,26 @@ impl DiffView {
         }
     }
 
+    pub(crate) fn set_file_viewed(
+        &mut self,
+        path: &str,
+        mark: Option<FileViewed>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(viewed) = self.viewed.as_mut() else {
+            return;
+        };
+        if viewed.get(path).copied() == mark {
+            return;
+        }
+        if let Some(mark) = mark {
+            viewed.insert(path.to_owned(), mark);
+        } else {
+            viewed.remove(path);
+        }
+        cx.notify();
+    }
+
     pub(crate) fn set_remote_threads(
         &mut self,
         threads: Vec<RemoteThread>,
@@ -694,14 +714,7 @@ impl DiffView {
             return;
         };
         let now = viewed.get(path) != Some(&FileViewed::Viewed);
-        viewed.insert(
-            path.to_owned(),
-            if now {
-                FileViewed::Viewed
-            } else {
-                FileViewed::Unviewed
-            },
-        );
+        viewed.insert(path.to_owned(), now.into());
         if now && self.expanded.contains(path) {
             self.toggle_path(path.to_owned(), cx);
         }

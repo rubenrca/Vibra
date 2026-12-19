@@ -155,25 +155,40 @@ impl WorkspaceView {
         self.sync_inbox_annotations(url, cx);
     }
 
+    /// A single Viewed write never needs to rebuild the published discussions.
+    pub(super) fn sync_viewed_file(&self, url: &str, path: &str, cx: &mut Context<Self>) {
+        let Some(state) = self.work_inbox.details.get(url) else {
+            return;
+        };
+        let mark = state.viewed_mark(path);
+        for review in state.pull_reviews() {
+            review.update(cx, |view, cx| view.set_file_viewed(path, mark, cx));
+        }
+    }
+
     /// Push GitHub's viewed marks and published threads into the reviews.
     pub(super) fn sync_inbox_annotations(&mut self, url: &str, cx: &mut Context<Self>) {
         let Some(state) = self.work_inbox.details.get(url) else {
             return;
         };
-        let detail = state.summary.data.as_ref();
-        let mut viewed: HashMap<String, FileViewed> = detail
-            .map(|detail| detail.viewed.clone().into_iter().collect())
-            .unwrap_or_default();
-        for (path, pending) in &state.viewed_pending {
-            viewed.insert(
-                path.clone(),
-                if *pending {
-                    FileViewed::Viewed
-                } else {
-                    FileViewed::Unviewed
-                },
-            );
+        if state.review.is_none() && state.since_review.is_none() {
+            return;
         }
+        let detail = state.summary.data.as_ref();
+        let viewed = detail.map(|detail| {
+            let mut marks: HashMap<_, _> = detail
+                .viewed
+                .iter()
+                .map(|(path, mark)| (path.clone(), *mark))
+                .collect();
+            marks.extend(
+                state
+                    .viewed_pending
+                    .iter()
+                    .map(|(path, &value)| (path.clone(), FileViewed::from(value))),
+            );
+            marks
+        });
         let threads: Vec<RemoteThread> = detail
             .map(|detail| {
                 detail
@@ -203,28 +218,21 @@ impl WorkspaceView {
                     .collect()
             })
             .unwrap_or_default();
-        let has_detail = detail.is_some();
-        // The "since" review compares two heads: its new side is the current
-        // head, like the pull request's, but its old side is not the base.
-        for (view, kind) in [
-            (state.review.clone(), ReviewKind::Pull),
-            (state.since_review.clone(), ReviewKind::Since),
-            (state.commit_review.clone(), ReviewKind::Commit),
-        ] {
-            let Some(view) = view else {
-                continue;
-            };
-            let annotated = kind != ReviewKind::Commit;
-            let viewed = (annotated && has_detail).then(|| viewed.clone());
-            let threads = threads
-                .iter()
-                .filter(|thread| match kind {
-                    ReviewKind::Pull => true,
-                    ReviewKind::Since => thread.anchor.side == CommentSide::New,
-                    ReviewKind::Commit => false,
-                })
-                .cloned()
-                .collect();
+        // Since compares two heads. Only its new side matches the PR.
+        if let Some(view) = &state.since_review {
+            view.update(cx, |view, cx| {
+                view.set_viewed(viewed.clone(), cx);
+                view.set_remote_threads(
+                    threads
+                        .iter()
+                        .filter(|thread| thread.anchor.side == CommentSide::New)
+                        .cloned()
+                        .collect(),
+                    cx,
+                );
+            });
+        }
+        if let Some(view) = &state.review {
             view.update(cx, |view, cx| {
                 view.set_viewed(viewed, cx);
                 view.set_remote_threads(threads, cx);

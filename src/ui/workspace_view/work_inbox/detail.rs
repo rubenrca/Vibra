@@ -1,5 +1,4 @@
 use super::*;
-use crate::domain::work_items::FileViewed;
 use gpui::Focusable;
 
 impl WorkspaceView {
@@ -16,7 +15,7 @@ impl WorkspaceView {
         let state = self.work_inbox.details.entry(item.url.clone()).or_default();
         if state.updated_at != item.updated_at {
             state.updated_at = item.updated_at;
-            state.summary.invalidate();
+            state.invalidate_summary();
             state.diff.invalidate();
             state.checks.invalidate();
             state.commits.invalidate();
@@ -70,6 +69,9 @@ impl WorkspaceView {
 
     /// The summary carries viewed marks, threads, and the reviewed head.
     fn inbox_summary_loaded(&mut self, url: &str, cx: &mut Context<Self>) {
+        if let Some(state) = self.work_inbox.details.get_mut(url) {
+            state.merge_viewed_marks();
+        }
         if self.work_inbox.selected.as_deref() == Some(url)
             && self.work_inbox.detail_tab == DetailTab::Code
         {
@@ -212,61 +214,61 @@ impl WorkspaceView {
         viewed: bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(item) = self
+        let Some(id) = self
             .work_inbox
             .github
             .items
             .iter()
-            .find(|item| item.url == url)
-            .cloned()
+            .find(|item| item.url == url && item.kind == WorkKind::PullRequest)
+            .map(|item| item.remote_id.clone())
         else {
             return;
         };
         let state = self.work_inbox.details.entry(url.to_owned()).or_default();
-        state.viewed_pending.insert(path.to_owned(), viewed);
+        let busy = state
+            .viewed_pending
+            .insert(path.to_owned(), viewed)
+            .is_some();
         state.viewed_error = None;
-        self.sync_inbox_annotations(url, cx);
-        let key = url.to_owned();
+        let mut head = state.head_oid().map(str::to_owned);
+        self.sync_viewed_file(url, path, cx);
+        cx.notify();
+        if busy {
+            return;
+        }
+        let url = url.to_owned();
         let file = path.to_owned();
         let epoch = self.work_inbox.epoch;
         cx.spawn(async move |this, cx| {
-            let target = file.clone();
-            let result = cx
-                .background_spawn(
-                    async move { work_items::set_file_viewed(&item, &target, viewed) },
-                )
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.work_inbox.epoch != epoch {
-                    return;
-                }
-                let Some(state) = this.work_inbox.details.get_mut(&key) else {
-                    return;
-                };
-                if state.viewed_pending.get(&file) == Some(&viewed) {
-                    state.viewed_pending.remove(&file);
-                }
-                match result {
-                    Ok(()) => {
-                        if let Some(detail) = state.summary.data.as_mut() {
-                            detail.viewed.insert(
-                                file,
-                                if viewed {
-                                    FileViewed::Viewed
-                                } else {
-                                    FileViewed::Unviewed
-                                },
-                            );
-                        }
+            let mut sent = viewed;
+            loop {
+                let target = file.clone();
+                let request = id.clone();
+                let result = cx
+                    .background_spawn(async move {
+                        work_items::set_file_viewed(&request, &target, sent)
+                    })
+                    .await;
+                let Ok(Some(next)) = this.update(cx, |this, cx| {
+                    if this.work_inbox.epoch != epoch {
+                        return None;
                     }
-                    Err(error) => state.viewed_error = Some(format!("{error:#}")),
-                }
-                this.sync_inbox_annotations(&key, cx);
-                cx.notify();
-            });
+                    let state = this.work_inbox.details.get_mut(&url)?;
+                    let next = state.finish_viewed(&file, sent, head.take(), result);
+                    if next.is_some() {
+                        head = state.head_oid().map(str::to_owned);
+                    } else {
+                        this.sync_viewed_file(&url, &file, cx);
+                        cx.notify();
+                    }
+                    next
+                }) else {
+                    break;
+                };
+                sent = next;
+            }
         })
         .detach();
-        cx.notify();
     }
 
     /// Toggle the "Viewed" mark of the file at the top of the Code tab.
@@ -420,7 +422,7 @@ impl WorkspaceView {
                         state.review_draft.open = false;
                         state.review_draft.editing = false;
                         state.review_draft.body.clear();
-                        state.summary.invalidate();
+                        state.invalidate_summary();
                         for (view, id) in sent {
                             view.update(cx, |view, cx| view.remove_comments(&[id], cx));
                         }
@@ -584,7 +586,7 @@ impl WorkspaceView {
                                 state.draft.clear();
                                 state.reply = None;
                             }
-                            state.summary.invalidate();
+                            state.invalidate_summary();
                         }
                         Err(error) => state.post_error = Some(format!("{error:#}")),
                     }
