@@ -872,6 +872,12 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
         cx.run_until_parked();
     };
     suggest(&mut cx);
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.chats[&id].visualization_memory.simulate_suspend(cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
     click(&mut cx, selector("-dismiss"));
     suggest(&mut cx);
     click(&mut cx, selector("-use"));

@@ -48,6 +48,15 @@ impl Memory {
         })
     }
 
+    #[cfg(test)]
+    pub(crate) fn simulate_suspend(&self, cx: &mut App) {
+        let player = self.player.borrow().as_ref().unwrap().upgrade().unwrap();
+        player.update(cx, |player, cx| {
+            player.suspend();
+            cx.notify();
+        });
+    }
+
     fn save(&self, id: &str, json: String) {
         let mut states = self.states.borrow_mut();
         states.retain(|(key, _)| key != id);
@@ -176,12 +185,13 @@ impl Player {
         }
     }
 
+    // A theme or viewport change only stops the renderer. Keep a pending
+    // question until it is used, dismissed, or its document is replaced.
     fn suspend(&mut self) {
         self.surface = None;
         self.task = None;
         self.status = Status::Idle;
         self.content_error = false;
-        self.follow_up = None;
     }
 
     fn follow_latest(&self) {
@@ -403,6 +413,7 @@ fn toolbar(view: &Visualization, player: &Entity<Player>, cx: &App) -> Div {
                 target.update(cx, |player, cx| {
                     player.suspend();
                     player.document = None;
+                    player.follow_up = None;
                     player.allow_libraries = false;
                     cx.notify();
                 });
