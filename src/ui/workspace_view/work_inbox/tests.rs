@@ -719,14 +719,14 @@ fn viewed_marks_and_threads_reach_the_pull_request_review(cx: &mut gpui::TestApp
                 ],
                 ..Default::default()
             });
-            state.diff.data = Some(WorkDiff {
-                files: vec![crate::domain::work_items::WorkDiffFile {
+            state.diff.data = Some(WorkDiff::new(
+                vec![crate::domain::work_items::WorkDiffFile {
                     path: "src/lib.rs".into(),
                     patch: "@@ -1,2 +1,3 @@\n a\n+b\n c".into(),
                     ..Default::default()
                 }],
-                truncated: false,
-            });
+                false,
+            ));
             view.sync_inbox_review(&item.url, cx);
             assert_eq!(
                 view.work_inbox.details[&item.url].since_base().unwrap(),
@@ -1071,10 +1071,7 @@ fn pull_detail_targets_stay_in_place_as_results_arrive_and_list_resets(
         window
             .update(&mut cx, |view, _, cx| {
                 let state = view.work_inbox.details.get_mut(&pull.url).unwrap();
-                state.diff.data = Some(WorkDiff {
-                    files: vec![WorkDiffFile::default(); 105],
-                    truncated: false,
-                });
+                state.diff.data = Some(WorkDiff::new(vec![WorkDiffFile::default(); 105], false));
                 state.commits.data = Some(WorkCommits {
                     total: 1280,
                     ..Default::default()

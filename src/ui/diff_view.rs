@@ -222,7 +222,7 @@ impl RowMetrics {
 }
 
 pub struct DiffView {
-    external: Option<ExternalDiffSource>,
+    external: Option<external::ExternalReview>,
     full_file: bool,
     /// GitHub's per-user "Viewed" marks; `None` hides the checkbox.
     viewed: Option<HashMap<String, FileViewed>>,

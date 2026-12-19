@@ -228,20 +228,19 @@ pub fn load_diff(item: &WorkItem) -> Result<WorkDiff> {
     if item.kind != WorkKind::PullRequest {
         bail!("Only pull requests have diffs.");
     }
-    let mut diff = WorkDiff::default();
+    let mut changes = Vec::new();
     for page in 1..=5 {
         let endpoint = format!("repos/{repo}/pulls/{number}/files?per_page=100&page={page}");
         let value = github::gh(&["api", "--hostname", "github.com", &endpoint], None)?;
         let files = value
             .as_array()
             .context("GitHub did not return the pull request files.")?;
-        diff.files.extend(files.iter().map(diff_file));
+        changes.extend(files.iter().map(diff_file));
         if files.len() < 100 {
-            return Ok(diff);
+            return Ok(WorkDiff::new(changes, false));
         }
     }
-    diff.truncated = true;
-    Ok(diff)
+    Ok(WorkDiff::new(changes, true))
 }
 
 fn diff_file(file: &Value) -> WorkDiffFile {
@@ -307,20 +306,19 @@ fn parse_commits(connection: &Value) -> Result<WorkCommits> {
 pub fn load_commit_diff(item: &WorkItem, oid: &str) -> Result<WorkDiff> {
     let (repo, _) = github_target(item)?;
     let oid = object_id(oid)?;
-    let mut diff = WorkDiff::default();
+    let mut changes = Vec::new();
     for page in 1..=3 {
         let endpoint = format!("repos/{repo}/commits/{oid}?per_page=100&page={page}");
         let value = github::gh(&["api", "--hostname", "github.com", &endpoint], None)?;
         let files = value["files"]
             .as_array()
             .context("GitHub did not return the commit files.")?;
-        diff.files.extend(files.iter().map(diff_file));
+        changes.extend(files.iter().map(diff_file));
         if files.len() < 100 {
-            return Ok(diff);
+            return Ok(WorkDiff::new(changes, false));
         }
     }
-    diff.truncated = true;
-    Ok(diff)
+    Ok(WorkDiff::new(changes, true))
 }
 
 /// What changed between two heads of the pull request.
@@ -335,10 +333,10 @@ pub fn load_compare_diff(item: &WorkItem, base: &str, head: &str) -> Result<Work
     let files = value["files"]
         .as_array()
         .context("GitHub could not compare these commits. Refresh the pull request.")?;
-    Ok(WorkDiff {
-        truncated: files.len() >= 300,
-        files: files.iter().map(diff_file).collect(),
-    })
+    Ok(WorkDiff::new(
+        files.iter().map(diff_file).collect(),
+        files.len() >= 300,
+    ))
 }
 
 /// Sync a file's "Viewed" mark with GitHub, where it is per user.

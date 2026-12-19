@@ -5,32 +5,36 @@ use super::*;
 type DocumentLoader = dyn Fn(&str) -> anyhow::Result<DiffDocument> + Send + Sync;
 
 pub(crate) struct ExternalDiffSource {
-    pub identity: String,
     pub snapshot: GitRepositorySnapshot,
     pub load: Arc<DocumentLoader>,
+}
+
+pub(super) struct ExternalReview {
+    pub(super) identity: String,
+    pub(super) load: Arc<DocumentLoader>,
 }
 
 impl DiffView {
     pub(crate) fn set_external_source(
         &mut self,
-        source: ExternalDiffSource,
+        identity: String,
+        build: impl FnOnce() -> ExternalDiffSource,
         cx: &mut Context<Self>,
     ) {
         if self
             .external
             .as_ref()
-            .is_some_and(|current| current.identity == source.identity)
+            .is_some_and(|current| current.identity == identity)
         {
             return;
         }
+        let ExternalDiffSource { snapshot, load } = build();
+        self.external = Some(ExternalReview { identity, load });
         self.mode = GitPanelMode::Worktree;
-        self._poll_task = Task::ready(());
         self.panel_visible = false;
         self.review_expanded = true;
         self.snapshot_settled = true;
         self.error = None;
-        let snapshot = source.snapshot.clone();
-        self.external = Some(source);
         self.apply_snapshot(snapshot, cx);
         cx.notify();
     }
@@ -97,7 +101,6 @@ mod tests {
     fn source(identity: &str, files: usize) -> ExternalDiffSource {
         let name = identity.to_owned();
         ExternalDiffSource {
-            identity: identity.into(),
             snapshot: GitRepositorySnapshot {
                 root: PathBuf::from("https://github.com/example/repo/pull/1"),
                 branch: "#1".into(),
@@ -139,10 +142,10 @@ mod tests {
             DiffView::new(PathBuf::new(), Arc::new(GitCliPort::default()), cx)
         });
         view.update(cx, |view, cx| {
-            view.set_external_source(source("first", 6), cx);
+            view.set_external_source("first".into(), || source("first", 6), cx);
             view.expand_all(cx);
             assert_eq!(view.pending_loads.len(), 4);
-            view.set_external_source(source("latest", 6), cx);
+            view.set_external_source("latest".into(), || source("latest", 6), cx);
             view.set_full_file(true, cx);
             view.set_panel_visible(true, cx);
             view.refresh_now(cx);
@@ -203,7 +206,11 @@ mod tests {
             assert!(view.wrap);
             assert_eq!(view.font_size, 15.0);
             let document = view.documents["0.rs"].document.clone();
-            view.set_external_source(source("latest", 6), cx);
+            view.set_external_source(
+                "latest".into(),
+                || panic!("an unchanged review must reuse its files"),
+                cx,
+            );
             assert!(Arc::ptr_eq(&document, &view.documents["0.rs"].document));
             view.collapse_all(cx);
             view.sync_rows();
@@ -219,7 +226,7 @@ mod tests {
         view.update(cx, |view, cx| {
             let mut remote = source("error", 6);
             remote.load = Arc::new(|_| anyhow::bail!("Remote file unavailable"));
-            view.set_external_source(remote, cx);
+            view.set_external_source("error".into(), || remote, cx);
             view.expand_all(cx);
         });
         cx.run_until_parked();

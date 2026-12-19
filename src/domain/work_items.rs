@@ -1,6 +1,8 @@
 //! External tasks shown in Inbox. Terminal activity remains independent.
 
 use std::collections::BTreeMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::sync::Arc;
 
 use serde::{Deserialize, Deserializer, Serialize};
 use uuid::Uuid;
@@ -208,9 +210,30 @@ pub struct DraftThread {
     pub body: String,
 }
 
+/// Keep comments outside GitHub's patch in the review body, in their original order.
+pub fn quote_unanchored_comments(
+    files: &[WorkDiffFile],
+    body: &mut String,
+    threads: &mut Vec<DraftThread>,
+) {
+    use std::fmt::Write;
+    threads.retain(|thread| {
+        if files.iter().any(|file| {
+            file.path == thread.path && patch_has_line(&file.patch, thread.left, thread.line)
+        }) {
+            return true;
+        }
+        if !body.is_empty() {
+            body.push_str("\n\n");
+        }
+        let _ = write!(body, "**{}:{}**\n{}", thread.path, thread.line, thread.body);
+        false
+    });
+}
+
 /// Whether GitHub accepts an inline comment on `line`: it must appear in the
 /// file's patch on that side (a changed line or the context around it).
-pub fn patch_has_line(patch: &str, left: bool, line: u64) -> bool {
+fn patch_has_line(patch: &str, left: bool, line: u64) -> bool {
     let (mut old, mut new) = (0u64, 0u64);
     let mut in_hunk = false;
     for text in patch.lines() {
@@ -259,10 +282,26 @@ pub struct WorkDiffFile {
     pub patch: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Default)]
 pub struct WorkDiff {
-    pub files: Vec<WorkDiffFile>,
+    pub files: Arc<[WorkDiffFile]>,
     pub truncated: bool,
+    pub fingerprint: u64,
+}
+
+impl WorkDiff {
+    /// Compute the review identity once on the loader thread. A refreshed PR
+    /// with identical patches should keep its open documents and scroll position.
+    pub fn new(files: Vec<WorkDiffFile>, truncated: bool) -> Self {
+        let mut hash = DefaultHasher::new();
+        files.hash(&mut hash);
+        truncated.hash(&mut hash);
+        Self {
+            files: files.into(),
+            truncated,
+            fingerprint: hash.finish(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default)]
@@ -812,6 +851,46 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn review_keeps_inline_comments_and_quotes_missing_lines_in_order() {
+        let files = [WorkDiffFile {
+            path: "a.rs".into(),
+            patch: "@@ -1 +1 @@\n-old\n+new\n".into(),
+            ..Default::default()
+        }];
+        let mut body = "Notes".to_string();
+        let mut threads = [4, 1, 6]
+            .map(|line| DraftThread {
+                path: "a.rs".into(),
+                line,
+                left: false,
+                body: format!("#{line}"),
+            })
+            .to_vec();
+        quote_unanchored_comments(&files, &mut body, &mut threads);
+        assert_eq!(threads.len(), 1);
+        assert_eq!(threads[0].line, 1);
+        assert_eq!(body, "Notes\n\n**a.rs:4**\n#4\n\n**a.rs:6**\n#6");
+    }
+
+    #[test]
+    fn reviews_share_patch_storage_and_distinguish_equal_length_edits() {
+        let diff = |patch: &str| {
+            WorkDiff::new(
+                vec![WorkDiffFile {
+                    path: "main.rs".into(),
+                    patch: patch.into(),
+                    ..Default::default()
+                }],
+                false,
+            )
+        };
+        let first = diff("+one");
+        assert!(Arc::ptr_eq(&first.files, &first.clone().files));
+        assert_eq!(first.fingerprint, diff("+one").fingerprint);
+        assert_ne!(first.fingerprint, diff("+two").fingerprint);
+    }
 
     #[test]
     fn saved_tabs_from_other_builds_never_make_the_preferences_unreadable() {

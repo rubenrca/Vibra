@@ -358,9 +358,10 @@ impl DiffView {
 
 impl DiffView {
     pub(super) fn empty_message(&self) -> Option<&'static str> {
-        if let Some(external) = &self.external {
-            return external
+        if self.external.is_some() {
+            return self
                 .snapshot
+                .as_ref()?
                 .changes
                 .is_empty()
                 .then_some("This pull request has no changed files.");

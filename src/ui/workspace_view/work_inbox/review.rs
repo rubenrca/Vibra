@@ -5,7 +5,6 @@ use crate::ui::diff_document::DiffDocument;
 use crate::ui::diff_rows::{CommentAnchor, CommentSide, RemoteThread};
 use crate::ui::diff_view::{DiffView, DiffViewEvent, ExternalDiffSource};
 use std::collections::HashMap;
-use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// The three reviews a pull request can show in Review.
@@ -21,7 +20,7 @@ pub(super) enum ReviewKind {
 
 impl WorkspaceView {
     fn new_inbox_review(
-        &mut self,
+        &self,
         url: &str,
         kind: ReviewKind,
         cx: &mut Context<Self>,
@@ -85,7 +84,6 @@ impl WorkspaceView {
             .items
             .iter()
             .find(|item| item.url == url)
-            .cloned()
         else {
             return;
         };
@@ -140,7 +138,7 @@ impl WorkspaceView {
                 view
             }
         };
-        let source = review_source(item, diff, &identity);
+        let identity = format!("{}:{identity}:{:x}", item.url, diff.fingerprint);
         let full = self.work_inbox.details[url].code_mode == CodeMode::FullFile;
         view.update(cx, |view, cx| {
             view.set_preferences(
@@ -149,7 +147,7 @@ impl WorkspaceView {
                 self.settings.diff_font_size,
                 cx,
             );
-            view.set_external_source(source, cx);
+            view.set_external_source(identity, || review_source(item.clone(), diff), cx);
             view.set_full_file(full, cx);
         });
         self.sync_inbox_annotations(url, cx);
@@ -264,9 +262,7 @@ impl WorkspaceView {
     }
 }
 
-fn review_source(item: WorkItem, diff: WorkDiff, identity: &str) -> ExternalDiffSource {
-    let mut hash = std::collections::hash_map::DefaultHasher::new();
-    diff.hash(&mut hash);
+fn review_source(item: WorkItem, diff: WorkDiff) -> ExternalDiffSource {
     let snapshot = GitRepositorySnapshot {
         root: std::path::PathBuf::from(&item.url),
         branch: item.reference.clone(),
@@ -297,7 +293,6 @@ fn review_source(item: WorkItem, diff: WorkDiff, identity: &str) -> ExternalDiff
         deletions: diff.files.iter().map(|file| file.deletions as usize).sum(),
     };
     ExternalDiffSource {
-        identity: format!("{}:{identity}:{:x}", item.url, hash.finish()),
         snapshot,
         load: Arc::new(move |path| {
             let file = diff

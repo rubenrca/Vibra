@@ -300,47 +300,12 @@ impl WorkspaceView {
         }
     }
 
-    /// Unsent inline comments of the selected pull request's reviews.
-    pub(super) fn pending_review_comments(
-        &self,
-        cx: &gpui::App,
-    ) -> Vec<(
-        gpui::Entity<crate::ui::diff_view::DiffView>,
-        crate::ui::diff_rows::ReviewComment,
-    )> {
-        let Some(state) = self
-            .work_inbox
-            .selected
-            .as_ref()
-            .and_then(|url| self.work_inbox.details.get(url))
-        else {
-            return Vec::new();
-        };
-        [&state.review, &state.since_review]
-            .into_iter()
-            .flatten()
-            .flat_map(|view| {
-                view.read(cx)
-                    .review_comments()
-                    .iter()
-                    .map(|comment| (view.clone(), comment.clone()))
-                    .collect::<Vec<_>>()
-            })
-            .collect()
-    }
-
     /// Publish the review: inline comments on lines GitHub accepts, the rest
     /// quoted in the review body so nothing written is lost.
     pub(super) fn submit_inbox_review(&mut self, cx: &mut Context<Self>) {
         let Some(item) = self.selected_work_item().cloned() else {
             return;
         };
-        if let Some(state) = self.work_inbox.details.get(&item.url) {
-            for view in [&state.review, &state.since_review].into_iter().flatten() {
-                view.update(cx, |view, cx| view.save_draft(cx));
-            }
-        }
-        let comments = self.pending_review_comments(cx);
         let Some(state) = self.work_inbox.details.get_mut(&item.url) else {
             return;
         };
@@ -348,11 +313,9 @@ impl WorkspaceView {
             return;
         }
         let Some(head) = state
-            .summary
-            .data
-            .as_ref()
-            .map(|detail| detail.head_oid.clone())
+            .head_oid()
             .filter(|head| !head.is_empty())
+            .map(str::to_owned)
         else {
             state.review_draft.error = Some("Refresh the pull request before reviewing it.".into());
             cx.notify();
@@ -365,47 +328,33 @@ impl WorkspaceView {
             .map(|diff| diff.files.clone())
             .unwrap_or_default();
         let mut threads = Vec::new();
-        let mut quoted = Vec::new();
-        for (_, comment) in &comments {
-            let left = comment.anchor.side == crate::ui::diff_rows::CommentSide::Old;
-            let line = comment.anchor.line as u64;
-            let inline = files.iter().any(|file| {
-                file.path == comment.anchor.path
-                    && crate::domain::work_items::patch_has_line(&file.patch, left, line)
-            });
-            if inline {
+        let mut sent = Vec::new();
+        for view in state.pull_reviews() {
+            view.update(cx, |view, cx| view.save_draft(cx));
+            for comment in view.read(cx).review_comments() {
+                sent.push((view.clone(), comment.id));
                 threads.push(crate::domain::work_items::DraftThread {
                     path: comment.anchor.path.clone(),
-                    line,
-                    left,
+                    line: comment.anchor.line as u64,
+                    left: comment.anchor.side == crate::ui::diff_rows::CommentSide::Old,
                     body: comment.body.clone(),
                 });
-            } else {
-                quoted.push(format!(
-                    "**{}:{}**\n{}",
-                    comment.anchor.path, comment.anchor.line, comment.body
-                ));
             }
         }
         let mut body = state.review_draft.body.trim().to_owned();
-        if !quoted.is_empty() {
-            if !body.is_empty() {
-                body.push_str("\n\n");
-            }
-            body.push_str(&quoted.join("\n\n"));
-        }
         let verdict = state.review_draft.verdict;
         state.review_draft.busy = true;
         state.review_draft.error = None;
         let url = item.url.clone();
         let epoch = self.work_inbox.epoch;
-        let sent: Vec<_> = comments
-            .into_iter()
-            .map(|(view, comment)| (view, comment.id))
-            .collect();
         state.review_draft._task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
+                    crate::domain::work_items::quote_unanchored_comments(
+                        &files,
+                        &mut body,
+                        &mut threads,
+                    );
                     work_items::submit_review(&item, &head, verdict, &body, &threads)
                 })
                 .await;
