@@ -189,8 +189,7 @@ impl DiffView {
         // repository immediately so file selection and status colors never
         // use another project's snapshot while the new one is loading.
         self.snapshot = None;
-        self.status_root = None;
-        self.status_index = Arc::new(HashMap::new());
+        self.status_index.take();
         self.selected_base = None;
         self.selected_head = None;
         self.branches.clear();
@@ -316,15 +315,11 @@ impl DiffView {
                         this.apply_snapshot(snapshot, cx);
                     }
                     Ok(None) => {
-                        if this.snapshot.is_some()
-                            || this.status_root.is_some()
-                            || this.error.is_some()
-                        {
+                        if this.snapshot.is_some() || this.error.is_some() {
                             changed = true;
                         }
                         this.snapshot = None;
-                        this.status_root = None;
-                        this.status_index = Arc::new(HashMap::new());
+                        this.status_index.take();
                         if this.mode == GitPanelMode::Worktree {
                             this.expanded.clear();
                             this.documents.clear();
@@ -958,9 +953,7 @@ impl DiffView {
             }
             return;
         }
-        let (root, index) = Self::rebuild_status_index(Some(&snapshot));
-        self.status_root = root;
-        self.status_index = index;
+        self.status_index.take();
         self.snapshot = Some(snapshot);
         if self.mode == GitPanelMode::Worktree {
             self.load_missing_expanded(cx);

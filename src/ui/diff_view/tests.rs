@@ -207,11 +207,10 @@ fn changing_repository_clears_old_snapshot_before_refresh(cx: &mut gpui::TestApp
             additions: 1,
             deletions: 0,
         });
-        view.status_root = Some(old_root);
-        view.status_index = Arc::new(HashMap::from([(
-            "src/main.rs".into(),
-            GitFileStatus::Modified,
-        )]));
+        let (root, index) = view.status_index();
+        assert_eq!(root, Some(old_root));
+        assert_eq!(index.get("src", true), Some(GitFileStatus::Modified));
+        assert!(Arc::ptr_eq(&index, &view.status_index().1));
         view
     });
 
@@ -219,8 +218,9 @@ fn changing_repository_clears_old_snapshot_before_refresh(cx: &mut gpui::TestApp
         view.set_root(new_root.clone(), cx);
         assert_eq!(view.context_root, new_root);
         assert!(view.snapshot.is_none());
-        assert!(view.status_root.is_none());
-        assert!(view.status_index.is_empty());
+        let (root, index) = view.status_index();
+        assert!(root.is_none());
+        assert!(index.get("src/main.rs", false).is_none());
         assert!(!view.select_path_if_changed("src/main.rs", cx));
     });
 }

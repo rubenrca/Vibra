@@ -9,7 +9,7 @@ use notify::{EventKind, RecursiveMode, Watcher};
 
 use super::{ProjectFileRow, RightSidebarMode};
 use crate::ports::files::{FileEntryKind, FileSystemPort, SKIPPED_DIRECTORY_NAMES};
-use crate::ports::git::GitFileStatus;
+use crate::ports::git::{GitFileStatus, GitRepositorySnapshot};
 use crate::ui::theme::{MONO_FONT, colors};
 
 pub(crate) fn collect_project_files(
@@ -185,20 +185,51 @@ pub(crate) fn git_status_rank(status: GitFileStatus) -> u8 {
     }
 }
 
-/// Roll up changed paths once for all directory rows. Keys borrow the paths in
-/// `statuses`, so this adds no string copies on each Files sidebar render.
+/// Built once when Files first displays a new worktree snapshot.
+#[derive(Default)]
+pub(crate) struct FileStatusIndex {
+    files: HashMap<String, GitFileStatus>,
+    dirs: HashMap<String, GitFileStatus>,
+}
+
+impl FileStatusIndex {
+    pub(crate) fn new(snapshot: &GitRepositorySnapshot) -> Self {
+        let files = snapshot
+            .changes
+            .iter()
+            .map(|change| (change.path.replace('\\', "/"), change.status))
+            .collect();
+        let dirs = aggregate_dir_statuses(&files)
+            .into_iter()
+            .map(|(path, status)| (path.to_owned(), status))
+            .collect();
+        Self { files, dirs }
+    }
+
+    pub(crate) fn get(&self, path: &str, directory: bool) -> Option<GitFileStatus> {
+        let file = self.files.get(path).copied();
+        if directory && let Some(&status) = self.dirs.get(path) {
+            return Some(file.map_or(status, |f| {
+                if git_status_rank(f) < git_status_rank(status) {
+                    f
+                } else {
+                    status
+                }
+            }));
+        }
+        file
+    }
+}
+
+/// Only materialize directory keys. Exact path matches use the file map.
 pub(crate) fn aggregate_dir_statuses(
     statuses: &HashMap<String, GitFileStatus>,
 ) -> HashMap<&str, GitFileStatus> {
     let mut directories = HashMap::new();
     for (path, status) in statuses {
-        // Include the path itself to preserve exact directory matches, then
-        // every ancestor and the repository root (empty string).
-        let prefixes = std::iter::once(path.len())
-            .chain(
-                path.char_indices()
-                    .filter_map(|(index, ch)| (ch == '/' || ch == '\\').then_some(index)),
-            )
+        let prefixes = path
+            .match_indices(['/', '\\'])
+            .map(|(index, _)| index)
             .chain(std::iter::once(0));
         for length in prefixes {
             let entry = directories.entry(&path[..length]).or_insert(*status);

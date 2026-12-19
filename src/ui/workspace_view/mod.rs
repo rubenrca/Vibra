@@ -35,7 +35,7 @@ pub(crate) use chat::ChatScroll;
 use chrome::*;
 pub(crate) use chrome::{icon_button, sidebar_tooltip};
 pub(crate) use drag::*;
-pub(crate) use files::{file_tree_icon, file_tree_icon_color};
+pub(crate) use files::{FileStatusIndex, file_tree_icon, file_tree_icon_color};
 use settings::SettingsPage;
 
 use std::cell::{Cell, RefCell};

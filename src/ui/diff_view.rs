@@ -267,8 +267,7 @@ pub struct DiffView {
     expanded_order: VecDeque<String>,
     /// Prepared diffs for expanded (and recently expanded) paths.
     documents: HashMap<String, CachedDiffDocument>,
-    status_root: Option<PathBuf>,
-    status_index: Arc<HashMap<String, GitFileStatus>>,
+    status_index: std::cell::OnceCell<Arc<crate::ui::workspace_view::FileStatusIndex>>,
     panel_visible: bool,
     review_expanded: bool,
     selected_review_path: Option<String>,
@@ -470,8 +469,7 @@ impl DiffView {
             expanded: HashSet::new(),
             expanded_order: VecDeque::new(),
             documents: HashMap::new(),
-            status_root: None,
-            status_index: Arc::new(HashMap::new()),
+            status_index: Default::default(),
             panel_visible: false,
             review_expanded: false,
             selected_review_path: None,
@@ -735,8 +733,21 @@ impl DiffView {
     }
 
     /// Repo root + relative path → status, for coloring the Files tree (Zed-style).
-    pub fn status_index(&self) -> (Option<PathBuf>, Arc<HashMap<String, GitFileStatus>>) {
-        (self.status_root.clone(), self.status_index.clone())
+    pub fn status_index(
+        &self,
+    ) -> (
+        Option<PathBuf>,
+        Arc<crate::ui::workspace_view::FileStatusIndex>,
+    ) {
+        let snapshot = self.snapshot.as_ref();
+        let index = self.status_index.get_or_init(|| {
+            Arc::new(
+                snapshot
+                    .map(crate::ui::workspace_view::FileStatusIndex::new)
+                    .unwrap_or_default(),
+            )
+        });
+        (snapshot.map(|s| s.root.clone()), index.clone())
     }
 
     pub fn review_expanded(&self) -> bool {
@@ -847,22 +858,6 @@ impl DiffView {
         self.panel_visible = visible;
         if visible {
             self.refresh_visible_sources(false, cx);
-        }
-    }
-
-    fn rebuild_status_index(
-        snapshot: Option<&GitRepositorySnapshot>,
-    ) -> (Option<PathBuf>, Arc<HashMap<String, GitFileStatus>>) {
-        match snapshot {
-            Some(snapshot) => {
-                let map = snapshot
-                    .changes
-                    .iter()
-                    .map(|change| (change.path.replace('\\', "/"), change.status))
-                    .collect();
-                (Some(snapshot.root.clone()), Arc::new(map))
-            }
-            None => (None, Arc::new(HashMap::new())),
         }
     }
 

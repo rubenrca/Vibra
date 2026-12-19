@@ -1,6 +1,6 @@
 //! Explorer loading, selection, tree rendering, and file/folder creation.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -13,8 +13,8 @@ use crate::ports::git::GitFileStatus;
 use crate::ui::theme::{colors, frame_hover, frame_selected};
 
 use super::files::{
-    aggregate_dir_statuses, collect_project_files, file_tree_icon, file_tree_icon_color,
-    git_status_color, git_status_trailing, relative_repo_path,
+    collect_project_files, file_tree_icon, file_tree_icon_color, git_status_color,
+    git_status_trailing, relative_repo_path,
 };
 use super::{
     ProjectFileRow, RenamePrompt, RenamePromptKind, RightSidebarMode, WorkspaceView,
@@ -180,10 +180,6 @@ impl WorkspaceView {
         let project_root = self.project_root();
         let (git_root, git_statuses) = self.diff_view.read(cx).status_index();
         let status_root = git_root.unwrap_or_else(|| project_root.clone());
-        let dir_statuses: HashMap<String, _> = aggregate_dir_statuses(&git_statuses)
-            .into_iter()
-            .map(|(path, status)| (path.to_owned(), status))
-            .collect();
 
         div()
             .id("project-files-content")
@@ -218,13 +214,9 @@ impl WorkspaceView {
                                             let is_directory =
                                                 row.entry.kind == FileEntryKind::Directory;
                                             let rel = relative_repo_path(path, &status_root);
-                                            let status = if is_directory {
-                                                rel.as_deref()
-                                                    .and_then(|rel| dir_statuses.get(rel).copied())
-                                            } else {
-                                                rel.as_ref()
-                                                    .and_then(|rel| git_statuses.get(rel).copied())
-                                            };
+                                            let status = rel.as_deref().and_then(|rel| {
+                                                git_statuses.get(rel, is_directory)
+                                            });
                                             this.project_file_row(row, selected, status, cx)
                                         })
                                         .collect()
