@@ -96,7 +96,7 @@ impl WorkspaceView {
             ReviewKind::Pull => (state.diff.data.clone(), String::new()),
             ReviewKind::Since => (
                 state.since.data.clone(),
-                format!("since:{}", state.since_base),
+                format!("since:{}", state.since_range),
             ),
             ReviewKind::Commit => {
                 let Some(oid) = state.selected_commit.clone() else {

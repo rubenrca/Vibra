@@ -90,9 +90,7 @@ impl WorkspaceView {
         }
         let port = self.git_port.clone();
         let log = &mut history.log;
-        log.loading = true;
-        log.revision += 1;
-        let revision = log.revision;
+        let revision = log.begin();
         log._task = Some(cx.spawn(async move |this, cx| {
             let result = cx
                 .background_spawn(async move {
@@ -113,8 +111,10 @@ impl WorkspaceView {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 let history = &mut this.work_inbox.history;
+                if !history.log.apply(revision, result) {
+                    return;
+                }
                 history.fetched = Some(Instant::now());
-                history.log.apply(revision, result);
                 let gone = history.selected.as_ref().is_some_and(|sha| {
                     history.log.data.as_ref().is_some_and(|log| {
                         !log.history.commits.iter().any(|commit| commit.sha == *sha)

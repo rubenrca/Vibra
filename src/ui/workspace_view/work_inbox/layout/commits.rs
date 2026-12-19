@@ -30,12 +30,12 @@ impl WorkspaceView {
                 .into_any_element();
         }
         // Commits after the head the user last reviewed are new to them.
-        let reviewed = self.inbox_since_base(&item.url);
-        let new_from = reviewed.as_ref().and_then(|oid| {
+        let reviewed = state.and_then(ItemState::since_base);
+        let new_from = reviewed.and_then(|oid| {
             commits
                 .commits
                 .iter()
-                .position(|commit| commit.oid == *oid)
+                .position(|commit| commit.oid == oid)
                 .map(|index| index + 1)
         });
         body = body.child(

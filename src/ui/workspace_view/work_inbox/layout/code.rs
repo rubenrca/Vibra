@@ -16,12 +16,8 @@ impl WorkspaceView {
     ) -> AnyElement {
         let mode = state.map(|state| state.code_mode).unwrap_or_default();
         let scope = state.map(|state| state.code_scope).unwrap_or_default();
-        let since = self
-            .work_inbox
-            .selected
-            .as_deref()
-            .and_then(|url| self.inbox_since_base(url));
-        let pending = self.pending_review_comments(cx).len();
+        let since = state.and_then(ItemState::since_base);
+        let pending = state.map_or(0, |state| state.comment_count(cx));
         div()
             .flex_none()
             .px(px(12.0))
@@ -32,48 +28,31 @@ impl WorkspaceView {
             .gap(px(8.0))
             .border_b_1()
             .border_color(colors().border_subtle)
-            .when(since.is_some(), |bar| {
+            .when_some(since, |bar, oid| {
                 bar.child(
                     segmented_control().children(
                         [
-                            (CodeScope::All, "All changes".to_owned()),
+                            (
+                                CodeScope::All,
+                                "All changes".to_owned(),
+                                "Every change in the pull request",
+                            ),
                             (
                                 CodeScope::SinceReview,
-                                match &since {
-                                    Some(oid) => {
-                                        format!("Since {}", oid.chars().take(7).collect::<String>())
-                                    }
-                                    None => "Since last review".to_owned(),
-                                },
+                                format!("Since {}", oid.chars().take(7).collect::<String>()),
+                                "Only what changed after your last review",
                             ),
                         ]
                         .into_iter()
-                        .map(|(value, label)| {
-                            let enabled = value == CodeScope::All || since.is_some();
+                        .map(|(value, label, tooltip)| {
                             segment(
                                 SharedString::from(format!("inbox-code-scope-{value:?}")),
                                 label,
                                 scope == value,
                             )
-                            .when(!enabled, |segment| segment.opacity(0.45))
-                            .tooltip(move |_, cx| {
-                                sidebar_tooltip(
-                                    match (value, enabled) {
-                                        (CodeScope::All, _) => "Every change in the pull request",
-                                        (_, true) => "Only what changed after your last review",
-                                        (_, false) => {
-                                            "Available after your first review or a new push"
-                                        }
-                                    },
-                                    cx,
-                                )
-                            })
+                            .tooltip(move |_, cx| sidebar_tooltip(tooltip, cx))
                             .on_click(cx.listener(
-                                move |this, _, _, cx| {
-                                    if enabled {
-                                        this.set_inbox_code_scope(value, cx)
-                                    }
-                                },
+                                move |this, _, _, cx| this.set_inbox_code_scope(value, cx),
                             ))
                         }),
                     ),
@@ -550,11 +529,12 @@ impl WorkspaceView {
     /// The GitHub review being written: summary, verdict, and inline comments.
     pub(super) fn inbox_review_popover(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let url = self.work_inbox.selected.as_ref()?;
-        let draft = &self.work_inbox.details.get(url)?.review_draft;
+        let state = self.work_inbox.details.get(url)?;
+        let draft = &state.review_draft;
         if !draft.open {
             return None;
         }
-        let comments = self.pending_review_comments(cx).len();
+        let comments = state.comment_count(cx);
         Some(
             div()
                 .p(px(10.0))

@@ -7,7 +7,7 @@ impl WorkspaceView {
         if cfg!(test) {
             return;
         }
-        let Some(item) = self.selected_work_item().cloned() else {
+        let Some(item) = self.selected_work_item().cloned().map(std::sync::Arc::new) else {
             return;
         };
         if self.work_inbox.detail_tab == DetailTab::Code {
@@ -25,12 +25,10 @@ impl WorkspaceView {
         }
         let epoch = self.work_inbox.epoch;
         macro_rules! load {
-            ($field:ident,$loader:path) => {{
+            ($field:ident, $loader:path $(, $on_loaded:ident)?) => {{
                 let state = &mut state.$field;
                 if !state.loading && (force || state.data.is_none()) {
-                    state.loading = true;
-                    state.revision += 1;
-                    let revision = state.revision;
+                    let revision = state.begin();
                     let item = item.clone();
                     let key = item.url.clone();
                     state._task = Some(cx.spawn(async move |this, cx| {
@@ -39,26 +37,26 @@ impl WorkspaceView {
                             if this.work_inbox.epoch != epoch {
                                 return;
                             }
-                            if let Some(state) = this.work_inbox.details.get_mut(&key) {
-                                state.$field.apply(revision, result);
+                            if !this
+                                .work_inbox
+                                .details
+                                .get_mut(&key)
+                                .is_some_and(|state| state.$field.apply(revision, result))
+                            {
+                                return;
                             }
-                            if stringify!($field) == "diff" {
-                                this.sync_inbox_review(&key, cx);
-                            }
-                            if stringify!($field) == "summary" {
-                                this.inbox_summary_loaded(&key, cx);
-                            }
+                            $(this.$on_loaded(&key, cx);)?
                             cx.notify();
                         });
                     }));
                 }
             }};
         }
-        load!(summary, work_items::load_detail);
+        load!(summary, work_items::load_detail, inbox_summary_loaded);
         if item.kind == WorkKind::PullRequest {
             load!(checks, work_items::load_checks);
             if self.work_inbox.detail_tab == DetailTab::Code {
-                load!(diff, work_items::load_diff);
+                load!(diff, work_items::load_diff, sync_inbox_review);
             }
             if self.work_inbox.detail_tab == DetailTab::Commits {
                 load!(commits, work_items::load_commits);
@@ -87,11 +85,9 @@ impl WorkspaceView {
             return;
         };
         let Some(head) = state
-            .summary
-            .data
-            .as_ref()
-            .map(|detail| detail.head_oid.clone())
+            .head_oid()
             .filter(|head| !head.is_empty())
+            .map(str::to_owned)
         else {
             return;
         };
@@ -105,48 +101,32 @@ impl WorkspaceView {
         }
     }
 
-    /// The head to compare against for "Since last review": the user's latest
-    /// GitHub review, else the head the Code tab showed earlier this session.
-    pub(super) fn inbox_since_base(&self, url: &str) -> Option<String> {
-        let state = self.work_inbox.details.get(url)?;
-        let detail = state.summary.data.as_ref()?;
-        [&detail.viewer_review_oid, &state.previous_head]
-            .into_iter()
-            .find(|oid| !oid.is_empty() && **oid != detail.head_oid)
-            .cloned()
-    }
-
     fn load_inbox_since(&mut self, cx: &mut Context<Self>) {
-        let Some(item) = self.selected_work_item().cloned() else {
+        let Some(url) = self.work_inbox.selected.as_deref() else {
             return;
         };
-        let Some(base) = self.inbox_since_base(&item.url) else {
-            return;
-        };
-        let Some(state) = self.work_inbox.details.get_mut(&item.url) else {
+        let Some(state) = self.work_inbox.details.get_mut(url) else {
             return;
         };
         if state.code_scope != CodeScope::SinceReview {
             return;
         }
-        let Some(head) = state
-            .summary
-            .data
-            .as_ref()
-            .map(|detail| detail.head_oid.clone())
-        else {
+        let (Some(base), Some(head)) = (state.since_base(), state.head_oid()) else {
             return;
         };
-        if state.since_base != base {
+        let (base, head) = (base.to_owned(), head.to_owned());
+        let range = format!("{base}...{head}");
+        if state.since_range != range {
             state.since.invalidate();
-            state.since_base = base.clone();
+            state.since_range = range;
         }
         if state.since.loading || state.since.data.is_some() {
             return;
         }
-        state.since.loading = true;
-        state.since.revision += 1;
-        let revision = state.since.revision;
+        let Some(item) = self.work_inbox.github.item(url).cloned() else {
+            return;
+        };
+        let revision = state.since.begin();
         let epoch = self.work_inbox.epoch;
         let url = item.url.clone();
         state.since._task = Some(cx.spawn(async move |this, cx| {
@@ -157,8 +137,13 @@ impl WorkspaceView {
                 if this.work_inbox.epoch != epoch {
                     return;
                 }
-                if let Some(state) = this.work_inbox.details.get_mut(&url) {
-                    state.since.apply(revision, result);
+                if !this
+                    .work_inbox
+                    .details
+                    .get_mut(&url)
+                    .is_some_and(|state| state.since.apply(revision, result))
+                {
+                    return;
                 }
                 this.sync_pull_review(&url, super::review::ReviewKind::Since, cx);
                 cx.notify();
@@ -196,9 +181,7 @@ impl WorkspaceView {
         if diff.loading {
             return;
         }
-        diff.loading = true;
-        diff.revision += 1;
-        let revision = diff.revision;
+        let revision = diff.begin();
         let epoch = self.work_inbox.epoch;
         diff._task = Some(cx.spawn(async move |this, cx| {
             let commit = oid.clone();
@@ -512,9 +495,7 @@ impl WorkspaceView {
             cx.notify();
             return;
         }
-        log.loading = true;
-        log.revision += 1;
-        let revision = log.revision;
+        let revision = log.begin();
         let epoch = self.work_inbox.epoch;
         let url = item.url.clone();
         log._task = Some(cx.spawn(async move |this, cx| {

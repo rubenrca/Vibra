@@ -299,8 +299,6 @@ impl WorkspaceView {
     pub(crate) fn selected_work_item(&self) -> Option<&WorkItem> {
         self.work_inbox
             .github
-            .items
-            .iter()
-            .find(|item| Some(&item.url) == self.work_inbox.selected.as_ref())
+            .item(self.work_inbox.selected.as_deref()?)
     }
 }

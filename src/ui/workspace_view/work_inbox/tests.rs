@@ -386,17 +386,15 @@ fn work_inbox_prepares_a_draft_then_starts_a_linked_session_in_its_project(
 
 #[test]
 fn details_discard_stale_loads_and_preserve_data_on_refresh_error() {
-    let mut load = LoadState::<String> {
-        revision: 1,
-        loading: true,
-        ..Default::default()
-    };
+    let mut load = LoadState::<String>::default();
+    let old = load.begin();
     load.invalidate();
-    load.apply(1, Ok("old response".into()));
+    assert!(!load.apply(old, Ok("old response".into())));
     assert!(load.data.is_none());
-    load.apply(2, Ok("current response".into()));
-    load.revision = 3;
-    load.apply(3, Err(anyhow::anyhow!("offline")));
+    let current = load.begin();
+    assert!(load.apply(current, Ok("current response".into())));
+    let refresh = load.begin();
+    assert!(load.apply(refresh, Err(anyhow::anyhow!("offline"))));
     assert_eq!(load.data.as_deref(), Some("current response"));
     assert!(load.error.is_some());
 }
@@ -684,7 +682,10 @@ fn viewed_marks_and_threads_reach_the_pull_request_review(cx: &mut gpui::TestApp
                 truncated: false,
             });
             view.sync_inbox_review(&item.url, cx);
-            assert_eq!(view.inbox_since_base(&item.url), Some("c".repeat(40)));
+            assert_eq!(
+                view.work_inbox.details[&item.url].since_base().unwrap(),
+                "c".repeat(40)
+            );
             let review = view.work_inbox.details[&item.url].review.clone().unwrap();
             let (viewed, threads) = {
                 let review = review.read(cx);

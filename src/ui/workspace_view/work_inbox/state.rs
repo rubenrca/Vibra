@@ -130,7 +130,7 @@ pub(super) struct LoadState<T> {
     pub(super) data: Option<T>,
     pub(super) error: Option<String>,
     pub(super) loading: bool,
-    pub(super) revision: u64,
+    revision: u64,
     pub(super) _task: Option<Task<()>>,
 }
 
@@ -147,17 +147,23 @@ impl<T> Default for LoadState<T> {
 }
 
 impl<T> LoadState<T> {
+    pub(super) fn begin(&mut self) -> u64 {
+        self.loading = true;
+        self.revision = self.revision.wrapping_add(1);
+        self.revision
+    }
+
     pub(super) fn invalidate(&mut self) {
         self.data = None;
         self.error = None;
         self.loading = false;
-        self.revision += 1;
+        self.revision = self.revision.wrapping_add(1);
         self._task = None;
     }
 
-    pub(super) fn apply(&mut self, revision: u64, result: anyhow::Result<T>) {
+    pub(super) fn apply(&mut self, revision: u64, result: anyhow::Result<T>) -> bool {
         if revision != self.revision {
-            return;
+            return false;
         }
         self.loading = false;
         match result {
@@ -167,6 +173,7 @@ impl<T> LoadState<T> {
             }
             Err(error) => self.error = Some(format!("{error:#}")),
         }
+        true
     }
 }
 
@@ -196,9 +203,9 @@ pub(super) struct ItemState {
     pub(super) commit_review: Option<gpui::Entity<crate::ui::diff_view::DiffView>>,
     pub(super) _commit_review_subscription: Option<gpui::Subscription>,
     pub(super) code_scope: CodeScope,
-    /// Changes since `since_base`, the head the user last reviewed.
+    /// Both ends of the comparison matter when the PR receives a new push.
     pub(super) since: LoadState<WorkDiff>,
-    pub(super) since_base: String,
+    pub(super) since_range: String,
     /// Head the Code tab showed before the current one, during this session.
     pub(super) previous_head: String,
     pub(super) since_review: Option<gpui::Entity<crate::ui::diff_view::DiffView>>,
@@ -208,6 +215,38 @@ pub(super) struct ItemState {
     pub(super) viewed_error: Option<String>,
     pub(super) _viewed_tasks: Vec<Task<()>>,
     pub(super) review_draft: ReviewDraft,
+}
+
+impl ItemState {
+    pub(super) fn pull_reviews(
+        &self,
+    ) -> impl Iterator<Item = &gpui::Entity<crate::ui::diff_view::DiffView>> {
+        self.review.iter().chain(&self.since_review)
+    }
+
+    pub(super) fn comment_count(&self, cx: &gpui::App) -> usize {
+        self.pull_reviews()
+            .map(|view| view.read(cx).comment_count())
+            .sum()
+    }
+
+    /// Compare with the latest review, or the head seen earlier this session.
+    pub(super) fn since_base(&self) -> Option<&str> {
+        let detail = self.summary.data.as_ref()?;
+        [
+            detail.viewer_review_oid.as_str(),
+            self.previous_head.as_str(),
+        ]
+        .into_iter()
+        .find(|oid| !oid.is_empty() && *oid != detail.head_oid)
+    }
+
+    pub(super) fn head_oid(&self) -> Option<&str> {
+        self.summary
+            .data
+            .as_ref()
+            .map(|detail| detail.head_oid.as_str())
+    }
 }
 
 #[derive(Clone)]
@@ -232,6 +271,10 @@ pub(super) struct SourceFeed {
 }
 
 impl SourceFeed {
+    pub(super) fn item(&self, url: &str) -> Option<&WorkItem> {
+        self.items.iter().find(|item| item.url == url)
+    }
+
     pub(super) fn restore(&mut self, generation: u64, page: WorkItemsPage) -> bool {
         if generation != self.generation || self.fetched.is_some() {
             return false;
