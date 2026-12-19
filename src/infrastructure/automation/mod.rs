@@ -15,6 +15,27 @@ pub use types::{
     AutomationResponse,
 };
 
+/// The bridge sends one JSON object per direction. Finish at the object's
+/// closing brace, even if the peer has not closed its write half yet.
+fn read_message<T: serde::de::DeserializeOwned>(
+    input: impl std::io::Read,
+    limit: u64,
+) -> anyhow::Result<T> {
+    let mut reader = std::io::BufReader::new(input.take(limit + 1));
+    let message = T::deserialize(&mut serde_json::Deserializer::from_reader(&mut reader));
+    anyhow::ensure!(
+        reader.get_ref().limit() != 0,
+        "the message exceeds {} bytes",
+        limit
+    );
+    let message = message.map_err(std::io::Error::from)?;
+    anyhow::ensure!(
+        reader.buffer().iter().all(u8::is_ascii_whitespace),
+        "unexpected data after the message"
+    );
+    Ok(message)
+}
+
 #[cfg(test)]
 use cli::*;
 #[cfg(test)]
@@ -617,6 +638,24 @@ mod tests {
         assert_eq!(parse_cli_version("1.0.64-beta.1"), Some([1, 0, 64]));
         assert_eq!(parse_cli_version("2.1"), None);
         assert_eq!(parse_cli_version("v2.1.3"), None);
+    }
+
+    #[test]
+    fn complete_messages_do_not_need_eof_and_incomplete_or_excess_data_is_rejected() {
+        use std::io::Write;
+        let (mut client, server) = UnixStream::pair().unwrap();
+        server.set_nonblocking(true).unwrap();
+        let data = br#"{"ok":true}"#;
+        client.write_all(data).unwrap();
+        let limit = data.len() as u64;
+        assert!(
+            read_message::<AutomationResponse>(server, limit)
+                .unwrap()
+                .ok
+        );
+        assert!(read_message::<AutomationResponse>(&data[..], limit - 1).is_err());
+        assert!(read_message::<AutomationResponse>(&data[..data.len() - 1], limit).is_err());
+        assert!(read_message::<Value>(&b"{}{}"[..], limit).is_err());
     }
 
     #[test]

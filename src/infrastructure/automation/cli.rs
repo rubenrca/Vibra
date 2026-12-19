@@ -86,14 +86,8 @@ fn exchange_request(
     stream.set_write_timeout(Some(timeout))?;
     stream.write_all(&serde_json::to_vec(&envelope)?)?;
     stream.shutdown(std::net::Shutdown::Write)?;
-    let mut response = Vec::new();
-    stream
-        .take(MAX_AUTOMATION_RESPONSE_BYTES + 1)
-        .read_to_end(&mut response)?;
-    if response.len() as u64 > MAX_AUTOMATION_RESPONSE_BYTES {
-        bail!("the tracking response exceeds 4 MiB");
-    }
-    serde_json::from_slice(&response).context("invalid agent tracking response")
+    super::read_message(stream, MAX_AUTOMATION_RESPONSE_BYTES)
+        .context("invalid agent tracking response")
 }
 
 pub(super) fn shell_quote(value: &str) -> String {

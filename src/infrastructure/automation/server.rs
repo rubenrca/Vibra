@@ -1,10 +1,11 @@
 use anyhow::{Context, Result, bail};
 use std::fs;
-use std::io::{Read, Write};
+use std::io::Write;
+use std::os::fd::AsRawFd;
 use std::os::unix::fs::{MetadataExt, PermissionsExt};
 use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::thread;
 use std::time::Duration;
@@ -16,7 +17,7 @@ use super::types::*;
 pub struct AutomationServer {
     path: PathBuf,
     receiver: async_channel::Receiver<AutomationIncoming>,
-    stopped: Arc<AtomicBool>,
+    stop: UnixStream,
     thread: Option<thread::JoinHandle<()>>,
 }
 
@@ -27,6 +28,7 @@ impl AutomationServer {
         // A crashed process may leave its socket behind. A random name lets a
         // new server start without ever unlinking another process's socket.
         let path = directory.join(format!("{}.sock", uuid::Uuid::new_v4().simple()));
+        let (stop, wake) = UnixStream::pair()?;
         let listener = UnixListener::bind(&path)
             .with_context(|| format!("could not open {}", path.display()))?;
         if let Err(error) = fs::set_permissions(&path, fs::Permissions::from_mode(0o600))
@@ -36,14 +38,26 @@ impl AutomationServer {
             return Err(error).with_context(|| format!("could not prepare {}", path.display()));
         }
         let (sender, receiver) = async_channel::bounded(AUTOMATION_QUEUE_CAPACITY);
-        let stopped = Arc::new(AtomicBool::new(false));
-        let thread_stopped = stopped.clone();
         let client_threads = Arc::new(AtomicU64::new(0));
         let thread = thread::Builder::new()
             .name("vibra-automation".into())
             .spawn(move || {
+                let mut sockets = [listener.as_raw_fd(), wake.as_raw_fd()].map(|fd| libc::pollfd {
+                    fd,
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
                 loop {
-                    if thread_stopped.load(Ordering::Acquire) {
+                    // The private stream wakes shutdown even if the public socket was removed.
+                    // Both descriptors stay owned by this worker throughout poll.
+                    if unsafe { libc::poll(sockets.as_mut_ptr(), 2, -1) } < 0 {
+                        if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted
+                        {
+                            continue;
+                        }
+                        break;
+                    }
+                    if sockets[1].revents != 0 || sockets[0].revents & libc::POLLIN == 0 {
                         break;
                     }
                     let stream = match listener.accept() {
@@ -85,7 +99,7 @@ impl AutomationServer {
         Ok(Self {
             path,
             receiver,
-            stopped,
+            stop,
             thread: Some(thread),
         })
     }
@@ -101,7 +115,7 @@ impl AutomationServer {
 
 impl Drop for AutomationServer {
     fn drop(&mut self) {
-        self.stopped.store(true, Ordering::Release);
+        let _ = self.stop.shutdown(std::net::Shutdown::Both);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -110,19 +124,12 @@ impl Drop for AutomationServer {
 }
 
 fn handle_connection(mut stream: UnixStream, sender: &async_channel::Sender<AutomationIncoming>) {
-    let mut request = String::new();
     let parsed = stream
         .set_read_timeout(Some(AUTOMATION_IO_TIMEOUT))
         .and_then(|_| stream.set_write_timeout(Some(AUTOMATION_IO_TIMEOUT)))
         .map_err(anyhow::Error::from)
         .and_then(|_| {
-            Read::by_ref(&mut stream)
-                .take(MAX_AUTOMATION_REQUEST_BYTES + 1)
-                .read_to_string(&mut request)?;
-            if request.len() as u64 > MAX_AUTOMATION_REQUEST_BYTES {
-                bail!("the request exceeds 1 MiB");
-            }
-            serde_json::from_str::<AutomationEnvelope>(&request).map_err(Into::into)
+            super::read_message::<AutomationEnvelope>(&mut stream, MAX_AUTOMATION_REQUEST_BYTES)
         });
     let response = match parsed {
         Ok(envelope) => {
@@ -152,6 +159,8 @@ fn handle_connection(mut stream: UnixStream, sender: &async_channel::Sender<Auto
 
 fn write_automation_response(mut stream: UnixStream, response: &AutomationResponse) -> Result<()> {
     stream.write_all(&serde_json::to_vec(response)?)?;
+    // Older clients still wait for EOF, even with a complete response.
+    stream.shutdown(std::net::Shutdown::Write)?;
     Ok(())
 }
 
@@ -189,6 +198,19 @@ fn prepare_automation_directory(directory: &Path) -> Result<()> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn a_duplicate_descriptor_does_not_delay_the_response() {
+        let (client, server) = UnixStream::pair().unwrap();
+        let _duplicate = server.try_clone().unwrap();
+        client.set_nonblocking(true).unwrap();
+        write_automation_response(server, &AutomationResponse::success(Value::Null)).unwrap();
+        assert!(
+            serde_json::from_reader::<_, AutomationResponse>(client)
+                .unwrap()
+                .ok
+        );
+    }
 
     #[test]
     fn automation_directory_rejects_symlinks() {
