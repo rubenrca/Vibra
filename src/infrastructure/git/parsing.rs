@@ -1,46 +1,72 @@
 //! Pure parsers for Git status, numstat, history, and unified patches.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use super::{DiffAccumulator, MAX_DIFF_BYTES};
 use crate::ports::git::{GitCommit, GitDiffRow, GitDiffRowKind, GitFileChange, GitFileStatus};
 
 pub(super) fn parse_porcelain_status(stdout: &[u8]) -> PorcelainStatus {
-    let mut records = stdout.split(|byte| *byte == 0).peekable();
+    let mut records = stdout.split(|byte| *byte == 0);
     let mut status = PorcelainStatus::default();
     while let Some(record) = records.next() {
-        if record.is_empty() {
-            continue;
-        }
         let record = String::from_utf8_lossy(record);
-        if let Some(header) = record.strip_prefix("## ") {
-            (status.branch, status.ahead, status.behind) = parse_branch_header(header);
+        if let Some(head) = record.strip_prefix("# branch.head ") {
+            status.branch = if head == "(detached)" {
+                "detached"
+            } else {
+                head
+            }
+            .to_owned();
             continue;
         }
-        if record.len() < 3 {
+        if let Some((ahead, behind)) = record
+            .strip_prefix("# branch.ab +")
+            .and_then(|s| s.split_once(" -"))
+        {
+            status.ahead = ahead.parse().unwrap_or_default();
+            status.behind = behind.parse().unwrap_or_default();
             continue;
         }
-        let bytes = record.as_bytes();
-        let index = bytes[0] as char;
-        let worktree = bytes[1] as char;
-        if index == '!' && worktree == '!' {
+
+        // Porcelain v2 has a fixed number of fields before the path.
+        // A path may itself start with spaces or contain tabs and newlines.
+        let fields = match record.as_bytes().first() {
+            Some(b'1') => 8,
+            Some(b'2') => 9,
+            Some(b'u') => 10,
+            Some(b'?') => 1,
+            _ => continue,
+        };
+        let Some((end, _)) = record.match_indices(' ').nth(fields - 1) else {
             continue;
-        }
-        let old_path = if matches!(index, 'R' | 'C') || matches!(worktree, 'R' | 'C') {
+        };
+        let header = &record[..end];
+        let path = record[end + 1..].trim_end_matches('/');
+        let old_path = if header.starts_with('2') {
             records
                 .next()
                 .map(|path| String::from_utf8_lossy(path).into_owned())
         } else {
             None
         };
-        let path = record[3..].trim_end_matches('/').to_owned();
         if path.is_empty() {
             continue;
         }
+        let (index, worktree, index_version) = if header == "?" {
+            ('?', '?', None)
+        } else {
+            let flag = |byte| if byte == b'.' { ' ' } else { byte as char };
+            let [_, _, x, y, ..] = header.as_bytes() else {
+                continue;
+            };
+            (flag(*x), flag(*y), Some(Arc::from(header)))
+        };
         status.files.push(PorcelainFile {
             index,
             worktree,
-            path,
+            index_version,
+            path: path.to_owned(),
             old_path,
         });
     }
@@ -69,6 +95,7 @@ impl Default for PorcelainStatus {
 #[derive(Debug)]
 pub(super) struct PorcelainFile {
     pub(super) index: char,
+    pub(super) index_version: Option<Arc<str>>,
     pub(super) worktree: char,
     pub(super) path: String,
     pub(super) old_path: Option<String>,
@@ -91,36 +118,6 @@ pub(super) fn empty_diff_notice(binary: bool) -> GitDiffRow {
             "Git returned no textual changes for this file.".into()
         },
     }
-}
-
-fn parse_branch_header(header: &str) -> (String, usize, usize) {
-    let (relation, tracking) = header
-        .rsplit_once(" [")
-        .map(|(relation, tracking)| (relation, tracking.trim_end_matches(']')))
-        .unwrap_or((header, ""));
-    let relation = relation
-        .strip_prefix("No commits yet on ")
-        .or_else(|| relation.strip_prefix("Initial commit on "))
-        .unwrap_or(relation);
-    let branch = relation
-        .split_once("...")
-        .map(|(branch, _)| branch)
-        .unwrap_or(relation);
-    let branch = if branch == "HEAD (no branch)" {
-        "detached".to_owned()
-    } else {
-        branch.to_owned()
-    };
-    let mut ahead = 0;
-    let mut behind = 0;
-    for item in tracking.split(',').map(str::trim) {
-        if let Some(value) = item.strip_prefix("ahead ") {
-            ahead = value.parse().unwrap_or_default();
-        } else if let Some(value) = item.strip_prefix("behind ") {
-            behind = value.parse().unwrap_or_default();
-        }
-    }
-    (branch, ahead, behind)
 }
 
 pub(super) fn file_status(index: char, worktree: char) -> GitFileStatus {
@@ -187,6 +184,7 @@ pub(super) fn parse_name_status(output: &[u8]) -> Vec<GitFileChange> {
             continue;
         }
         changes.push(GitFileChange {
+            index_version: None,
             status,
             staged: false,
             unstaged: true,

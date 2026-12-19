@@ -267,6 +267,7 @@ fn review_source(item: WorkItem, diff: WorkDiff, identity: &str) -> ExternalDiff
             .files
             .iter()
             .map(|file| GitFileChange {
+                index_version: None,
                 path: file.path.clone(),
                 old_path: file.previous_path.clone(),
                 status: if file.removed {

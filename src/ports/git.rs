@@ -23,6 +23,9 @@ pub struct GitBranchSummary {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitFileChange {
+    /// Worktree status metadata including HEAD and index object ids and modes.
+    /// Partial staging can change both diffs without touching the file or line counts.
+    pub index_version: Option<std::sync::Arc<str>>,
     pub path: String,
     /// Previous path when Git reports a rename or copy.
     pub old_path: Option<String>,

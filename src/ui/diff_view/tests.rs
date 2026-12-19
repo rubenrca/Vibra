@@ -72,6 +72,7 @@ fn file_preview_loads_without_git_and_late_files_cannot_replace_the_latest_choic
             root: root.clone(),
             branch: "main".into(),
             changes: vec![GitFileChange {
+                index_version: None,
                 path: "second.rs".into(),
                 old_path: None,
                 status: GitFileStatus::Modified,
@@ -171,6 +172,7 @@ fn changing_repository_clears_old_snapshot_before_refresh(cx: &mut gpui::TestApp
     let old_root = PathBuf::from("/tmp/vibra-old-project");
     let new_root = PathBuf::from("/tmp/vibra-new-project");
     let change = GitFileChange {
+        index_version: None,
         path: "src/main.rs".into(),
         old_path: None,
         status: GitFileStatus::Modified,
@@ -217,6 +219,7 @@ fn diff_source_tracks_worktree_file_changes() {
     std::fs::write(root.join("main.rs"), "fn main() {}\n").expect("write first contents");
 
     let change = GitFileChange {
+        index_version: None,
         path: "main.rs".into(),
         old_path: None,
         status: GitFileStatus::Modified,
@@ -544,6 +547,7 @@ fn opening_a_review_file_preserves_comments_and_cached_diff_when_reopened(
 
     let path = "src/main.rs";
     let change = GitFileChange {
+        index_version: None,
         path: path.into(),
         old_path: None,
         status: GitFileStatus::Modified,
@@ -775,6 +779,48 @@ fn read_git(root: &std::path::Path, args: &[&str]) -> Vec<u8> {
         .unwrap();
     assert!(result.status.success());
     result.stdout
+}
+
+#[test]
+fn restaging_without_touching_the_file_invalidates_the_cached_diff() {
+    use crate::infrastructure::git::GitCliPort;
+    let root = committed_repository();
+    let path = root.join("notes.txt");
+    let blob = |contents| {
+        std::fs::write(&path, contents).unwrap();
+        String::from_utf8(read_git(&root, &["hash-object", "-w", "notes.txt"])).unwrap()
+    };
+    let first = blob("two\n");
+    let second = blob("six\n");
+    std::fs::write(&path, "local\n").unwrap();
+    let port = GitCliPort::default();
+    let inspect = |oid: &str| {
+        read_git(
+            &root,
+            &[
+                "update-index",
+                "--cacheinfo",
+                "100644",
+                oid.trim(),
+                "notes.txt",
+            ],
+        );
+        let snapshot = port.snapshot(&root).unwrap().unwrap();
+        let change = &snapshot.changes[0];
+        assert!(change.staged && change.unstaged);
+        (
+            DiffSource::new(&snapshot, change, None, None),
+            port.diff(&root, change).unwrap(),
+        )
+    };
+    let (before, old_patch) = inspect(&first);
+    let (after, new_patch) = inspect(&second);
+    std::fs::remove_dir_all(root).unwrap();
+    assert_eq!(before.worktree_version, after.worktree_version);
+    assert_eq!(before.change.additions, after.change.additions);
+    assert_eq!(before.change.deletions, after.change.deletions);
+    assert_ne!(old_patch, new_patch);
+    assert_ne!(before, after);
 }
 
 #[gpui::test]

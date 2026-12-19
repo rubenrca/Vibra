@@ -103,6 +103,7 @@ mod tests {
                 branch: "#1".into(),
                 changes: (0..files)
                     .map(|index| GitFileChange {
+                        index_version: None,
                         path: format!("{index}.rs"),
                         old_path: None,
                         status: GitFileStatus::Modified,

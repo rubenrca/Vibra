@@ -16,7 +16,7 @@ pub(super) fn untracked_paths(root: &Path) -> Result<Vec<String>> {
     // which then failed `git diff --no-index`.
     let output = run_git(
         root,
-        ["status", "--porcelain=v1", "-z", "--untracked-files=all"],
+        ["status", "--porcelain=v2", "-z", "--untracked-files=all"],
     )?;
     ensure_success(&output, "git status")?;
     Ok(parse_porcelain_status(&output.stdout)

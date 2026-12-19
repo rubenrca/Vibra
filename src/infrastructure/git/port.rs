@@ -66,7 +66,7 @@ impl GitPort for GitCliPort {
             &root,
             [
                 "status",
-                "--porcelain=v1",
+                "--porcelain=v2",
                 "-z",
                 "--branch",
                 "--untracked-files=all",
@@ -97,6 +97,7 @@ impl GitPort for GitCliPort {
                 deleted_and_recreated.insert(file.path.clone(), changes.len());
             }
             changes.push(GitFileChange {
+                index_version: file.index_version,
                 status: file_status(file.index, file.worktree),
                 staged: !untracked && file.index != ' ',
                 unstaged: !untracked && file.worktree != ' ',
@@ -154,7 +155,7 @@ impl GitPort for GitCliPort {
             &root,
             [
                 "status",
-                "--porcelain=v1",
+                "--porcelain=v2",
                 "-z",
                 "--branch",
                 "--untracked-files=normal",
@@ -335,6 +336,7 @@ impl GitPort for GitCliPort {
                 changes[index].untracked = true;
             } else {
                 changes.push(GitFileChange {
+                    index_version: None,
                     status: GitFileStatus::Untracked,
                     staged: false,
                     unstaged: false,

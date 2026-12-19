@@ -149,6 +149,30 @@ fn capture_index_path(port: &GitCliPort, root: &Path) -> PathBuf {
 }
 
 #[test]
+fn status_v2_keeps_tracking_counts_and_literal_paths() {
+    use super::parsing::parse_porcelain_status;
+    let status = parse_porcelain_status(
+        b"# branch.head main\0# branch.ab +12 -3\0\
+        2 R. N... 100644 100644 100644 abc abc R100  to\tfile\n\0 from file\0\
+        u UU N... 100644 100644 100644 100644 a b c conflicted\0?  new/\0! ignored\0",
+    );
+    assert_eq!(status.branch, "main");
+    assert_eq!((status.ahead, status.behind), (12, 3));
+    assert_eq!(status.files.len(), 3);
+    let rename = &status.files[0];
+    assert_eq!((rename.index, rename.worktree), ('R', ' '));
+    assert_eq!(rename.path, " to\tfile\n");
+    assert_eq!(rename.old_path.as_deref(), Some(" from file"));
+    assert_eq!(status.files[1].path, "conflicted");
+    assert!(status.files[2].untracked());
+    assert_eq!(status.files[2].path, " new");
+    assert_eq!(
+        parse_porcelain_status(b"# branch.head (detached)\0").branch,
+        "detached"
+    );
+}
+
+#[test]
 fn numstat_parses_nul_delimited_paths_and_renames() {
     let mut stats = HashMap::new();
     apply_numstat(
@@ -1107,6 +1131,7 @@ fn diff_sources_follow_the_compared_sides() {
 
     fs::write(root.join("binary.bin"), b"a\0b").unwrap();
     let binary = GitFileChange {
+        index_version: None,
         path: "binary.bin".into(),
         old_path: None,
         status: GitFileStatus::Untracked,

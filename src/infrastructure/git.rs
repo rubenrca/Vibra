@@ -199,6 +199,7 @@ fn changes_between(
     for pair in fields.chunks_exact(2) {
         let status = pair[0].first().copied().unwrap_or(b'M') as char;
         changes.push(GitFileChange {
+            index_version: None,
             path: String::from_utf8_lossy(pair[1]).into_owned(),
             old_path: None,
             status: file_status(status, ' '),
