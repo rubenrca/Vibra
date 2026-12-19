@@ -2,6 +2,21 @@ use super::*;
 use crate::ui::diff_rows::CommentSide;
 use gpui::{ListOffset, ScrollWheelEvent, point};
 
+impl DiffView {
+    pub(crate) fn draft_for_test(&mut self, body: &str) {
+        self.notes.draft = Some(CommentDraft {
+            anchor: CommentAnchor {
+                path: "file.rs".into(),
+                side: CommentSide::New,
+                line: 1,
+            },
+            excerpt: "line".into(),
+            body: body.into(),
+            restore: None,
+        });
+    }
+}
+
 #[gpui::test]
 fn review_word_deletion_preserves_unicode_character_boundaries(cx: &mut gpui::TestAppContext) {
     use crate::infrastructure::git::GitCliPort;
@@ -23,7 +38,7 @@ fn review_word_deletion_preserves_unicode_character_boundaries(cx: &mut gpui::Te
             window,
             cx,
         );
-        view.draft.as_mut().unwrap().body = "first\u{2003}último".into();
+        view.notes.draft.as_mut().unwrap().body = "first\u{2003}último".into();
         view.on_key_down(
             &gpui::KeyDownEvent {
                 keystroke: gpui::Keystroke::parse("alt-backspace").unwrap(),
@@ -32,7 +47,7 @@ fn review_word_deletion_preserves_unicode_character_boundaries(cx: &mut gpui::Te
             window,
             cx,
         );
-        assert_eq!(view.draft.as_ref().unwrap().body, "first\u{2003}");
+        assert_eq!(view.notes.draft.as_ref().unwrap().body, "first\u{2003}");
     });
 }
 
@@ -124,11 +139,11 @@ fn late_review_delivery_does_not_unlock_another_projects_pending_review(
         body: "Please review this.".into(),
     };
     view.update(cx, |view, cx| {
-        view.comments.push(comment(1));
+        view.notes.comments.push(comment(1));
         view.send_review(cx);
         let previous_delivery = view.review_delivery.as_ref().unwrap().id;
         view.set_root(PathBuf::from("/tmp/vibra-review-b"), cx);
-        view.comments.push(comment(2));
+        view.notes.comments.push(comment(2));
         view.send_review(cx);
         view.resolve_review_delivery(previous_delivery, true, cx);
         view.resolve_review_delivery(previous_delivery, false, cx);
@@ -136,12 +151,12 @@ fn late_review_delivery_does_not_unlock_another_projects_pending_review(
             view.review_delivery.is_some(),
             "a late result must not permit sending the new review twice"
         );
-        assert_eq!(view.comments.len(), 1);
+        assert_eq!(view.notes.comments.len(), 1);
         let rejected_delivery = view.review_delivery.as_ref().unwrap().id;
         view.resolve_review_delivery(rejected_delivery, false, cx);
         assert!(view.review_delivery.is_none());
         assert_eq!(
-            view.comments.len(),
+            view.notes.comments.len(),
             1,
             "rejected sends retain their comments"
         );
@@ -152,11 +167,12 @@ fn late_review_delivery_does_not_unlock_another_projects_pending_review(
             view.review_delivery.is_some(),
             "a retry of the same comments gets a new identity"
         );
-        view.comments.push(comment(3));
+        view.notes.comments.push(comment(3));
         view.resolve_review_delivery(retried_delivery, true, cx);
         assert!(view.review_delivery.is_none());
         assert_eq!(
-            view.comments
+            view.notes
+                .comments
                 .iter()
                 .map(|comment| comment.id)
                 .collect::<Vec<_>>(),
@@ -507,7 +523,7 @@ fn review_list_is_one_flat_list_with_pinned_headers_and_comments(cx: &mut gpui::
             window,
             cx,
         );
-        view.draft.as_mut().unwrap().body = "Keep the original value.".into();
+        view.notes.draft.as_mut().unwrap().body = "Keep the original value.".into();
         view.commit_draft();
     });
     draw(cx);
@@ -521,13 +537,13 @@ fn review_list_is_one_flat_list_with_pinned_headers_and_comments(cx: &mut gpui::
         view.send_review(cx);
         assert!(view.review_delivery.is_some());
         assert_eq!(
-            view.comments.len(),
+            view.notes.comments.len(),
             1,
             "comments remain until delivery succeeds"
         );
         let delivery = view.review_delivery.as_ref().unwrap().id;
         view.resolve_review_delivery(delivery, true, cx);
-        assert!(view.comments.is_empty());
+        assert!(view.notes.comments.is_empty());
     });
     let sent = sent.borrow();
     assert_eq!(sent.len(), 1, "a repeated click must not paste twice");
@@ -620,9 +636,9 @@ fn opening_a_review_file_preserves_comments_and_cached_diff_when_reopened(
             window,
             cx,
         );
-        view.draft.as_mut().unwrap().body = "Keep this entry point.".into();
+        view.notes.draft.as_mut().unwrap().body = "Keep this entry point.".into();
         view.commit_draft();
-        let comments = view.comments.clone();
+        let comments = view.notes.comments.clone();
 
         view.on_key_down(
             &gpui::KeyDownEvent {
@@ -635,7 +651,7 @@ fn opening_a_review_file_preserves_comments_and_cached_diff_when_reopened(
         assert!(!view.review_expanded());
         view.open_review_path(path.into(), window, cx);
         assert!(view.review_expanded());
-        assert_eq!(view.comments, comments);
+        assert_eq!(view.notes.comments, comments);
         assert_eq!(view.snapshot, Some(snapshot));
         assert!(Arc::ptr_eq(view.document(path).unwrap(), &document));
         assert!(

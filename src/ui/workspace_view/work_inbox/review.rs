@@ -99,16 +99,10 @@ impl WorkspaceView {
                 format!("since:{}", state.since_range),
             ),
             ReviewKind::Commit => {
-                let Some(oid) = state.selected_commit.clone() else {
+                let Some(oid) = &state.selected_commit else {
                     return;
                 };
-                (
-                    state
-                        .commit_diffs
-                        .get(&oid)
-                        .and_then(|diff| diff.data.clone()),
-                    format!("commit:{oid}"),
-                )
+                (state.commit_diff.data.clone(), format!("commit:{oid}"))
             }
         };
         let Some(diff) = diff else {
@@ -134,6 +128,11 @@ impl WorkspaceView {
                         state._since_review_subscription = Some(subscription);
                     }
                     ReviewKind::Commit => {
+                        if let Some(oid) = &state.selected_commit
+                            && let Some(notes) = state.commit_notes.remove(oid)
+                        {
+                            view.update(cx, |view, _| view.notes = notes);
+                        }
                         state.commit_review = Some(view.clone());
                         state._commit_review_subscription = Some(subscription);
                     }

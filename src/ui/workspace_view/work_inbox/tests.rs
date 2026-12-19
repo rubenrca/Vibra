@@ -151,7 +151,7 @@ fn inbox_pruning_retains_active_writes_and_forgets_closed_discussions(
                 .discussion_panes
                 .insert("discussion".into(), pane);
 
-            view.prune_inbox_details();
+            view.prune_inbox_details(cx);
             assert_eq!(view.work_inbox.details.len(), 3);
             assert!(view.work_inbox.details.contains_key("posting"));
             assert!(view.work_inbox.details.contains_key("mutation"));
@@ -166,8 +166,54 @@ fn inbox_pruning_retains_active_writes_and_forgets_closed_discussions(
                 .get_mut("mutation")
                 .unwrap()
                 .mutation_busy = false;
-            view.prune_inbox_details();
+            view.prune_inbox_details(cx);
             assert!(view.work_inbox.details.is_empty());
+            window.remove_window();
+        })
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn pruning_a_filtered_item_keeps_drafts_and_unfinished_reviews(cx: &mut gpui::TestAppContext) {
+    let (root, _, _, window) = open_recording_workspace(cx, "inbox-draft-pruning");
+    window
+        .update(cx, |view, window, cx| {
+            let item = fixture();
+            let mut other = fixture();
+            other.url.push('2');
+            view.work_inbox.github.items = vec![item.clone(), other.clone()];
+            view.select_work_item(&item.url, cx);
+            view.work_inbox
+                .details
+                .entry(item.url.clone())
+                .or_default()
+                .draft = "Local comment".into();
+            view.select_work_item(&other.url, cx);
+            view.work_inbox.github.items.retain(|i| i.url != item.url);
+            view.prune_inbox_details(cx);
+            let state = view.work_inbox.details.get_mut(&item.url).unwrap();
+            assert_eq!(state.draft, "Local comment");
+            state.draft.clear();
+            state.review_draft.body = "Local review".into();
+            view.prune_inbox_details(cx);
+            let state = view.work_inbox.details.get_mut(&item.url).unwrap();
+            assert_eq!(state.review_draft.body, "Local review");
+            state.review_draft.body.clear();
+            state.review_draft.busy = true;
+            view.prune_inbox_details(cx);
+            let state = view.work_inbox.details.get_mut(&item.url).unwrap();
+            state.review_draft.busy = false;
+            state.viewed_pending.insert("test.rs".into(), true);
+            view.prune_inbox_details(cx);
+            view.work_inbox
+                .details
+                .get_mut(&item.url)
+                .unwrap()
+                .viewed_pending
+                .clear();
+            view.prune_inbox_details(cx);
+            assert!(!view.work_inbox.details.contains_key(&item.url));
             window.remove_window();
         })
         .unwrap();
@@ -1091,6 +1137,56 @@ fn pull_detail_targets_stay_in_place_as_results_arrive_and_list_resets(
     assert_eq!(width(&mut cx), default);
     window
         .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn switching_commits_releases_the_diff_and_keeps_comments_on_their_own_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::review::ReviewKind;
+    let (root, _, _, window) = open_recording_workspace(cx, "commit-notes");
+    let item = crate::domain::work_items::pull_fixture();
+    window
+        .update(cx, |view, window, cx| {
+            view.work_inbox.github.items.push(item.clone());
+            let select = |view: &mut WorkspaceView, oid: &str, cx: &mut Context<WorkspaceView>| {
+                let state = view.work_inbox.details.entry(item.url.clone()).or_default();
+                state.select_commit(Some(oid), cx);
+                assert!(state.commit_diff.data.is_none());
+                state.commit_diff.data = Some(WorkDiff::default());
+                view.sync_pull_review(&item.url, ReviewKind::Commit, cx);
+                view.work_inbox.details[&item.url]
+                    .commit_review
+                    .clone()
+                    .unwrap()
+            };
+            let first = select(view, "first", cx);
+            first.update(cx, |diff, cx| {
+                diff.draft_for_test("Saved");
+                diff.save_draft(cx);
+                diff.draft_for_test("Unfinished");
+            });
+            let second = select(view, "second", cx);
+            assert!(!second.read(cx).notes.has_work());
+            let state = view.work_inbox.details.get_mut(&item.url).unwrap();
+            state.select_commit(None, cx);
+            assert!(state.commit_review.is_none() && state.commit_diff.data.is_none());
+            assert!(state.has_local_work(cx));
+            let first = select(view, "first", cx);
+            first.update(cx, |diff, cx| {
+                assert_eq!(diff.comment_count(), 1);
+                diff.save_draft(cx);
+                let comments = diff.review_comments();
+                assert_eq!(comments.len(), 2);
+                assert_eq!(comments[0].body, "Saved");
+                assert_eq!(comments[1].body, "Unfinished");
+                assert_ne!(comments[0].id, comments[1].id);
+            });
+            assert!(view.work_inbox.details[&item.url].commit_notes.is_empty());
+            window.remove_window();
+        })
         .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }

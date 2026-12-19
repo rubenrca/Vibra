@@ -81,13 +81,14 @@ impl DiffView {
                 reveals.hash(&mut hasher);
             }
         }
-        for comment in &self.comments {
+        for comment in &self.notes.comments {
             (comment.id, &comment.anchor).hash(&mut hasher);
         }
         for thread in &self.remote_threads {
             (&thread.id, &thread.anchor, thread.comments.len()).hash(&mut hasher);
         }
-        self.draft
+        self.notes
+            .draft
             .as_ref()
             .map(|draft| &draft.anchor)
             .hash(&mut hasher);
@@ -120,9 +121,9 @@ impl DiffView {
         let rows = flatten_with_threads(
             &entries,
             self.layout,
-            &self.comments,
+            &self.notes.comments,
             &self.remote_threads,
-            self.draft.as_ref().map(|draft| &draft.anchor),
+            self.notes.draft.as_ref().map(|draft| &draft.anchor),
         );
         drop(entries);
 
@@ -184,9 +185,12 @@ impl DiffView {
             ReviewRow::FileLoading { file } => RowKey::Loading(path(file)),
             ReviewRow::Folding { file } => RowKey::Folding(path(file)),
             ReviewRow::Draft { .. } => RowKey::Draft,
-            ReviewRow::Comment { comment, .. } => {
-                RowKey::Comment(self.comments.get(comment).map_or(0, |comment| comment.id))
-            }
+            ReviewRow::Comment { comment, .. } => RowKey::Comment(
+                self.notes
+                    .comments
+                    .get(comment)
+                    .map_or(0, |comment| comment.id),
+            ),
             ReviewRow::Thread { thread, .. } => RowKey::Thread(
                 self.remote_threads
                     .get(thread)
@@ -372,7 +376,7 @@ impl DiffView {
                 self.body_row(ix, &change.path, &document, row, metrics, cx)
             }
             ReviewRow::Comment { comment, .. } => {
-                let Some(comment) = self.comments.get(comment).cloned() else {
+                let Some(comment) = self.notes.comments.get(comment).cloned() else {
                     return div().into_any_element();
                 };
                 self.comment_card(&comment, metrics, cx).into_any_element()
@@ -479,6 +483,7 @@ impl DiffView {
             .or_else(|| document.map(|d| d.diff.deletions))
             .unwrap_or(0);
         let comments = self
+            .notes
             .comments
             .iter()
             .filter(|comment| comment.anchor.path == path)
@@ -1544,7 +1549,7 @@ impl DiffView {
     }
 
     fn draft_card(&self, metrics: RowMetrics, cx: &mut Context<Self>) -> Div {
-        let Some(draft) = self.draft.as_ref() else {
+        let Some(draft) = self.notes.draft.as_ref() else {
             return div();
         };
         let empty = draft.body.trim().is_empty();

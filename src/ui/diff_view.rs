@@ -132,6 +132,35 @@ struct FileFold {
     generation: u64,
 }
 
+/// The only state retained when leaving a commit with unfinished comments.
+#[derive(Default)]
+pub(crate) struct ReviewNotes {
+    comments: Vec<ReviewComment>,
+    draft: Option<CommentDraft>,
+    last_id: u64,
+}
+
+impl ReviewNotes {
+    pub(crate) fn has_work(&self) -> bool {
+        !self.comments.is_empty()
+            || self
+                .draft
+                .as_ref()
+                .is_some_and(|draft| draft.restore.is_some() || !draft.body.trim().is_empty())
+    }
+
+    fn insert(&mut self, comment: ReviewComment) {
+        self.comments.push(comment);
+        self.comments.sort_by(|left, right| {
+            (&left.anchor.path, left.anchor.line, left.id).cmp(&(
+                &right.anchor.path,
+                right.anchor.line,
+                right.id,
+            ))
+        });
+    }
+}
+
 struct CommentDraft {
     anchor: CommentAnchor,
     excerpt: String,
@@ -284,10 +313,8 @@ pub struct DiffView {
     /// Path → how far each of its unchanged-line folds has been opened.
     /// Reset whenever the file's diff is reloaded.
     fold_reveals: HashMap<String, HashMap<usize, FoldReveal>>,
-    comments: Vec<ReviewComment>,
+    pub(crate) notes: ReviewNotes,
     review_delivery: Option<PendingReviewDelivery>,
-    next_comment_id: u64,
-    draft: Option<CommentDraft>,
     /// The review fills its tab (the default); off, it shares the center
     /// with the terminal.
     review_focused: bool,
@@ -480,10 +507,8 @@ impl DiffView {
             folds: HashMap::new(),
             fold_generation: 0,
             fold_reveals: HashMap::new(),
-            comments: Vec::new(),
+            notes: ReviewNotes::default(),
             review_delivery: None,
-            next_comment_id: 1,
-            draft: None,
             review_focused: true,
             toolbar_layout: Default::default(),
             return_to_scope: None,
@@ -585,7 +610,7 @@ impl DiffView {
 
     /// Line comments waiting to be sent to an agent.
     pub(crate) fn comment_count(&self) -> usize {
-        self.comments.len()
+        self.notes.comments.len()
     }
 
     #[cfg(test)]
@@ -604,12 +629,12 @@ impl DiffView {
     /// Saved review comments, in file and line order. An open draft is not
     /// one until [`DiffView::save_draft`] keeps it.
     pub(crate) fn review_comments(&self) -> &[ReviewComment] {
-        &self.comments
+        &self.notes.comments
     }
 
     /// Keep the draft being written as a comment, as Enter would.
     pub(crate) fn save_draft(&mut self, cx: &mut Context<Self>) {
-        if self.draft.is_some() {
+        if self.notes.draft.is_some() {
             self.commit_draft();
             cx.notify();
         }
@@ -617,7 +642,9 @@ impl DiffView {
 
     /// Drop comments that were published elsewhere.
     pub(crate) fn remove_comments(&mut self, ids: &[u64], cx: &mut Context<Self>) {
-        self.comments.retain(|comment| !ids.contains(&comment.id));
+        self.notes
+            .comments
+            .retain(|comment| !ids.contains(&comment.id));
         cx.notify();
     }
 
@@ -900,9 +927,8 @@ impl DiffView {
     }
 
     fn clear_review_comments(&mut self) {
-        self.comments.clear();
+        self.notes = ReviewNotes::default();
         self.review_delivery = None;
-        self.draft = None;
     }
 
     fn open_draft(
@@ -913,7 +939,7 @@ impl DiffView {
         cx: &mut Context<Self>,
     ) {
         self.commit_draft();
-        self.draft = Some(CommentDraft {
+        self.notes.draft = Some(CommentDraft {
             anchor,
             excerpt,
             body: String::new(),
@@ -925,60 +951,50 @@ impl DiffView {
 
     /// Keep a non-empty draft as a comment; drop an empty one.
     fn commit_draft(&mut self) {
-        let Some(draft) = self.draft.take() else {
+        let Some(draft) = self.notes.draft.take() else {
             return;
         };
         let body = draft.body.trim().to_owned();
         if body.is_empty() {
             if let Some(restore) = draft.restore {
-                self.comments.push(restore);
+                self.notes.insert(restore);
             }
             return;
         }
         let id = draft.restore.as_ref().map_or_else(
             || {
-                let id = self.next_comment_id;
-                self.next_comment_id += 1;
-                id
+                self.notes.last_id += 1;
+                self.notes.last_id
             },
             |comment| comment.id,
         );
-        self.comments.push(ReviewComment {
+        self.notes.insert(ReviewComment {
             id,
             anchor: draft.anchor,
             excerpt: draft.excerpt,
             body,
         });
-        self.comments.sort_by(|left, right| {
-            (&left.anchor.path, left.anchor.line, left.id).cmp(&(
-                &right.anchor.path,
-                right.anchor.line,
-                right.id,
-            ))
-        });
     }
 
     fn cancel_draft(&mut self, cx: &mut Context<Self>) {
-        if let Some(restore) = self.draft.take().and_then(|draft| draft.restore) {
-            self.comments.push(restore);
-            self.comments.sort_by(|left, right| {
-                (&left.anchor.path, left.anchor.line, left.id).cmp(&(
-                    &right.anchor.path,
-                    right.anchor.line,
-                    right.id,
-                ))
-            });
+        if let Some(restore) = self.notes.draft.take().and_then(|draft| draft.restore) {
+            self.notes.insert(restore);
         }
         cx.notify();
     }
 
     fn edit_comment(&mut self, id: u64, window: &mut Window, cx: &mut Context<Self>) {
         self.commit_draft();
-        let Some(index) = self.comments.iter().position(|comment| comment.id == id) else {
+        let Some(index) = self
+            .notes
+            .comments
+            .iter()
+            .position(|comment| comment.id == id)
+        else {
             return;
         };
-        let comment = self.comments.remove(index);
-        self.draft = Some(CommentDraft {
+        let comment = self.notes.comments.remove(index);
+        self.notes.draft = Some(CommentDraft {
             anchor: comment.anchor.clone(),
             excerpt: comment.excerpt.clone(),
             body: comment.body.clone(),
@@ -989,17 +1005,22 @@ impl DiffView {
     }
 
     fn delete_comment(&mut self, id: u64, cx: &mut Context<Self>) {
-        self.comments.retain(|comment| comment.id != id);
+        self.notes.comments.retain(|comment| comment.id != id);
         cx.notify();
     }
 
     pub(crate) fn send_review(&mut self, cx: &mut Context<Self>) {
         self.commit_draft();
-        if self.comments.is_empty() || self.review_delivery.is_some() {
+        if self.notes.comments.is_empty() || self.review_delivery.is_some() {
             return;
         }
-        let prompt = review_prompt(&self.comments);
-        let comment_ids = self.comments.iter().map(|comment| comment.id).collect();
+        let prompt = review_prompt(&self.notes.comments);
+        let comment_ids = self
+            .notes
+            .comments
+            .iter()
+            .map(|comment| comment.id)
+            .collect();
         let delivery_id = Uuid::new_v4();
         self.review_delivery = Some(PendingReviewDelivery {
             id: delivery_id,
@@ -1029,7 +1050,8 @@ impl DiffView {
         }
         let delivery = self.review_delivery.take().expect("delivery checked above");
         if accepted {
-            self.comments
+            self.notes
+                .comments
                 .retain(|comment| !delivery.comment_ids.contains(&comment.id));
         }
         cx.notify();
@@ -1046,7 +1068,7 @@ impl DiffView {
             return;
         }
         let modifiers = &event.keystroke.modifiers;
-        let Some(draft) = self.draft.as_mut() else {
+        let Some(draft) = self.notes.draft.as_mut() else {
             if self.external.is_none()
                 && !self.embedded
                 && self.review_expanded

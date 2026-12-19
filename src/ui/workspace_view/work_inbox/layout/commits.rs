@@ -12,8 +12,8 @@ impl WorkspaceView {
         state: Option<&ItemState>,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if let Some(oid) = state.and_then(|state| state.selected_commit.clone()) {
-            return self.inbox_commit_review(item, state, &oid, cx);
+        if let Some(oid) = state.and_then(|state| state.selected_commit.as_deref()) {
+            return self.inbox_commit_review(item, state, oid, cx);
         }
         let mut body = div().flex().flex_col();
         if let Some(error) = state.and_then(|state| state.commits.error.as_ref()) {
@@ -220,9 +220,11 @@ impl WorkspaceView {
         let commit = state
             .and_then(|state| state.commits.data.as_ref())
             .and_then(|commits| commits.commits.iter().find(|commit| commit.oid == oid));
-        let diff = state.and_then(|state| state.commit_diffs.get(oid));
+        let diff = state.map(|state| &state.commit_diff);
         let url = format!("{}/commits/{oid}", item.url);
-        let review = state.and_then(|state| state.commit_review.clone());
+        let review = state
+            .filter(|state| state.commit_diff.data.is_some())
+            .and_then(|state| state.commit_review.clone());
         let summary = review
             .as_ref()
             .map(|review| review.read(cx).change_summary())
@@ -298,8 +300,8 @@ impl WorkspaceView {
                                 }),
                         ),
                 )
-                .when_some(review, |row, review| {
-                    row.child(self.review_controls(&review, cx))
+                .when_some(review.as_ref(), |row, review| {
+                    row.child(self.review_controls(review, cx))
                 })
                 .child(
                     icon_button(
@@ -313,8 +315,8 @@ impl WorkspaceView {
         if let Some(error) = diff.and_then(|diff| diff.error.as_ref()) {
             body = body.child(div().p_2().child(message(error, true)));
         }
-        match state.and_then(|state| state.commit_review.clone()) {
-            Some(view) if diff.is_some_and(|diff| diff.data.is_some()) => {
+        match review {
+            Some(view) => {
                 body = body.child(div().flex_1().min_h(px(0.0)).child(view));
             }
             _ if diff.is_some_and(|diff| diff.error.is_some()) => {}

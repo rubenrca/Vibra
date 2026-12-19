@@ -33,7 +33,7 @@ impl ToolbarLayout {
 
 impl DiffView {
     pub(super) fn review_toolbar(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let comments = self.comments.len();
+        let comments = self.notes.comments.len();
         let split = self.layout.is_split();
         let layout = self.toolbar_layout;
         let labels = layout == ToolbarLayout::Wide;

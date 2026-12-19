@@ -199,7 +199,8 @@ pub(super) struct ItemState {
     pub(super) _mutation_task: Option<Task<()>>,
     pub(super) commits: LoadState<WorkCommits>,
     pub(super) selected_commit: Option<String>,
-    pub(super) commit_diffs: HashMap<String, LoadState<WorkDiff>>,
+    pub(super) commit_diff: LoadState<WorkDiff>,
+    pub(super) commit_notes: HashMap<String, crate::ui::diff_view::ReviewNotes>,
     pub(super) commit_review: Option<gpui::Entity<crate::ui::diff_view::DiffView>>,
     pub(super) _commit_review_subscription: Option<gpui::Subscription>,
     pub(super) code_scope: CodeScope,
@@ -218,6 +219,22 @@ pub(super) struct ItemState {
 }
 
 impl ItemState {
+    /// Preserve comments on their own commit without retaining the review's patches.
+    pub(super) fn select_commit(&mut self, oid: Option<&str>, cx: &mut gpui::App) {
+        if self.selected_commit.as_deref() == oid {
+            return;
+        }
+        self.commit_diff.invalidate();
+        self._commit_review_subscription = None;
+        if let (Some(key), Some(view)) = (self.selected_commit.take(), self.commit_review.take())
+            && view.read(cx).notes.has_work()
+        {
+            let notes = view.update(cx, |view, _| std::mem::take(&mut view.notes));
+            self.commit_notes.insert(key, notes);
+        }
+        self.selected_commit = oid.map(str::to_owned);
+    }
+
     pub(super) fn pull_reviews(
         &self,
     ) -> impl Iterator<Item = &gpui::Entity<crate::ui::diff_view::DiffView>> {
@@ -246,6 +263,20 @@ impl ItemState {
             .data
             .as_ref()
             .map(|detail| detail.head_oid.as_str())
+    }
+
+    pub(super) fn has_local_work(&self, cx: &gpui::App) -> bool {
+        self.posting
+            || self.mutation_busy
+            || self.review_draft.busy
+            || !self.viewed_pending.is_empty()
+            || !self.commit_notes.is_empty()
+            || !self.draft.is_empty()
+            || !self.review_draft.body.is_empty()
+            || self
+                .pull_reviews()
+                .chain(&self.commit_review)
+                .any(|review| review.read(cx).notes.has_work())
     }
 }
 

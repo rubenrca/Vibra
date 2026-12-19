@@ -131,7 +131,7 @@ impl WorkspaceView {
         self.inbox_items_updated(false, cx);
     }
 
-    pub(crate) fn prune_inbox_details(&mut self) {
+    pub(crate) fn prune_inbox_details(&mut self, cx: &gpui::App) {
         let mut keep: HashSet<&str> = self
             .work_inbox
             .github
@@ -143,13 +143,13 @@ impl WorkspaceView {
             keep.insert(selected);
         }
         keep.extend(self.work_inbox.discussion_panes.keys().map(String::as_str));
-        self.work_inbox.details.retain(|url, state| {
-            keep.contains(url.as_str()) || state.posting || state.mutation_busy
-        });
+        self.work_inbox
+            .details
+            .retain(|url, state| keep.contains(url.as_str()) || state.has_local_work(cx));
     }
 
     pub(crate) fn inbox_items_updated(&mut self, refresh_detail: bool, cx: &mut Context<Self>) {
-        self.prune_inbox_details();
+        self.prune_inbox_details(cx);
         self.refresh_inbox_repos(false, cx);
         if self.workspace_section == WorkspaceSection::Inbox
             && self.settings.inbox.tab.kind().is_some()

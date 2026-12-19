@@ -167,12 +167,12 @@ impl WorkspaceView {
         };
         let url = item.url.clone();
         let state = self.work_inbox.details.entry(url.clone()).or_default();
-        state.selected_commit = oid.clone();
+        state.select_commit(oid.as_deref(), cx);
         let Some(oid) = oid else {
             cx.notify();
             return;
         };
-        let diff = state.commit_diffs.entry(oid.clone()).or_default();
+        let diff = &mut state.commit_diff;
         if diff.data.is_some() {
             self.sync_pull_review(&url, super::review::ReviewKind::Commit, cx);
             cx.notify();
@@ -184,9 +184,8 @@ impl WorkspaceView {
         let revision = diff.begin();
         let epoch = self.work_inbox.epoch;
         diff._task = Some(cx.spawn(async move |this, cx| {
-            let commit = oid.clone();
             let result = cx
-                .background_spawn(async move { work_items::load_commit_diff(&item, &commit) })
+                .background_spawn(async move { work_items::load_commit_diff(&item, &oid) })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.work_inbox.epoch != epoch {
@@ -195,13 +194,10 @@ impl WorkspaceView {
                 let Some(state) = this.work_inbox.details.get_mut(&url) else {
                     return;
                 };
-                if let Some(diff) = state.commit_diffs.get_mut(&oid) {
-                    diff.apply(revision, result);
-                }
-                if state.selected_commit.as_deref() == Some(oid.as_str()) {
+                if state.commit_diff.apply(revision, result) {
                     this.sync_pull_review(&url, super::review::ReviewKind::Commit, cx);
+                    cx.notify();
                 }
-                cx.notify();
             });
         }));
         cx.notify();
@@ -297,7 +293,7 @@ impl WorkspaceView {
                 state.since_review.clone()
             }
             DetailTab::Code => state.review.clone(),
-            DetailTab::Commits if state.selected_commit.is_some() => state.commit_review.clone(),
+            DetailTab::Commits if state.commit_diff.data.is_some() => state.commit_review.clone(),
             _ => None,
         }
     }
