@@ -160,29 +160,34 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(crate) fn start_inbox_poll(&mut self, cx: &mut Context<Self>) {
-        if cfg!(test) {
-            return;
-        }
-        cx.background_spawn(async { work_items::remove_legacy_linear_data() })
-            .detach();
-        // Start while the workspace opens, before the user visits Inbox.
-        self.ensure_inbox_loaded(cx);
-        self.work_inbox._poll_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(Duration::from_secs(60)).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if this.workspace_section == WorkspaceSection::Inbox {
-                            this.ensure_inbox_loaded(cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
+    /// Changes shows a link to the current PR. Only the repository page
+    /// needs continuous updates. Files and ordinary terminals need neither.
+    pub(in crate::ui::workspace_view) fn sync_inbox_poll(
+        &mut self,
+        changes: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if cfg!(test) || !self.window_is_active {
+            self.work_inbox._poll_task = None;
+        } else if self.workspace_section != WorkspaceSection::Inbox {
+            self.work_inbox._poll_task = None;
+            if changes {
+                self.refresh_work_items(false, cx);
             }
-        }));
+        } else if self.work_inbox._poll_task.is_none() {
+            self.refresh_work_items(false, cx);
+            self.work_inbox._poll_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    Timer::after(Duration::from_secs(60)).await;
+                    if this
+                        .update(cx, |this, cx| this.ensure_inbox_loaded(cx))
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
     }
 
     pub(crate) fn refresh_work_items(&mut self, force: bool, cx: &mut Context<Self>) {

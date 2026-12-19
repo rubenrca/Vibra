@@ -1340,7 +1340,7 @@ impl super::WorkspaceView {
         if self.review_covers_terminal(cx) {
             self.review_tab_active = false;
             self.sync_terminal_surface_visibility(cx);
-            self.sync_git_panel_visibility(cx);
+            self.sync_panel_visibility(cx);
         }
     }
 

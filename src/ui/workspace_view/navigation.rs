@@ -195,9 +195,6 @@ impl WorkspaceView {
         {
             self.tool_tabs.insert((project_id, tool));
         }
-        if section == WorkspaceSection::Activity {
-            self.start_activity_poll(cx);
-        }
         if section == WorkspaceSection::Inbox {
             if entering_inbox {
                 self.scope_inbox_to_active_project();
@@ -212,7 +209,7 @@ impl WorkspaceView {
         self.ide_menu_open = false;
         self.pending_focus_session = None;
         self.sync_terminal_surface_visibility(cx);
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         self.sync_files_watcher(cx);
         self.focus_selected_terminal(window, cx);
         cx.notify();
@@ -233,7 +230,7 @@ impl WorkspaceView {
         self.right_sidebar_mode = mode;
         self.set_right_sidebar_visible(true, true, cx);
         self.sync_terminal_surface_visibility(cx);
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         self.sync_files_watcher(cx);
         match mode {
             RightSidebarMode::Files => self.refresh_project_files(cx),

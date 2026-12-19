@@ -230,7 +230,7 @@ impl WorkspaceView {
         self.context_menu = None;
         self.ide_menu_open = false;
         self.sync_terminal_surface_visibility(cx);
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         self.sync_files_watcher(cx);
         self.diff_view.read(cx).focus_review(window);
         cx.notify();
@@ -256,7 +256,7 @@ impl WorkspaceView {
         self.follow_selected_space();
         self.sync_terminal_surface_visibility(cx);
         self.sync_diff_root(cx);
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         self.refresh_project_files(cx);
     }
 

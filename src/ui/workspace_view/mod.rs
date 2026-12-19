@@ -237,19 +237,26 @@ impl WorkspaceView {
         self.workspace_section != WorkspaceSection::Settings
     }
 
-    fn sync_git_panel_visibility(&self, cx: &mut Context<Self>) {
+    fn sync_panel_visibility(&mut self, cx: &mut Context<Self>) {
         let sidebar = self.right_sidebar_allowed()
             && (self.settings.right_sidebar_visible || self.right_sidebar_progress > 0.001);
         let visible = self.has_project_context() && (self.review_visible(cx) || sidebar);
         self.diff_view
             .update(cx, |diff_view, cx| diff_view.set_panel_visible(visible, cx));
+        self.sync_inbox_poll(
+            self.has_project_context()
+                && sidebar
+                && self.right_sidebar_mode == RightSidebarMode::Diff,
+            cx,
+        );
+        self.sync_activity_poll(cx);
     }
 
-    fn sync_diff_root(&self, cx: &mut Context<Self>) {
+    fn sync_diff_root(&mut self, cx: &mut Context<Self>) {
         if !self.has_project_context() {
             self.diff_view
                 .update(cx, |diff, cx| diff.set_review_expanded(false, cx));
-            self.sync_git_panel_visibility(cx);
+            self.sync_panel_visibility(cx);
             return;
         }
         let root = self.project_root();
@@ -307,13 +314,13 @@ impl WorkspaceView {
     /// Desired open/closed state for the right sidebar, with a light width animation.
     fn set_right_sidebar_visible(&mut self, visible: bool, persist: bool, cx: &mut Context<Self>) {
         if self.settings.right_sidebar_visible == visible {
-            self.sync_git_panel_visibility(cx);
+            self.sync_panel_visibility(cx);
             self.sync_files_watcher(cx);
             cx.notify();
             return;
         }
         self.settings.right_sidebar_visible = visible;
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         if persist {
             self.persist_settings(cx);
         }
@@ -367,7 +374,7 @@ impl WorkspaceView {
                             this.left_sidebar_progress = left_to;
                             this.right_sidebar_progress = right_to;
                             this._sidebar_anim_task = None;
-                            this.sync_git_panel_visibility(cx);
+                            this.sync_panel_visibility(cx);
                             cx.notify();
                             return false;
                         }
@@ -388,7 +395,7 @@ impl WorkspaceView {
         self.diff_view
             .update(cx, |diff, cx| diff.set_review_expanded(false, cx));
         self.sync_terminal_surface_visibility(cx);
-        self.sync_git_panel_visibility(cx);
+        self.sync_panel_visibility(cx);
         self.focus_selected_terminal(window, cx);
         cx.notify();
     }
@@ -538,6 +545,7 @@ impl WorkspaceView {
 
     fn update_window_activity(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.window_is_active = window.is_window_active();
+        self.sync_panel_visibility(cx);
         for id in &self.visible_surfaces {
             if let Some(terminal) = self.terminals.get(id) {
                 terminal.update(cx, |terminal, cx| {

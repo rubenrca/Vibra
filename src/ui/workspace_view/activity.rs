@@ -61,11 +61,10 @@ pub(super) struct ActivityState {
     sample: Option<ProcessSample>,
     fills: HashMap<Uuid, ContextFill>,
     history: Option<TokenHistory>,
-    polling: bool,
     sampling: bool,
     counting: bool,
     counted_at: Option<Instant>,
-    _poll_task: Option<Task<()>>,
+    poll_task: Option<Task<()>>,
     _sample_task: Option<Task<()>>,
     _count_task: Option<Task<()>>,
 }
@@ -93,30 +92,27 @@ struct SpaceSummary {
 }
 
 impl WorkspaceView {
-    /// Samples while Activity is in front; leaving it stops the clock.
-    pub(super) fn start_activity_poll(&mut self, cx: &mut Context<Self>) {
-        // Workspace tests must not read the machine's processes.
-        if cfg!(test) || self.activity.polling {
-            return;
-        }
-        self.activity.polling = true;
-        self.refresh_activity(cx);
-        self.activity._poll_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(SAMPLE_INTERVAL).await;
-                let shown = this.update(cx, |this, cx| {
-                    if this.workspace_section != WorkspaceSection::Activity {
-                        this.activity.polling = false;
-                        return false;
+    /// Sample only while Activity is in front in the active window.
+    pub(super) fn sync_activity_poll(&mut self, cx: &mut Context<Self>) {
+        if cfg!(test)
+            || !self.window_is_active
+            || self.workspace_section != WorkspaceSection::Activity
+        {
+            self.activity.poll_task = None;
+        } else if self.activity.poll_task.is_none() {
+            self.refresh_activity(cx);
+            self.activity.poll_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    Timer::after(SAMPLE_INTERVAL).await;
+                    if this
+                        .update(cx, |this, cx| this.refresh_activity(cx))
+                        .is_err()
+                    {
+                        break;
                     }
-                    this.refresh_activity(cx);
-                    true
-                });
-                if !matches!(shown, Ok(true)) {
-                    break;
                 }
-            }
-        }));
+            }));
+        }
     }
 
     fn refresh_activity(&mut self, cx: &mut Context<Self>) {

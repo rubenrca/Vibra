@@ -253,12 +253,15 @@ impl WorkspaceView {
         view.reconcile_terminal_views(cx);
         view.sync_diff_root(cx);
         view.refresh_project_files(cx);
-        view.sync_git_panel_visibility(cx);
+        view.sync_panel_visibility(cx);
         view.start_status_poll(cx);
         view.start_agent_clock(cx);
-        view.start_inbox_poll(cx);
         if !cfg!(test) {
             view.run_agent_hook_task(initialize_agent_hooks, cx);
+            cx.background_spawn(async {
+                crate::infrastructure::work_items::remove_legacy_linear_data()
+            })
+            .detach();
         }
         view
     }
@@ -270,7 +273,7 @@ impl WorkspaceView {
                 // Activity: the review shows in the space.
                 if ToolTab::of(self.workspace_section).is_some() {
                     self.workspace_section = WorkspaceSection::Workspace;
-                    self.sync_git_panel_visibility(cx);
+                    self.sync_panel_visibility(cx);
                     self.sync_files_watcher(cx);
                 }
                 self.sync_review_docking(cx);
@@ -287,7 +290,7 @@ impl WorkspaceView {
                     self.review_tab_active = false;
                 }
                 self.sync_terminal_surface_visibility(cx);
-                self.sync_git_panel_visibility(cx);
+                self.sync_panel_visibility(cx);
                 cx.notify();
             }
             DiffViewEvent::ReturnToTerminal => {
