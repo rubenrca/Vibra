@@ -16,8 +16,13 @@ independiente del workspace.
   validan por fuente, generación y revisión de la tarea. Cambiar de conexión
   invalida el detalle. Los borradores permanecen con su URL y una confirmación de
   merge captura el head aprobado (`expectedHeadOid`). `src/ui/markdown.rs` renderiza
-  CommonMark sin ejecutar HTML remoto. La actividad local sigue en `inbox.rs`.
-  Véase [Repository](repository.md).
+  CommonMark sin ejecutar HTML remoto. La actividad local se muestra en
+  `activity.rs`. Solo se muestrea cuando esa sección y la ventana están activas.
+  El contador sigue cada transcripción por posición y descarta los registros
+  de más de 16 MiB hasta encontrar el siguiente salto de línea.
+  `work_inbox/feed.rs` consulta GitHub al mostrar Repository o Changes. El
+  adaptador descubre primero los remotos compatibles. Si no hay ninguno,
+  evita consultar la cuenta de GitHub. Véase [Repository](repository.md).
   `work_inbox/local.rs` relaciona cada PR con la rama local de su proyecto
   (`GitPort::repository_refs`, refrescado en segundo plano con TTL) y ejecuta
   checkout, worktrees, push/pull y limpieza tras el merge como un único trabajo
@@ -35,6 +40,10 @@ independiente del workspace.
   `work_inbox/review.rs` crea los tres
   visores de un PR (todo, desde la última review y por commit) y les entrega las
   marcas Viewed de GitHub (optimistas hasta la respuesta) y los hilos publicados.
+  Cada archivo admite una escritura Viewed en curso y conserva el último
+  valor solicitado. Las revisiones comparten los parches inmutables del PR.
+  Los borradores y envíos pendientes sobreviven al filtrado y a la actualización
+  de la lista durante la sesión.
   La review de GitHub fija el head leído (`commitOID`) y solo envía en línea los
   comentarios que caen en el patch del PR; el resto se cita en el cuerpo.
 - `src/ports`: contratos de terminal, Git y filesystem; `src/infrastructure` implementa
@@ -51,7 +60,8 @@ independiente del workspace.
   salida concurrentes y cierre del grupo de procesos antes de reunir los lectores.
   Inbox, consulta de cuotas, lectura del llavero por CLI y generación de mensajes
   de commit usan este adaptador. Cada consumidor conserva su plazo y sus límites.
-  Las consultas Git también usan este adaptador: 30 segundos para lecturas y
+  El cierre de la salida estándar despierta al ejecutor, que verifica si el
+  proceso terminó. Las consultas Git usan 30 segundos para lecturas y
   corte al byte adicional de truncamiento. Las escrituras conservan 120 segundos.
   La cancelación incluye los workers de entrada/salida aunque un descendiente
   mantenga una tubería abierta fuera del grupo.
@@ -59,11 +69,25 @@ independiente del workspace.
   scripts propios a POSIX sh. GitHub y mensajes de commit comparten esa ruta;
   los prompts lanzados dentro de una terminal conservan su PATH ya establecido.
 - `src/infrastructure/git/parsing.rs`: parsers puros de status, numstat, historial
-  y patches. El adaptador Git mantiene la ejecución de comandos y las cachés.
+  y patches. El estado porcelain v2 entrega la rama y la identidad del índice
+  en una consulta. Solo se pide `numstat` para las partes con cambios.
+  El adaptador Git mantiene la ejecución de comandos y las cachés.
   `catalog.rs` lista ramas locales (con tracking) y worktrees, y ejecuta las
   acciones locales de los PR; rechaza nombres que parezcan opciones y pasa `--`
   antes de ramas y rutas.
-- `src/ui/workspace_view/mod.rs`: construcción y coordinación de la ventana.
+- `src/ui/workspace_view/mod.rs` coordina la ventana. `bootstrap.rs` recibe
+  los ajustes leídos por `main`, incluido un posible error, y restaura la sesión.
+  `storage.rs` gestiona la cola y el guardado al liberar la vista. Los hooks
+  de agentes se comprueban en segundo plano.
+- `status_bar.rs` programa el sondeo del proyecto activo cada cuatro segundos.
+  `DiffView` comparte el estado del árbol de trabajo con la barra y el explorador.
+  El índice de directorios se construye una vez por estado, al mostrar Files.
+  Para las tarjetas de agentes de otros proyectos solo se solicita la rama.
+  Changes actualiza su grafo cuando el panel lo necesita.
+- `chat.rs` coordina envíos y cancelaciones. El historial usa la lista de
+  altura variable de GPUI. Cada turno conserva su identidad al recortar el
+  inicio de la conversación. Las respuestas ocultas siguen acumulando datos
+  y se guardan al terminar sin invalidar la ventana por cada fragmento.
 - `navigation.rs`, `projects.rs` y `tabs.rs`: secciones globales, proyectos y navegación
   entre terminales y revisión. `prepare_terminal_tab` aplica la transición compartida;
   `show_terminal_tab` añade el guardado y el foco inmediato. Los atajos y sus etiquetas
@@ -73,15 +97,22 @@ independiente del workspace.
   Un fallo nativo o mutex poisoned invalida el motor Ghostty; el snapshot Rust sigue
   disponible y el proceso se recolecta. TerminalView conserva `Failed` tras `Exit`
   y cancela entrada, búsquedas y pegados pendientes.
-- `spaces.rs`: cada proyecto es un space que sigue a su terminal seleccionada
-  (`follow_spaces`), ⌘N (`new_space`, una terminal en el home), la limpieza de
-  spaces sin terminales (`drop_empty_spaces`) y la lista Agents de la sidebar,
+  Al restaurar, las terminales ocultas esperan a hacerse visibles para iniciar
+  su shell. Las sesiones ya iniciadas siguen ejecutándose en segundo plano.
+  En macOS, una PTY inactiva espera eventos de entrada, control o salida del
+  hijo mediante `poll` y `kqueue`. Si el registro falla, conserva un tiempo
+  de espera para detectar la salida. El cierre siempre tiene un plazo.
+- `spaces.rs` actualiza la carpeta de cada proyecto según la terminal
+  seleccionada (`follow_selected_space`). ⌘N abre un espacio con una terminal en el
+  directorio personal. El módulo también construye la lista Agents,
   con una tarjeta por agente (estado y tiempo en él, tarea, space y rama),
   ordenada por urgencia (Needs you, Working, Idle) y con una altura que se
   arrastra (`agents_panel_height` en settings). La UI dice "space"; el
   código conserva `project`. Vigilar el home ignora `Library` y carpetas ocultas.
 - `explorer.rs`: carga y selección de archivos, filas del árbol y creación de entradas.
   `files.rs` reúne las filas visibles, el watcher y los iconos/estados de Git.
+  Los eventos de archivos conservan sus rutas para recargar solo la vista
+  previa afectada. Si se pierden eventos se vuelve a comprobar todo el lote.
   Quick Open pide `FileSystemPort::search_files`; el adaptador local aplica ignores,
   recorre submódulos y conserva el presupuesto compartido de archivos. La captura
   de `git ls-files` pertenece al adaptador Git y comparte su lector acotado.
@@ -90,14 +121,18 @@ independiente del workspace.
   `src/infrastructure/persistence/queue.rs`: cola de escrituras fuera del hilo GPUI.
   Conserva un último estado por documento y comparte guardado y errores con la
   ruta de emergencia. El orden sigue siendo workspace y settings.
-- `src/ui/diff_view/changes_panel.rs`: operaciones y controles de Changes.
-  Commit, sync y staging pasan por `write_repository`, que centraliza ocupación,
-  generaciones, errores y actualización posterior de la vista.
+- `src/ui/diff_view/changes_panel.rs` dibuja Changes y su grafo.
+  `work_inbox/local.rs` coordina las operaciones locales de Repository
+  mediante `run_local_job` y refresca los visores al terminar.
 - `src/ui/diff_view/repository.rs`: generaciones, cargas asíncronas y caché de
   documentos. `rows.rs`: lista virtualizada, scroll, pliegues y tarjetas de
   comentarios. `rendering.rs`: controles y estados vacíos. `history.rs`: tabla y
   grafo de commits. Todos operan sobre el mismo `DiffView`; las revisiones remotas
   continúan compartiendo los documentos y las filas de las revisiones locales.
+  Por encima de 20.000 líneas por versión, el visor prepara solo el parche.
+  Si este supera el límite de 50.000 filas se muestra un aviso. La caché
+  descarta documentos cerrados cuando el total supera 100.000 filas o 16
+  documentos. Los documentos abiertos se conservan.
 
 ## Contratos que conviene conservar
 
@@ -132,24 +167,23 @@ se resuelven junto a aliases legacy antes de persistir una preferencia disponibl
 La raíz del proyecto define Explorer, Changes y las terminales nuevas. Esa raíz
 es la del space: el repositorio que contiene el `cwd` de su terminal
 seleccionada, o esa carpeta si no hay repositorio (`FileSystemPort::space_root`
-nunca sube hasta el home). `follow_spaces` la actualiza cuando cambia el `cwd`
+nunca sube hasta el home). `follow_selected_space` la actualiza cuando cambia el `cwd`
 o la terminal seleccionada; las terminales existentes conservan su `cwd`. El
 nombre sigue a la carpeta (`name_source` Automatic, `~` para el home) hasta que
 el usuario lo renombra; un nombre vacío lo devuelve a la carpeta. Los workspaces
 guardados antes no tienen `name_source` y lo resuelven al primer seguimiento:
 un nombre distinto del de su carpeta se considera elegido.
 
-Un space vive mientras tenga terminales. Cerrar la última lo cierra, aunque esté
-fijado (fijar solo lo ordena arriba); el seleccionado aguanta mientras muestre
-una review o un documento y se va al cerrarla. Al cargar se descartan los
-proyectos sin terminales, incluidos los guardados antes de los spaces. El
-antiguo Scratch (`"scratch": true` en el JSON) se lee como un space más.
+Cerrar la última terminal conserva el espacio, su nombre y su carpeta. El
+espacio permanece disponible para abrir otra sesión hasta que el usuario lo
+cierre explícitamente. El antiguo Scratch (`"scratch": true` en el JSON)
+se lee como un espacio más.
 
-Los resultados asíncronos pertenecen al contexto que los pidió. La barra de estado
-conserva la raíz junto al resumen Git. Changes usa una generación al cambiar de
-proyecto: una escritura Git aceptada puede terminar en el repositorio original,
-pero su respuesta no modifica el nuevo panel. Las operaciones que escriben el
-repositorio comparten el estado de ocupación.
+Los resultados asíncronos pertenecen al contexto que los pidió. La barra de estado,
+Files y Changes leen el mismo estado Git de la carpeta activa. Changes usa una
+generación al cambiar de proyecto para descartar resultados tardíos.
+Los eventos de archivos recibidos mientras Git está ocupado se agrupan en una
+actualización adicional.
 Explorer limpia inmediatamente las filas del proyecto anterior al cambiar de raíz;
 su generación descarta respuestas atrasadas. Cualquier cierre de la paleta cancela
 su búsqueda pendiente. Cada envío de comentarios tiene un UUID propio: una respuesta
