@@ -1850,7 +1850,7 @@ fn sidebar_agents_list_every_space_grouped_by_what_they_need(cx: &mut gpui::Test
 }
 
 #[gpui::test]
-fn spaces_follow_their_terminal_into_repositories_and_close_with_it(cx: &mut gpui::TestAppContext) {
+fn spaces_follow_their_terminal_and_stay_open_after_it_closes(cx: &mut gpui::TestAppContext) {
     let (root, snapshot, _, window) = open_recording_workspace(cx, "spaces");
     let space = snapshot.selected_project_id.unwrap();
     let pane = snapshot.selected_session().unwrap().id;

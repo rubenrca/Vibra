@@ -253,7 +253,7 @@ impl WorkspaceView {
         self.context_menu = None;
         self.ide_menu_open = false;
         self.close_palette(cx);
-        self.follow_spaces();
+        self.follow_selected_space();
         self.sync_terminal_surface_visibility(cx);
         self.sync_diff_root(cx);
         self.sync_git_panel_visibility(cx);

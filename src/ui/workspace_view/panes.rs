@@ -1248,7 +1248,7 @@ impl super::WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         if self.snapshot.close_terminal(session_id) {
-            self.follow_spaces();
+            self.follow_selected_space();
             self.reconcile_terminal_views(cx);
             self.sync_diff_root(cx);
             self.refresh_project_files(cx);

@@ -245,7 +245,7 @@ impl WorkspaceView {
     /// Refreshes pane-dependent surfaces and saves a changed terminal selection.
     /// The space follows the newly selected terminal.
     pub(super) fn terminal_selection_changed(&mut self, cx: &mut Context<Self>) {
-        self.follow_spaces();
+        self.follow_selected_space();
         self.sync_terminal_surface_visibility(cx);
         self.sync_diff_root(cx);
         self.refresh_project_files(cx);
@@ -289,7 +289,7 @@ impl WorkspaceView {
                     .snapshot
                     .update_session_working_directory(*session_id, path);
                 // The space takes the repository (or folder) its terminal entered.
-                let moved = self.follow_spaces();
+                let moved = self.follow_terminal_space(*session_id);
                 if is_selected {
                     self.sync_diff_root(cx);
                     let new_root = self.project_root();

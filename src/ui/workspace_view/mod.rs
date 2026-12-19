@@ -258,7 +258,7 @@ impl WorkspaceView {
     }
 
     /// The space's folder: the repository its selected terminal is in, kept
-    /// up to date by `follow_spaces` rather than read from the live cwd.
+    /// up to date by `follow_selected_space` rather than read from the live cwd.
     fn project_root(&self) -> PathBuf {
         self.snapshot
             .selected_project()

@@ -92,13 +92,25 @@ pub(super) struct SidebarAgent {
 }
 
 impl WorkspaceView {
-    /// Moves every space to where its selected terminal is. Returns whether
-    /// one moved or was renamed; callers refresh what depends on its folder.
-    pub(super) fn follow_spaces(&mut self) -> bool {
-        let files = self.file_port.clone();
-        let home = self.home_directory.clone();
-        self.snapshot
-            .follow_space_locations(|cwd| locate_space(files.as_ref(), cwd, home.as_deref()))
+    pub(super) fn follow_selected_space(&mut self) {
+        if let Some(session) = self.snapshot.selected_session() {
+            self.follow_terminal_space(session.id);
+        }
+    }
+
+    /// A background shell can move its own space, but only if it is the
+    /// selected shell there. Do not probe the other spaces on disk.
+    pub(super) fn follow_terminal_space(&mut self, session_id: Uuid) -> bool {
+        let Some(project) = self.snapshot.projects.iter_mut().find(|project| {
+            project
+                .selected_session()
+                .is_some_and(|session| session.id == session_id)
+        }) else {
+            return false;
+        };
+        project.follow_selected_directory(|cwd| {
+            locate_space(self.file_port.as_ref(), cwd, self.home_directory.as_deref())
+        })
     }
 
     pub(super) fn new_space_action(

@@ -51,6 +51,19 @@ impl ProjectSnapshot {
             .find(|session| Some(session.id) == tab.selected_session_id)
     }
 
+    pub fn follow_selected_directory(
+        &mut self,
+        locate: impl FnOnce(&Path) -> Option<(PathBuf, String)>,
+    ) -> bool {
+        let Some((root, name)) = self
+            .selected_session()
+            .and_then(|session| locate(Path::new(&session.working_directory)))
+        else {
+            return false;
+        };
+        self.follow_location(&root, name)
+    }
+
     /// Moves the space to `root`, renaming it `name` unless the user named it.
     fn follow_location(&mut self, root: &Path, name: String) -> bool {
         let mut changed = false;
@@ -103,15 +116,7 @@ impl WorkspaceSnapshot {
     ) -> bool {
         let mut changed = false;
         for project in &mut self.projects {
-            let Some(cwd) = project
-                .selected_session()
-                .map(|session| PathBuf::from(&session.working_directory))
-            else {
-                continue;
-            };
-            if let Some((root, name)) = locate(&cwd) {
-                changed |= project.follow_location(&root, name);
-            }
+            changed |= project.follow_selected_directory(&mut locate);
         }
         changed
     }
