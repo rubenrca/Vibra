@@ -51,9 +51,8 @@ const TERMINAL_VERTICAL_PADDING: f32 = 4.0;
 /// Match `PANEL_RADIUS` so the canvas fill doesn't square off card corners.
 const SURFACE_CORNER_RADIUS: f32 = 10.0;
 
-const CURSOR_BLINK_INTERVAL: Duration = Duration::from_millis(530);
-/// Poll shell/foreground cwd often enough that `cd` feels live in the chrome.
-const WORKING_DIRECTORY_POLL_INTERVAL: Duration = Duration::from_millis(500);
+/// Share a single clock for cursor blink and quiet foreground jobs.
+const VISIBLE_PANE_TICK: Duration = Duration::from_millis(500);
 const BELL_FLASH_DURATION: Duration = Duration::from_millis(140);
 /// How long light takes to sweep across a selection once it is copied.
 const COPY_SHINE_DURATION: Duration = Duration::from_millis(520);
@@ -236,8 +235,7 @@ pub struct TerminalView {
     copy_shine: Option<Instant>,
     _focus_subscriptions: Vec<Subscription>,
     _event_task: Option<Task<()>>,
-    _cursor_task: Task<()>,
-    _working_directory_task: Task<()>,
+    idle_task: Option<Task<()>>,
     _bell_task: Option<Task<()>>,
     _search_task: Option<Task<()>>,
     _input_error_task: Option<Task<()>>,
@@ -293,50 +291,6 @@ impl TerminalView {
                 }
             })
         });
-        let cursor_task = cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(CURSOR_BLINK_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if crate::ui::idle::should_run_cursor_blink(
-                            this.terminal_focused,
-                            this.cursor_blinking,
-                        ) {
-                            this.cursor_visible = !this.cursor_visible;
-                            cx.notify();
-                        } else if !this.cursor_visible {
-                            this.cursor_visible = true;
-                            cx.notify();
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-        let working_directory_task = cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(WORKING_DIRECTORY_POLL_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if !crate::ui::idle::should_poll_terminal_idle(this.surface_visible) {
-                            return;
-                        }
-                        this.refresh_working_directory(cx);
-                        // A foreground job can replace the shell without writing a
-                        // recognizable banner. Poll its identity as a backstop to
-                        // terminal wakeups so its mark still appears promptly.
-                        this.refresh_agent_presence(cx);
-                        this.last_process_probe = Some(Instant::now());
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
-
         cx.on_release(|terminal, cx| {
             terminal.previews.clear(cx);
             if let Ok(mut cache) = terminal.render_cache.lock() {
@@ -389,11 +343,10 @@ impl TerminalView {
             last_user_input_at: None,
             render_cache: Arc::new(Mutex::new(TerminalRenderCache::default())),
             last_requested_size: Arc::new(Mutex::new(None)),
-            surface_visible: true,
+            surface_visible: false,
             _focus_subscriptions: Vec::new(),
             _event_task: event_task,
-            _cursor_task: cursor_task,
-            _working_directory_task: working_directory_task,
+            idle_task: None,
             _bell_task: None,
             _search_task: None,
             _input_error_task: None,
@@ -408,8 +361,30 @@ impl TerminalView {
         }
     }
 
-    pub fn set_surface_visible(&mut self, visible: bool) {
+    pub fn set_surface_visible(&mut self, visible: bool, active: bool, cx: &mut Context<Self>) {
         self.surface_visible = visible;
+        if !visible || !active || self.handle.is_none() || self.exited || self.failed {
+            self.idle_task = None;
+            self.cursor_visible = true;
+        } else if self.idle_task.is_none() {
+            self.idle_task = Some(cx.spawn(async move |this, cx| {
+                loop {
+                    Timer::after(VISIBLE_PANE_TICK).await;
+                    if this
+                        .update(cx, |this, cx| {
+                            this.refresh_process_state_if_due(cx);
+                            if this.terminal_focused && this.cursor_blinking {
+                                this.cursor_visible = !this.cursor_visible;
+                                cx.notify();
+                            }
+                        })
+                        .is_err()
+                    {
+                        break;
+                    }
+                }
+            }));
+        }
     }
 
     /// Which corners of the terminal round off with its card. Where an edge
@@ -721,6 +696,7 @@ impl TerminalView {
                 self.previews.clear(cx);
                 self.viewer = Default::default();
                 self.failed = true;
+                self.idle_task = None;
                 if self.program_tile != Tile::TERMINAL {
                     self.program_tile = Tile::TERMINAL;
                     cx.emit(TerminalViewEvent::ProgramTileChanged);
@@ -755,7 +731,9 @@ impl TerminalView {
                     handle.acknowledge_wakeup();
                 }
                 self.cursor_visible = true;
-                cx.notify();
+                if self.surface_visible {
+                    cx.notify();
+                }
             }
             TerminalEvent::Title(title) => self.set_title(title, cx),
             TerminalEvent::ResetTitle => self.set_title("Terminal".to_owned(), cx),
@@ -809,6 +787,7 @@ impl TerminalView {
                 self.viewer = Default::default();
                 if !self.exited {
                     self.exited = true;
+                    self.idle_task = None;
                     self.reject_pending_external_pastes(cx);
                     cx.emit(TerminalViewEvent::Exited {
                         session_id: self.session_id,

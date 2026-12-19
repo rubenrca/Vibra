@@ -159,14 +159,22 @@ impl WorkspaceView {
             self.agent_state_since.remove(&session_id);
         }
         self.work_inbox.forget_closed_discussion_panes(&live_ids);
+        self.deferred_terminals.retain(|id| live_ids.contains(id));
+        self.open_pending_terminals(cx);
+        self.sync_terminal_surface_visibility(cx);
+    }
 
+    fn open_pending_terminals(&mut self, cx: &mut Context<Self>) {
         for session in self.snapshot.terminal_sessions() {
-            if session.chat.is_some() || self.terminals.contains_key(&session.id) {
+            if session.chat.is_some()
+                || self.terminals.contains_key(&session.id)
+                || self.deferred_terminals.contains(&session.id)
+            {
                 continue;
             }
             let session_id = session.id;
             let terminal_port = self.terminal_port.clone();
-            let working_directory = PathBuf::from(&session.working_directory);
+            let working_directory = Path::new(&session.working_directory);
             let title = session.title.clone();
             let token = *self
                 .automation_tokens
@@ -191,7 +199,7 @@ impl WorkspaceView {
                 TerminalView::new_with_environment(
                     session_id,
                     title,
-                    Path::new(&working_directory),
+                    working_directory,
                     terminal_port,
                     environment,
                     cx,
@@ -209,7 +217,6 @@ impl WorkspaceView {
             self.terminals.insert(session_id, terminal);
             self.terminal_subscriptions.insert(session_id, subscription);
         }
-        self.sync_terminal_surface_visibility(cx);
     }
 
     pub(super) fn visible_terminal_ids(&self, cx: &Context<Self>) -> HashSet<Uuid> {
@@ -224,12 +231,22 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn sync_terminal_surface_visibility(&self, cx: &mut Context<Self>) {
+    pub(super) fn sync_terminal_surface_visibility(&mut self, cx: &mut Context<Self>) {
         let visible = self.visible_terminal_ids(cx);
-        for (session_id, terminal) in &self.terminals {
-            let shown = visible.contains(session_id);
-            terminal.update(cx, |terminal, _| terminal.set_surface_visible(shown));
+        if !visible.is_disjoint(&self.deferred_terminals) {
+            for id in &visible {
+                self.deferred_terminals.remove(id);
+            }
+            self.open_pending_terminals(cx);
         }
+        for id in self.visible_surfaces.symmetric_difference(&visible) {
+            if let Some(terminal) = self.terminals.get(id) {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.set_surface_visible(visible.contains(id), self.window_is_active, cx)
+                });
+            }
+        }
+        self.visible_surfaces = visible;
     }
 
     /// Refreshes pane-dependent surfaces and saves a changed terminal selection.

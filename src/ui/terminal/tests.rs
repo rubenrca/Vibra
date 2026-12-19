@@ -1733,3 +1733,27 @@ fn program_tiles_follow_the_foreground_job_without_creating_agents(cx: &mut Test
         ]
     );
 }
+
+#[gpui::test]
+fn only_live_visible_panes_keep_a_clock_and_hidden_panes_receive_wakeups(cx: &mut TestAppContext) {
+    let (port, _) = mock_port();
+    let view = cx.new(|cx| spawn_terminal(port, cx));
+    view.update(cx, |view, cx| {
+        assert!(view.idle_task.is_none());
+        view.set_surface_visible(true, true, cx);
+        assert!(view.idle_task.is_some());
+        view.cursor_visible = false;
+        view.set_surface_visible(true, false, cx);
+        assert!(view.is_surface_visible() && view.idle_task.is_none());
+        view.set_surface_visible(false, true, cx);
+        assert!(view.idle_task.is_none());
+        assert!(view.cursor_visible);
+        view.handle_terminal_event(TerminalEvent::Wakeup, cx);
+        assert!(view.last_process_probe.is_some());
+        view.set_surface_visible(true, true, cx);
+        view.handle_terminal_event(TerminalEvent::Exit(Some(0)), cx);
+        assert!(view.idle_task.is_none());
+        view.set_surface_visible(true, true, cx);
+        assert!(view.idle_task.is_none());
+    });
+}

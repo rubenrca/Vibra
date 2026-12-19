@@ -120,8 +120,15 @@ impl WorkspaceView {
         let diff_subscription = cx.subscribe(&diff_view, |this, _, event, cx| {
             this.handle_diff_event(event, cx)
         });
+        let visible = snapshot.painted_session_ids();
+        let deferred_terminals = snapshot
+            .terminal_sessions()
+            .filter(|session| session.chat.is_none() && !visible.contains(&session.id))
+            .map(|session| session.id)
+            .collect();
         let mut view = Self {
             snapshot,
+            deferred_terminals,
             repository,
             settings_repository,
             launch_directory,
@@ -142,6 +149,7 @@ impl WorkspaceView {
             chat_catalog: Default::default(),
             terminals: HashMap::new(),
             terminal_subscriptions: HashMap::new(),
+            visible_surfaces: HashSet::new(),
             pending_review_pastes: HashMap::new(),
             automation_tokens: HashMap::new(),
             automation: None,

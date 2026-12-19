@@ -669,6 +669,9 @@ impl Render for TerminalView {
                             this.last_line_height = Some(state.line_height);
                             this.last_grid_size = Some(state.grid_size);
                             this.cursor_blinking = state.cursor_blinking;
+                            if !state.cursor_blinking {
+                                this.cursor_visible = true;
+                            }
                             changed
                         });
                         // A notify while painting is dropped, so the pane

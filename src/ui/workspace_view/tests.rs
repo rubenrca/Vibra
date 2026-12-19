@@ -384,12 +384,8 @@ fn switching_tabs_and_workspaces_hides_offscreen_terminals(cx: &mut gpui::TestAp
             let first_session = merged.tabs[1].sessions[0].id;
             let second_session = merged.tabs[2].sessions[0].id;
             assert!(view.terminals[&other_session].read(cx).is_surface_visible());
-            assert!(!view.terminals[&first_session].read(cx).is_surface_visible());
-            assert!(
-                !view.terminals[&second_session]
-                    .read(cx)
-                    .is_surface_visible()
-            );
+            assert!(!view.terminals.contains_key(&first_session));
+            assert!(!view.terminals.contains_key(&second_session));
             assert_eq!(
                 view.repository.load().unwrap().unwrap(),
                 view.snapshot,
@@ -402,12 +398,7 @@ fn switching_tabs_and_workspaces_hides_offscreen_terminals(cx: &mut gpui::TestAp
                 "the unselected tab must stop cwd/agent polls"
             );
             assert!(view.terminals[&first_session].read(cx).is_surface_visible());
-            assert!(
-                !view.terminals[&second_session]
-                    .read(cx)
-                    .is_surface_visible(),
-                "the unselected tab must not keep cwd/agent polls running"
-            );
+            assert!(!view.terminals.contains_key(&second_session));
 
             view.select_tab(second_tab, window, cx);
             assert!(!view.terminals[&first_session].read(cx).is_surface_visible());
@@ -544,6 +535,62 @@ fn switching_tabs_and_workspaces_hides_offscreen_terminals(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
+fn restore_defers_hidden_shells_and_preserves_the_first_settings_error(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let root = std::env::temp_dir().join(format!("vibra-restore-{}", Uuid::new_v4()));
+    std::fs::create_dir_all(&root).unwrap();
+    let repository = WorkspaceRepository::at(root.join("workspace.json"));
+    let mut snapshot = WorkspaceSnapshot::default();
+    snapshot.create_workspace(&root);
+    let project = snapshot.selected_project_id.unwrap();
+    for _ in 1..32 {
+        snapshot.open_tab_in_project(project, true).unwrap();
+    }
+    repository.save(&snapshot).unwrap();
+    let path = root.join("settings.json");
+    let settings_repository = SettingsRepository::at(&path);
+    std::fs::write(&path, "{broken").unwrap();
+    let initial_settings = settings_repository.load();
+    assert!(initial_settings.is_err());
+    // A second read would hide the initial error and adopt a different revision.
+    std::fs::write(&path, "{}").unwrap();
+    let spawns = Arc::new(AtomicUsize::new(0));
+    let view = cx.update(|cx| {
+        let focus = cx.focus_handle();
+        cx.new(|cx| {
+            WorkspaceView::new(
+                WorkspaceDependencies {
+                    repository,
+                    initial_settings,
+                    settings_repository,
+                    terminal_port: Arc::new(CountingSilentTerminalPort {
+                        spawns: spawns.clone(),
+                    }),
+                    file_port: Arc::new(crate::infrastructure::files::LocalFileSystemPort),
+                    git_port: Arc::new(crate::infrastructure::git::GitCliPort::default()),
+                },
+                root.clone(),
+                focus,
+                cx,
+            )
+        })
+    });
+    view.update(cx, |view, cx| {
+        assert!(view.settings_load_error.is_some());
+        assert_eq!(view.deferred_terminals.len(), 31);
+        assert_eq!(spawns.load(Ordering::SeqCst), 1);
+        view.window_size_persist_generation = 1;
+        view.persist_settings(cx);
+    });
+    drop(view);
+    cx.run_until_parked();
+    assert_eq!(std::fs::read_to_string(path).unwrap(), "{}");
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_navigation(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -595,7 +642,10 @@ fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_
         })
         .unwrap();
     let initial_spawns = spawns.load(Ordering::SeqCst);
-    assert_eq!(initial_spawns, 2);
+    assert_eq!(
+        initial_spawns, 1,
+        "only the visible restored terminal starts"
+    );
 
     window
         .update(cx, |view, _, cx| {
@@ -712,8 +762,8 @@ fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_
                     .focus_handle(cx)
                     .is_focused(window)
             );
-            assert_eq!(view.terminals.len(), initial_spawns);
-            assert_eq!(spawns.load(Ordering::SeqCst), initial_spawns);
+            assert_eq!(view.terminals.len(), 2);
+            assert_eq!(spawns.load(Ordering::SeqCst), 2);
 
             // Back returns to the review tab; forward to the terminal tab.
             view.navigate_back(&crate::NavigateBack, window, cx);
@@ -727,7 +777,12 @@ fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_
             assert!(view.review_visible(cx));
             view.close_terminal(&CloseTerminal, window, cx);
             assert!(!view.diff_view.read(cx).review_expanded());
-            assert_eq!(view.terminals.len(), initial_spawns);
+            assert_eq!(view.terminals.len(), 2);
+            assert_eq!(
+                spawns.load(Ordering::SeqCst),
+                2,
+                "revisiting tabs must reuse their shells"
+            );
             view.flush_persist(cx);
             if let Some(queue) = &view.persistence_queue {
                 queue.wait_for_idle();

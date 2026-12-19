@@ -113,6 +113,9 @@ pub struct WorkspaceView {
     chat_catalog: chat::ChatCatalog,
     terminals: HashMap<Uuid, Entity<TerminalView>>,
     terminal_subscriptions: HashMap<Uuid, Subscription>,
+    visible_surfaces: HashSet<Uuid>,
+    /// Restored shells start when first shown. Explicit launches are always immediate.
+    deferred_terminals: HashSet<Uuid>,
     /// External paste token → destination pane. DiffView owns the comments.
     pending_review_pastes: HashMap<Uuid, Uuid>,
     automation_tokens: HashMap<Uuid, Uuid>,
@@ -493,14 +496,26 @@ impl WorkspaceView {
             })
     }
 
+    fn update_window_activity(&mut self, window: &Window, cx: &mut Context<Self>) {
+        self.window_is_active = window.is_window_active();
+        for id in &self.visible_surfaces {
+            if let Some(terminal) = self.terminals.get(id) {
+                terminal.update(cx, |terminal, cx| {
+                    terminal.set_surface_visible(true, self.window_is_active, cx)
+                });
+            }
+        }
+    }
+
     fn ensure_activation_subscription(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self._activation_subscription.is_some() {
             return;
         }
-        self.window_is_active = window.is_window_active();
+        self.update_window_activity(window, cx);
         self._activation_subscription =
-            Some(cx.observe_window_activation(window, |this, window, _cx| {
-                this.window_is_active = window.is_window_active();
+            Some(cx.observe_window_activation(window, |this, window, cx| {
+                this.update_window_activity(window, cx);
+                cx.notify();
             }));
     }
 
@@ -715,13 +730,13 @@ impl WorkspaceView {
 impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_width = window.viewport_size().width.into();
+        self.ensure_activation_subscription(window, cx);
         self.settle_space_front(window, cx);
         self.sync_terminal_surface_visibility(cx);
         self.sync_ripple_clock(cx);
         self.sync_arcade_clock(cx);
         self.ensure_appearance_subscription(window, cx);
         self.sync_window_backdrop(window);
-        self.ensure_activation_subscription(window, cx);
         self.ensure_window_bounds_subscription(window, cx);
         if self.initial_terminal_focus_pending {
             self.initial_terminal_focus_pending = false;
