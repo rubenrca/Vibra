@@ -28,7 +28,10 @@ use crate::ui::{
     chat_input::{Composer, ComposerEvent},
     menu::MenuRow,
 };
-use gpui::{Context, Entity, ScrollHandle, Subscription, Task, Timer, Window, prelude::*};
+use gpui::{
+    Context, Entity, ListAlignment, ListOffset, ListState, Subscription, Task, Timer, Window,
+    prelude::*, px,
+};
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy)]
@@ -68,7 +71,8 @@ pub(super) struct ChatPane {
     turn: Option<LiveTurn>,
     expanded_work: HashSet<(u64, usize)>,
     expanded_files: HashSet<(u64, usize)>,
-    scroll: ScrollHandle,
+    scroll: ChatScroll,
+    first_turn: usize,
     visualization_memory: crate::ui::visualization::Memory,
     copied: Option<(u64, usize, bool)>,
     _copy_feedback: Option<Task<()>>,
@@ -85,6 +89,44 @@ struct LiveTurn {
     reply: String,
 }
 
+/// Messages have variable heights. Keep the same follow threshold for
+/// streaming text and for visualizations that resize after their first paint.
+#[derive(Clone)]
+pub(crate) struct ChatScroll(ListState);
+
+impl ChatScroll {
+    fn new() -> Self {
+        Self(ListState::new(0, ListAlignment::Top, px(160.)))
+    }
+
+    fn near_latest(&self) -> bool {
+        self.0.max_offset_for_scrollbar().height + self.0.scroll_px_offset_for_scrollbar().y
+            <= px(24.)
+    }
+
+    fn scroll_to_bottom(&self) {
+        self.0.scroll_to(ListOffset {
+            item_ix: self.0.item_count(),
+            offset_in_item: px(0.),
+        });
+    }
+
+    pub(crate) fn follow_latest(&self) {
+        if self.near_latest() {
+            self.scroll_to_bottom();
+        }
+    }
+
+    fn sync_count(&self, count: usize) {
+        let old = self.0.item_count();
+        if old != count {
+            let shared = count.min(old);
+            self.0.splice(shared..old, count - shared);
+            self.scroll_to_bottom();
+        }
+    }
+}
+
 impl ChatPane {
     pub(super) fn menu_anchor(&self, menu: ChatMenu) -> Anchor {
         match menu {
@@ -92,10 +134,6 @@ impl ChatPane {
             ChatMenu::Terminal => self.anchors.terminal.clone(),
             ChatMenu::Permissions => self.anchors.permissions.clone(),
         }
-    }
-
-    fn near_latest(&self) -> bool {
-        self.scroll.max_offset().height + self.scroll.offset().y <= gpui::px(24.0)
     }
 
     pub(super) fn running(&self) -> bool {
@@ -185,8 +223,6 @@ impl WorkspaceView {
                         ComposerEvent::CursorMoved => this.update_suggestions(id, cx),
                     },
                 );
-                let scroll = ScrollHandle::new();
-                scroll.scroll_to_bottom();
                 ChatPane {
                     composer,
                     _subscription: subscription,
@@ -199,7 +235,8 @@ impl WorkspaceView {
                     turn: None,
                     expanded_work: HashSet::new(),
                     expanded_files: HashSet::new(),
-                    scroll,
+                    scroll: ChatScroll::new(),
+                    first_turn: 0,
                     visualization_memory: Default::default(),
                     copied: None,
                     _copy_feedback: None,
@@ -408,7 +445,7 @@ impl WorkspaceView {
         }));
         pane.composer
             .update(cx, |input, cx| input.set_text(String::new(), cx));
-        pane.scroll.scroll_to_bottom();
+        pane.scroll.sync_count(chat.turns.len());
         let reader = cx.spawn(async move |this, cx| {
             let result = loop {
                 let Ok(event) = events.recv().await else {
@@ -440,7 +477,9 @@ impl WorkspaceView {
                     return false;
                 }
                 turn.activity = "Checking changes".into();
-                cx.notify();
+                if this.chat_visible(id) {
+                    cx.notify();
+                }
                 true
             }) else {
                 return;
@@ -482,10 +521,29 @@ impl WorkspaceView {
             reply: String::new(),
         });
         pane.error = None;
-        self.snapshot
-            .trim_chat_history(|id| self.chats.get(&id).is_some_and(ChatPane::running));
+        self.trim_chat_history();
         self.publish_agent_activity(id, cx);
         self.persist(cx);
+    }
+
+    fn trim_chat_history(&mut self) {
+        let removed = self
+            .snapshot
+            .trim_chat_history(|id| self.chats.get(&id).is_some_and(ChatPane::running));
+        for (id, count) in removed {
+            let Some(pane) = self.chats.get_mut(&id) else {
+                continue;
+            };
+            pane.first_turn += count;
+            pane.expanded_files.retain(|key| key.1 >= pane.first_turn);
+            pane.expanded_work.retain(|key| key.1 >= pane.first_turn);
+            let list = &pane.scroll.0;
+            list.splice(0..count.min(list.item_count()), 0);
+        }
+    }
+
+    fn chat_visible(&self, id: Uuid) -> bool {
+        self.window_is_active && self.visible_surfaces.contains(&id)
     }
 
     fn consume_chat_events(
@@ -497,7 +555,6 @@ impl WorkspaceView {
         let Some(pane) = self.chats.get_mut(&id) else {
             return Some(Ok(()));
         };
-        let at_end = pane.near_latest();
         let Some(turn) = pane.turn.as_mut() else {
             return Some(Ok(()));
         };
@@ -534,13 +591,12 @@ impl WorkspaceView {
                 }
             }
         }
-        if at_end {
-            pane.scroll.scroll_to_bottom();
-        }
+        pane.scroll.follow_latest();
         if got_id {
             self.persist(cx);
+        } else if self.chat_visible(id) {
+            cx.notify();
         }
-        cx.notify();
         finished
     }
 
@@ -575,11 +631,8 @@ impl WorkspaceView {
                 ..turn.work
             });
         }
-        if pane.near_latest() {
-            pane.scroll.scroll_to_bottom();
-        }
-        self.snapshot
-            .trim_chat_history(|id| self.chats.get(&id).is_some_and(ChatPane::running));
+        pane.scroll.follow_latest();
+        self.trim_chat_history();
         self.publish_agent_activity(id, cx);
         self.persist(cx);
     }

@@ -3,8 +3,8 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use gpui::{
-    App, Bounds, Context, Div, Entity, Pixels, RenderOnce, ScrollHandle, SharedString, Stateful,
-    Task, Window, canvas, div, prelude::*, px, svg,
+    App, Bounds, Context, Div, Entity, Pixels, RenderOnce, SharedString, Stateful, Task, Window,
+    canvas, div, prelude::*, px, svg,
 };
 use uuid::Uuid;
 
@@ -13,7 +13,7 @@ use crate::{
     infrastructure::chat::visualize::{self, Document, FollowUp, Signal, Surface, Theme},
     ui::{
         theme::{CONTROL_RADIUS, MONO_FONT, PANEL_RADIUS, colors, frame_hover},
-        workspace_view::{WorkspaceView, icon_button, sidebar_tooltip},
+        workspace_view::{ChatScroll, WorkspaceView, icon_button, sidebar_tooltip},
     },
 };
 
@@ -83,7 +83,7 @@ pub(crate) struct Visualization {
     visual: Visual,
     thread: Option<Uuid>,
     memory: Memory,
-    scroll: Option<ScrollHandle>,
+    scroll: Option<ChatScroll>,
     close: Option<Close>,
     insert: Option<InsertDraft>,
 }
@@ -94,7 +94,7 @@ impl Visualization {
         visual: Visual,
         thread: Option<Uuid>,
         memory: Memory,
-        scroll: ScrollHandle,
+        scroll: ChatScroll,
         insert: impl Fn(&str, &mut Window, &mut App) -> bool + 'static,
     ) -> Self {
         Self {
@@ -140,7 +140,7 @@ struct Player {
     id: String,
     source: Source,
     thread: Option<Uuid>,
-    scroll: Option<ScrollHandle>,
+    scroll: Option<ChatScroll>,
     memory: Memory,
     status: Status,
     height: f32,
@@ -195,10 +195,8 @@ impl Player {
     }
 
     fn follow_latest(&self) {
-        if let Some(scroll) = &self.scroll
-            && scroll.max_offset().height + scroll.offset().y <= px(24.)
-        {
-            scroll.scroll_to_bottom();
+        if let Some(scroll) = &self.scroll {
+            scroll.follow_latest();
         }
     }
 

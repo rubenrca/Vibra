@@ -31,6 +31,7 @@ mod types;
 mod work_inbox;
 
 use automation::HookAgentPresence;
+pub(crate) use chat::ChatScroll;
 use chrome::*;
 pub(crate) use chrome::{icon_button, sidebar_tooltip};
 pub(crate) use drag::*;

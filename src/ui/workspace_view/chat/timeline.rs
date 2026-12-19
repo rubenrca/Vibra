@@ -5,7 +5,7 @@ use gpui::{
 };
 use uuid::Uuid;
 
-use super::{LiveTurn, WorkspaceView, render::soft_button};
+use super::{ChatPane, LiveTurn, WorkspaceView, render::soft_button};
 use crate::domain::chat::{
     ChatAgent, ChatChanges, ChatSession, ChatTurn, ChatWork, StepKind,
     visualize::{self, Part},
@@ -227,144 +227,201 @@ fn boundary() -> Div {
         .child(line())
 }
 
+struct TurnRow<'a> {
+    id: Uuid,
+    key: (u64, usize),
+    pane: &'a ChatPane,
+    chat: &'a ChatSession,
+    turn: &'a ChatTurn,
+    live: Option<&'a LiveTurn>,
+}
+
 impl WorkspaceView {
-    pub(super) fn chat_turn(
+    pub(super) fn response(
         &self,
         id: Uuid,
-        index: usize,
-        chat: &ChatSession,
-        turn: &ChatTurn,
-        live: Option<&LiveTurn>,
-        cx: &mut Context<Self>,
-    ) -> Div {
+        key: (u64, usize),
+    ) -> Option<(&ChatTurn, Option<&LiveTurn>)> {
+        let pane = self.chats.get(&id)?;
+        let chat = self.snapshot.chat(id)?;
+        let position = key.1.checked_sub(pane.first_turn)?;
+        let turn = chat.turns.get(position).filter(|t| t.timestamp == key.0)?;
+        let live = pane
+            .turn
+            .as_ref()
+            .filter(|_| position + 1 == chat.turns.len());
+        Some((turn, live))
+    }
+
+    pub(super) fn chat_turn(&self, id: Uuid, n: usize, cx: &mut Context<Self>) -> Div {
+        let (Some(chat), Some(pane)) = (self.snapshot.chat(id), self.chats.get(&id)) else {
+            return div();
+        };
+        let Some(turn) = chat.turns.get(n) else {
+            return div();
+        };
+        let last = n + 1 == chat.turns.len();
+        let row = TurnRow {
+            id,
+            key: (turn.timestamp, pane.first_turn + n),
+            pane,
+            chat,
+            turn,
+            live: pane.turn.as_ref().filter(|_| last),
+        };
         let mut label = self.chat_catalog.label(chat.agent, turn.model.as_deref());
         if let Some(effort) = turn.effort {
             label.push_str(" · ");
             label.push_str(effort.label());
         }
-        let text = live.map_or(turn.reply.as_str(), |t| t.reply.as_str());
-        let error = turn.error.as_deref().filter(|_| live.is_none());
-        let key = (turn.timestamp, index);
-        let work = live.map(|t| &t.work).or(turn.work.as_ref());
-        let can_expand = work.is_some_and(|w| !w.steps.is_empty());
-        let expanded = can_expand && self.chats[&id].expanded_work.contains(&key);
-        let status = if let Some(live) = live {
-            format!("{}…", live.activity)
-        } else if let Some(work) = work {
-            let summary = match error {
-                Some("Stopped." | "This turn was interrupted.") => "Stopped after",
-                Some(_) => "Failed after",
-                None => "Worked for",
-            };
-            format!("{summary} {}", duration(work.duration))
-        } else {
-            label.clone()
+
+        div()
+            .w_full()
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(11.))
+            .when(n == 0, |row| row.pt(px(28.)))
+            .pb(px(if last { 20. } else { 16. }))
+            .when(n == 0 && chat.truncated, |row| {
+                row.child(
+                    div()
+                        .text_size(px(12.))
+                        .text_color(colors().subtle)
+                        .child("Showing recent messages"),
+                )
+            })
+            .when(turn.context_reset, |body| body.child(boundary()))
+            .child(row.question(cx))
+            .child(row.answer(label, cx))
+    }
+
+    fn open_response_diff(
+        &mut self,
+        id: Uuid,
+        key: (u64, usize),
+        path: Option<String>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(changes) = self
+            .response(id, key)
+            .and_then(|(turn, _)| turn.work.as_ref()?.changes.clone())
+        else {
+            return;
         };
-        let copy = |prompt: bool, cx: &mut Context<Self>| {
-            let kind = if prompt { "message" } else { "response" };
-            let copied = self.chats[&id].copied == Some((key.0, index, prompt));
-            soft_button(format!("copy-{kind}-{id}-{index}"))
-                .debug_selector(move || format!("copy-{kind}-{id}-{index}"))
-                .size(px(22.0))
-                .flex_none()
-                .px(px(0.0))
-                .tooltip(move |_, cx| {
-                    sidebar_tooltip(
-                        if copied {
-                            "Copied"
-                        } else if prompt {
-                            "Copy message"
-                        } else {
-                            "Copy response"
-                        },
-                        cx,
-                    )
-                })
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let Some(chat) = this.snapshot.chat(id) else {
-                        return;
-                    };
-                    let Some(turn) = chat.turns.get(index).filter(|t| t.timestamp == key.0) else {
-                        return;
-                    };
-                    let text = if prompt {
-                        &turn.prompt
-                    } else if index + 1 == chat.turns.len()
-                        && let Some(live) = this.chats.get(&id).and_then(|p| p.turn.as_ref())
-                    {
-                        &live.reply
+        self.snapshot.select_terminal_global(id);
+        self.set_workspace_mode(RightSidebarMode::Diff, cx);
+        self.diff_view.update(cx, |diff, cx| {
+            diff.open_chat_diff(&changes, path, window, cx)
+        });
+    }
+}
+
+impl TurnRow<'_> {
+    fn copy_button(&self, prompt: bool, cx: &mut Context<WorkspaceView>) -> gpui::Stateful<Div> {
+        let (id, key, index) = (self.id, self.key, self.key.1);
+        let kind = if prompt { "message" } else { "response" };
+        let copied = self.pane.copied == Some((key.0, index, prompt));
+        soft_button(format!("copy-{kind}-{id}-{index}"))
+            .debug_selector(move || format!("copy-{kind}-{id}-{index}"))
+            .size(px(22.0))
+            .flex_none()
+            .px(px(0.0))
+            .tooltip(move |_, cx| {
+                sidebar_tooltip(
+                    if copied {
+                        "Copied"
+                    } else if prompt {
+                        "Copy message"
                     } else {
-                        &turn.reply
-                    };
-                    cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                    if let Some(pane) = this.chats.get_mut(&id) {
-                        pane.copied = Some((key.0, index, prompt));
-                        pane._copy_feedback = Some(cx.spawn(async move |this, cx| {
-                            gpui::Timer::after(std::time::Duration::from_millis(1400)).await;
-                            let _ = this.update(cx, |this, cx| {
-                                if let Some(pane) = this.chats.get_mut(&id) {
-                                    pane.copied = None;
-                                    cx.notify();
-                                }
-                            });
-                        }));
-                        cx.notify();
-                    }
-                }))
-                .child(
-                    svg()
-                        .path(if copied {
-                            "chrome-icons/check.svg"
-                        } else {
-                            "chrome-icons/copy.svg"
-                        })
-                        .size(px(13.0))
-                        .text_color(if copied {
-                            colors().success
-                        } else {
-                            colors().subtle
-                        }),
+                        "Copy response"
+                    },
+                    cx,
                 )
-        };
-        let edit = |suffix: &'static str, cx: &mut Context<Self>| {
-            soft_button(format!("edit-message-{id}-{index}-{suffix}"))
-                .debug_selector(move || format!("edit-message-{id}-{index}-{suffix}"))
-                .flex_none()
-                .when(suffix == "prompt", |b| b.size(px(22.)).px(px(0.)))
-                .when(suffix == "error", |b| b.bg(frame_hover()))
-                .tooltip(|_, cx| sidebar_tooltip("Edit as a new message", cx))
-                .child(
-                    svg()
-                        .path("chrome-icons/pencil.svg")
-                        .size(px(13.))
-                        .text_color(colors().subtle),
+            })
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let Some((turn, live)) = this.response(id, key) else {
+                    return;
+                };
+                let text = if prompt {
+                    &turn.prompt
+                } else {
+                    live.map_or(&turn.reply, |t| &t.reply)
+                };
+                cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+                if let Some(pane) = this.chats.get_mut(&id) {
+                    pane.copied = Some((key.0, index, prompt));
+                    pane._copy_feedback = Some(cx.spawn(async move |this, cx| {
+                        gpui::Timer::after(std::time::Duration::from_millis(1400)).await;
+                        let _ = this.update(cx, |this, cx| {
+                            if let Some(pane) = this.chats.get_mut(&id) {
+                                pane.copied = None;
+                                cx.notify();
+                            }
+                        });
+                    }));
+                    cx.notify();
+                }
+            }))
+            .child(
+                svg()
+                    .path(if copied {
+                        "chrome-icons/check.svg"
+                    } else {
+                        "chrome-icons/copy.svg"
+                    })
+                    .size(px(13.0))
+                    .text_color(if copied {
+                        colors().success
+                    } else {
+                        colors().subtle
+                    }),
+            )
+    }
+
+    fn edit_button(
+        &self,
+        suffix: &'static str,
+        cx: &mut Context<WorkspaceView>,
+    ) -> gpui::Stateful<Div> {
+        let (id, key, index) = (self.id, self.key, self.key.1);
+        soft_button(format!("edit-message-{id}-{index}-{suffix}"))
+            .debug_selector(move || format!("edit-message-{id}-{index}-{suffix}"))
+            .flex_none()
+            .when(suffix == "prompt", |b| b.size(px(22.)).px(px(0.)))
+            .when(suffix == "error", |b| b.bg(frame_hover()))
+            .tooltip(|_, cx| sidebar_tooltip("Edit as a new message", cx))
+            .child(
+                svg()
+                    .path("chrome-icons/pencil.svg")
+                    .size(px(13.))
+                    .text_color(colors().subtle),
+            )
+            .when(suffix == "error", |b| {
+                b.child(
+                    div()
+                        .min_w(px(0.))
+                        .truncate()
+                        .child("Edit as a new message"),
                 )
-                .when(suffix == "error", |b| {
-                    b.child(
-                        div()
-                            .min_w(px(0.))
-                            .truncate()
-                            .child("Edit as a new message"),
-                    )
-                })
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    let Some(turn) = this
-                        .snapshot
-                        .chat(id)
-                        .and_then(|chat| chat.turns.get(index))
-                        .filter(|t| t.timestamp == key.0)
-                    else {
-                        return;
-                    };
-                    let prompt = turn.prompt.clone();
-                    if let Some(pane) = this.chats.get(&id) {
-                        pane.composer
-                            .update(cx, |input, cx| input.append_text(&prompt, cx));
-                    }
-                    this.focus_terminal(id, window, cx);
-                }))
-        };
-        let question = div()
+            })
+            .on_click(cx.listener(move |this, _, window, cx| {
+                let Some((turn, _)) = this.response(id, key) else {
+                    return;
+                };
+                let prompt = turn.prompt.clone();
+                if let Some(pane) = this.chats.get(&id) {
+                    pane.composer
+                        .update(cx, |input, cx| input.append_text(&prompt, cx));
+                }
+                this.focus_terminal(id, window, cx);
+            }))
+    }
+
+    fn question(&self, cx: &mut Context<WorkspaceView>) -> Div {
+        let (turn, key, index) = (self.turn, self.key, self.key.1);
+        div()
             .group("chat-question")
             .w_full()
             .flex()
@@ -391,18 +448,39 @@ impl WorkspaceView {
                     .gap(px(3.0))
                     .text_size(px(11.0))
                     .text_color(colors().subtle)
-                    .when(
-                        self.chats[&id].copied != Some((key.0, index, true)),
-                        |row| {
-                            row.opacity(0.)
-                                .group_hover("chat-question", |row| row.opacity(1.))
-                        },
-                    )
+                    .when(self.pane.copied != Some((key.0, index, true)), |row| {
+                        row.opacity(0.)
+                            .group_hover("chat-question", |row| row.opacity(1.))
+                    })
                     .child(div().mr(px(4.)).child(clock(turn.timestamp)))
-                    .child(edit("prompt", cx))
-                    .child(copy(true, cx)),
-            );
-        let header = div()
+                    .child(self.edit_button("prompt", cx))
+                    .child(self.copy_button(true, cx)),
+            )
+    }
+
+    fn header(
+        &self,
+        label: &str,
+        expanded: bool,
+        cx: &mut Context<WorkspaceView>,
+    ) -> gpui::Stateful<Div> {
+        let (id, key, index, live) = (self.id, self.key, self.key.1, self.live);
+        let error = self.turn.error.as_deref();
+        let work = self.turn.work.as_ref();
+        let can_expand = self.work().is_some_and(|w| !w.steps.is_empty());
+        let status = if let Some(live) = live {
+            format!("{}…", live.activity)
+        } else if let Some(work) = work {
+            let summary = match error {
+                Some("Stopped." | "This turn was interrupted.") => "Stopped after",
+                Some(_) => "Failed after",
+                None => "Worked for",
+            };
+            format!("{summary} {}", duration(work.duration))
+        } else {
+            label.to_owned()
+        };
+        div()
             .id(SharedString::from(format!("chat-work-{id}-{index}")))
             .debug_selector(move || format!("chat-work-{id}-{index}"))
             .min_w(px(0.0))
@@ -417,7 +495,7 @@ impl WorkspaceView {
             .border_b_1()
             .border_color(mix(colors().terminal, colors().foreground, 0.065))
             .tooltip({
-                let model = label.clone();
+                let model = label.to_owned();
                 move |_, cx| sidebar_tooltip(model.clone(), cx)
             })
             .when(live.is_some(), |row| {
@@ -448,14 +526,26 @@ impl WorkspaceView {
                 row.child(div().flex_1()).when(secs > 0, |s| {
                     s.child(div().flex_none().text_size(px(11.5)).child(duration(secs)))
                 })
-            });
-        let answer = div()
+            })
+    }
+
+    fn work(&self) -> Option<&ChatWork> {
+        self.live.map(|t| &t.work).or(self.turn.work.as_ref())
+    }
+
+    fn answer(&self, label: String, cx: &mut Context<WorkspaceView>) -> Div {
+        let (key, index, live, chat) = (self.key, self.key.1, self.live, self.chat);
+        let text = live.map_or(self.turn.reply.as_str(), |t| t.reply.as_str());
+        let error = self.turn.error.as_deref().filter(|_| live.is_none());
+        let work = self.work();
+        let expanded = self.pane.expanded_work.contains(&key);
+        div()
             .group("chat-answer")
             .w_full()
             .flex()
             .flex_col()
             .gap(px(11.0))
-            .child(header)
+            .child(self.header(&label, expanded, cx))
             .when_some(
                 work.filter(|w| w.plan.is_some() || w.subagents.is_some()),
                 |body, work| body.child(progress_summary(work, live.is_some(), chat.agent.label())),
@@ -481,65 +571,7 @@ impl WorkspaceView {
                     )
                 },
             )
-            .when(!text.is_empty(), |body| {
-                let base = format!("chat-answer-{id}-{}-{index}", turn.timestamp);
-                if chat.agent != ChatAgent::Codex || !visualize::possible(text) {
-                    return body.child(markdown_chat(&base, text));
-                }
-                let thread = work.and_then(|w| w.visualization_thread).or_else(|| {
-                    // Never resolve a pre-/clear reply against the new conversation.
-                    if chat.turns.iter().skip(index + 1).any(|t| t.context_reset) {
-                        None
-                    } else {
-                        chat.thread_id
-                    }
-                });
-                let pane = &self.chats[&id];
-                let mut body = body;
-                for (i, part) in visualize::parts(text, live.is_some())
-                    .into_iter()
-                    .enumerate()
-                {
-                    let key = format!("{base}-{i}");
-                    body = match part {
-                        Part::Text(markdown) => body.child(markdown_chat(&key, markdown)),
-                        Part::Visual(visual) if live.is_none() && error.is_none() => {
-                            let workspace = cx.weak_entity();
-                            body.child(Visualization::chat(
-                                format!("visual-{key}"),
-                                visual,
-                                thread,
-                                pane.visualization_memory.clone(),
-                                pane.scroll.clone(),
-                                move |text, window, cx| {
-                                    workspace
-                                        .update(cx, |view, cx| {
-                                            if !view
-                                                .snapshot
-                                                .chat(id)
-                                                .is_some_and(|chat| chat.agent == ChatAgent::Codex)
-                                                || !view.append_chat_draft(id, text, cx)
-                                            {
-                                                return false;
-                                            }
-                                            view.focus_terminal(id, window, cx);
-                                            true
-                                        })
-                                        .unwrap_or(false)
-                                },
-                            ))
-                        }
-                        _ => body.child(div().text_size(px(12.)).text_color(colors().muted).child(
-                            if live.is_some() {
-                                "Preparing visualization…"
-                            } else {
-                                "Visualization unavailable."
-                            },
-                        )),
-                    };
-                }
-                body
-            })
+            .when(!text.is_empty(), |body| self.content(body, text, cx))
             .when_some(error, |body, error| {
                 body.child(
                     div()
@@ -559,11 +591,11 @@ impl WorkspaceView {
                         .gap(px(5.))
                         .text_size(px(12.))
                         .text_color(colors().muted)
-                        .child(edit("error", cx)),
+                        .child(self.edit_button("error", cx)),
                 )
             })
             .when_some(work.and_then(|w| w.changes.as_ref()), |body, changes| {
-                body.child(self.chat_changes(id, key, changes, cx))
+                body.child(self.changes(changes, cx))
             })
             .when(!text.is_empty(), |body| {
                 body.child(
@@ -573,37 +605,91 @@ impl WorkspaceView {
                         .gap(px(7.))
                         .text_size(px(11.5))
                         .text_color(colors().subtle)
-                        .when(
-                            self.chats[&id].copied != Some((key.0, index, false)),
-                            |row| {
-                                row.opacity(0.)
-                                    .group_hover("chat-answer", |row| row.opacity(1.))
-                            },
-                        )
-                        .child(copy(false, cx))
+                        .when(self.pane.copied != Some((key.0, index, false)), |row| {
+                            row.opacity(0.)
+                                .group_hover("chat-answer", |row| row.opacity(1.))
+                        })
+                        .child(self.copy_button(false, cx))
                         .child(agent_tile(Some(chat.agent.label()), 14.))
                         .child(div().min_w(px(0.)).truncate().child(label)),
                 )
-            });
-        div()
-            .w_full()
-            .flex_none()
-            .flex()
-            .flex_col()
-            .gap(px(11.0))
-            .when(turn.context_reset, |body| body.child(boundary()))
-            .child(question)
-            .child(answer)
+            })
     }
 
-    fn chat_changes(
-        &self,
-        id: Uuid,
-        key: (u64, usize),
-        changes: &ChatChanges,
-        cx: &mut Context<Self>,
-    ) -> Div {
-        let expanded = self.chats[&id].expanded_files.contains(&key);
+    fn content(&self, body: Div, text: &str, cx: &mut Context<WorkspaceView>) -> Div {
+        let (id, index, chat, turn, live, pane) = (
+            self.id, self.key.1, self.chat, self.turn, self.live, self.pane,
+        );
+        let position = index - pane.first_turn;
+        let base = format!("chat-answer-{id}-{}-{index}", turn.timestamp);
+        if chat.agent != ChatAgent::Codex || !visualize::possible(text) {
+            return body.child(markdown_chat(&base, text));
+        }
+        let thread = self
+            .work()
+            .and_then(|w| w.visualization_thread)
+            .or_else(|| {
+                // Never resolve a pre-/clear reply against the new conversation.
+                if chat
+                    .turns
+                    .iter()
+                    .skip(position + 1)
+                    .any(|t| t.context_reset)
+                {
+                    None
+                } else {
+                    chat.thread_id
+                }
+            });
+        let mut body = body;
+        for (i, part) in visualize::parts(text, live.is_some())
+            .into_iter()
+            .enumerate()
+        {
+            let key = format!("{base}-{i}");
+            body = match part {
+                Part::Text(markdown) => body.child(markdown_chat(&key, markdown)),
+                Part::Visual(visual) if live.is_none() && turn.error.is_none() => {
+                    let workspace = cx.weak_entity();
+                    body.child(Visualization::chat(
+                        format!("visual-{key}"),
+                        visual,
+                        thread,
+                        pane.visualization_memory.clone(),
+                        pane.scroll.clone(),
+                        move |text, window, cx| {
+                            workspace
+                                .update(cx, |view, cx| {
+                                    if !view
+                                        .snapshot
+                                        .chat(id)
+                                        .is_some_and(|chat| chat.agent == ChatAgent::Codex)
+                                        || !view.append_chat_draft(id, text, cx)
+                                    {
+                                        return false;
+                                    }
+                                    view.focus_terminal(id, window, cx);
+                                    true
+                                })
+                                .unwrap_or(false)
+                        },
+                    ))
+                }
+                _ => body.child(div().text_size(px(12.)).text_color(colors().muted).child(
+                    if live.is_some() {
+                        "Preparing visualization…"
+                    } else {
+                        "Visualization unavailable."
+                    },
+                )),
+            };
+        }
+        body
+    }
+
+    fn changes(&self, changes: &ChatChanges, cx: &mut Context<WorkspaceView>) -> Div {
+        let (id, key) = (self.id, self.key);
+        let expanded = self.pane.expanded_files.contains(&key);
         let index = key.1;
         let count = changes.files;
         let summary = if count == 1 {
@@ -726,29 +812,5 @@ impl WorkspaceView {
                     )
                 })
             })
-    }
-
-    fn open_response_diff(
-        &mut self,
-        id: Uuid,
-        key: (u64, usize),
-        path: Option<String>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let Some(changes) = self
-            .snapshot
-            .chat(id)
-            .and_then(|chat| chat.turns.get(key.1))
-            .filter(|t| t.timestamp == key.0)
-            .and_then(|t| t.work.as_ref()?.changes.clone())
-        else {
-            return;
-        };
-        self.snapshot.select_terminal_global(id);
-        self.set_workspace_mode(RightSidebarMode::Diff, cx);
-        self.diff_view.update(cx, |diff, cx| {
-            diff.open_chat_diff(&changes, path, window, cx)
-        });
     }
 }

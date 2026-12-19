@@ -227,38 +227,25 @@ impl WorkspaceView {
                     ),
             );
         } else {
-            let mut history = div()
+            pane.scroll.sync_count(chat.turns.len());
+            let history = div()
                 .id(SharedString::from(format!("chat-history-{id}")))
                 .debug_selector(move || format!("chat-history-{id}"))
                 .w_full()
                 .max_w(px(CHAT_WIDTH + 2.0 * layout.margin()))
                 .flex_1()
                 .min_h(px(0.0))
-                .overflow_y_scroll()
-                .track_scroll(&pane.scroll)
-                .flex()
-                .flex_col()
-                .items_center()
-                .pt(px(28.0))
-                .pb(px(20.0))
+                .overflow_hidden()
                 .px(px(layout.margin()))
-                .gap(px(16.0));
-            if chat.truncated {
-                history = history.child(
-                    div()
-                        .text_size(px(12.0))
-                        .text_color(colors().subtle)
-                        .child("Showing recent messages"),
+                .child(
+                    gpui::list(
+                        pane.scroll.0.clone(),
+                        cx.processor(move |this, n: usize, _, cx| {
+                            this.chat_turn(id, n, cx).into_any_element()
+                        }),
+                    )
+                    .size_full(),
                 );
-            }
-            for (n, turn) in chat.turns.iter().enumerate() {
-                let live = if n + 1 == chat.turns.len() {
-                    pane.turn.as_ref()
-                } else {
-                    None
-                };
-                history = history.child(self.chat_turn(id, n, chat, turn, live, cx));
-            }
             // New text follows the stream only while reading near the end.
             // An overlay takes no space away from the transcript or editor.
             let transcript = div()
@@ -270,7 +257,7 @@ impl WorkspaceView {
                 .flex_col()
                 .items_center()
                 .child(history)
-                .when(!pane.near_latest(), |body| {
+                .when(!pane.scroll.near_latest(), |body| {
                     body.child(
                         div()
                             .id(SharedString::from(format!("chat-latest-{id}")))
@@ -293,10 +280,6 @@ impl WorkspaceView {
                             .hover(|s| s.bg(mix(colors().elevated, colors().foreground, 0.06)))
                             .on_click(cx.listener(move |this, _, _, cx| {
                                 if let Some(pane) = this.chats.get(&id) {
-                                    pane.scroll.set_offset(gpui::point(
-                                        px(0.),
-                                        -pane.scroll.max_offset().height,
-                                    ));
                                     pane.scroll.scroll_to_bottom();
                                     cx.notify();
                                 }

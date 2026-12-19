@@ -4,7 +4,7 @@
 
 pub mod visualize;
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
@@ -288,19 +288,27 @@ pub struct ChatFileChange {
     pub deletions: usize,
 }
 
-impl ChatTurn {
-    fn storage_size(&self) -> usize {
-        // Account for JSON escaping before persistence without allocating
-        // a second, potentially large, serialization on the main thread.
-        let string_size = |s: &str| {
-            s.bytes()
-                .map(|b| match b {
+// Bound JSON escapes without serializing the conversation on the UI thread.
+// Each byte costs at most six bytes, so an 8 KiB chunk fits in a u16 sum
+// and the compiler can count more bytes per vector instruction.
+fn string_size(text: &str) -> usize {
+    text.as_bytes()
+        .chunks(8192)
+        .map(|chunk| {
+            chunk
+                .iter()
+                .map(|&b| match b {
                     0..=31 => 6,
                     b'"' | b'\\' => 2,
                     _ => 1,
                 })
-                .sum::<usize>()
-        };
+                .sum::<u16>() as usize
+        })
+        .sum()
+}
+
+impl ChatTurn {
+    fn storage_size(&self) -> usize {
         160 + string_size(&self.prompt)
             + string_size(&self.reply)
             + self.model.as_deref().map_or(0, string_size)
@@ -358,44 +366,59 @@ impl WorkspaceSnapshot {
         self.session_mut(id)?.chat.as_mut()
     }
 
-    pub fn trim_chat_history(&mut self, running: impl Fn(Uuid) -> bool) {
-        self.trim_turns_to(HISTORY_BUDGET, running);
+    /// Return the number of removed turns per chat so a scrolled transcript
+    /// can keep the same message on screen without persisting UI state.
+    pub fn trim_chat_history(&mut self, running: impl Fn(Uuid) -> bool) -> HashMap<Uuid, usize> {
+        self.trim_turns_to(HISTORY_BUDGET, running)
     }
 
-    fn trim_turns_to(&mut self, budget: usize, running: impl Fn(Uuid) -> bool) {
+    fn trim_turns_to(
+        &mut self,
+        budget: usize,
+        running: impl Fn(Uuid) -> bool,
+    ) -> HashMap<Uuid, usize> {
+        let mut removed = HashMap::new();
         let mut older = Vec::new();
         let mut bytes = 0;
         for session in self.terminal_sessions() {
             let Some(chat) = session.chat.as_ref() else {
                 continue;
             };
-            for (index, turn) in chat.turns.iter().enumerate() {
+            let excess = chat.turns.len().saturating_sub(RECENT_TURNS);
+            if excess > 0 {
+                removed.insert(session.id, excess);
+            }
+            let mut timestamp = 0;
+            for (index, turn) in chat.turns.iter().enumerate().skip(excess) {
                 let size = turn.storage_size();
                 bytes += size;
-                // Never remove an in-flight turn. Keep the latest reply of
-                // every conversation in preference to any older exchange.
                 let latest = index + 1 == chat.turns.len();
                 if latest && running(session.id) {
                     continue;
                 }
-                older.push((latest, turn.timestamp, session.id, index, size));
+                // Only remove prefixes, even if the system clock moved back.
+                timestamp = timestamp.max(turn.timestamp);
+                older.push((latest, timestamp, session.id, index, size));
             }
         }
-        if bytes <= budget && older.len() <= RECENT_TURNS {
-            return;
+        if bytes > budget {
+            // Keep the latest reply of each chat in preference to older exchanges.
+            older.sort_unstable();
+            for (_, _, id, _, size) in older {
+                *removed.entry(id).or_default() += 1;
+                bytes -= size;
+                if bytes <= budget {
+                    break;
+                }
+            }
         }
-        older.sort_unstable();
-        for (_, _, id, _, _) in older {
-            let Some(chat) = self.chat_mut(id) else {
-                continue;
-            };
-            if (bytes > budget || chat.turns.len() > RECENT_TURNS)
-                && let Some(turn) = chat.turns.pop_front()
-            {
-                bytes = bytes.saturating_sub(turn.storage_size());
+        for (&id, &count) in &removed {
+            if let Some(chat) = self.chat_mut(id) {
+                chat.turns.drain(..count);
                 chat.truncated = true;
             }
         }
+        removed
     }
 }
 
@@ -466,6 +489,39 @@ mod tests {
         assert_eq!(turns[0].timestamp, 1);
         workspace.trim_turns_to(0, |_| false);
         assert!(workspace.chat(id).unwrap().turns.is_empty());
+    }
+
+    #[test]
+    fn recent_limit_includes_the_running_turn_and_reports_the_removed_prefix() {
+        let mut workspace = WorkspaceSnapshot::default();
+        let project = workspace.add_project(std::path::Path::new("/tmp/example"));
+        let id = workspace
+            .open_chat_in_directory(project, "/tmp/example".into(), ChatAgent::Codex)
+            .unwrap();
+        let chat = workspace.chat_mut(id).unwrap();
+        let turn = Arc::new(
+            serde_json::from_value(serde_json::json!({
+                "prompt":"Hi", "reply":"Hello", "timestamp":42
+            }))
+            .unwrap(),
+        );
+        chat.turns.resize(RECENT_TURNS + 1, turn);
+        assert_eq!(
+            workspace.trim_chat_history(|_| true),
+            HashMap::from([(id, 1)])
+        );
+        assert_eq!(workspace.chat(id).unwrap().turns.len(), RECENT_TURNS);
+        assert!(workspace.trim_chat_history(|_| true).is_empty());
+    }
+
+    #[test]
+    fn history_accounts_for_escapes_across_chunks_and_utf8_boundaries() {
+        let text = "\0".repeat(8191) + "é\"\\" + &"\x1f".repeat(8193);
+        assert_eq!(string_size(&text), 6 * 16384 + 2 + 4);
+        assert_eq!(
+            string_size(&text) + 2,
+            serde_json::to_vec(&text).unwrap().len()
+        );
     }
 
     #[test]

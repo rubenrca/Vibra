@@ -320,7 +320,9 @@ fn scroll_back_in_a_long_chat_and_jump_to_the_latest_reply(cx: &mut gpui::TestAp
         .debug_bounds(Box::leak(format!("chat-history-{id}").into_boxed_str()))
         .unwrap();
     window
-        .update(&mut cx, |view, _, _| assert!(view.chats[&id].near_latest()))
+        .update(&mut cx, |view, _, _| {
+            assert!(view.chats[&id].scroll.near_latest())
+        })
         .unwrap();
     cx.simulate_event(ScrollWheelEvent {
         position: history.center(),
@@ -330,7 +332,7 @@ fn scroll_back_in_a_long_chat_and_jump_to_the_latest_reply(cx: &mut gpui::TestAp
     cx.run_until_parked();
     window
         .update(&mut cx, |view, _, _| {
-            assert!(!view.chats[&id].near_latest())
+            assert!(!view.chats[&id].scroll.near_latest())
         })
         .unwrap();
     let latest = cx
@@ -340,7 +342,9 @@ fn scroll_back_in_a_long_chat_and_jump_to_the_latest_reply(cx: &mut gpui::TestAp
     cx.simulate_click(latest.center(), Modifiers::none());
     cx.run_until_parked();
     window
-        .update(&mut cx, |view, _, _| assert!(view.chats[&id].near_latest()))
+        .update(&mut cx, |view, _, _| {
+            assert!(view.chats[&id].scroll.near_latest())
+        })
         .unwrap();
     let copy = cx
         .debug_bounds(Box::leak(format!("copy-response-{id}-7").into_boxed_str()))
@@ -917,5 +921,50 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
         })
         .unwrap();
     assert!(inputs.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn trimming_preserves_the_reading_anchor_and_turn_actions_even_with_tied_timestamps(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, _, _, window) = open_recording_workspace(cx, "chat-trim");
+    window
+        .update(cx, |view, window, cx| {
+            view.new_chat(window, cx);
+            let id = view.snapshot.selected_session().unwrap().id;
+            let chat = view.snapshot.chat_mut(id).unwrap();
+            for n in 0..81 {
+                chat.turns.push_back(Arc::new(ChatTurn {
+                    context_reset: n == 40,
+                    timestamp: 42,
+                    prompt: format!("Prompt {n}"),
+                    reply: format!("Reply {n}"),
+                    error: None,
+                    work: None,
+                    model: None,
+                    effort: None,
+                }));
+            }
+            let pane = view.chats.get_mut(&id).unwrap();
+            pane.scroll.sync_count(81);
+            pane.scroll.0.scroll_to(ListOffset {
+                item_ix: 40,
+                offset_in_item: px(14.),
+            });
+            pane.expanded_work.extend([(42, 0), (42, 40)]);
+            pane.expanded_files.insert((42, 40));
+            view.trim_chat_history();
+            let pane = &view.chats[&id];
+            assert_eq!(pane.scroll.0.item_count(), 80);
+            let top = pane.scroll.0.logical_scroll_top();
+            assert_eq!((top.item_ix, top.offset_in_item), (39, px(14.)));
+            assert_eq!(pane.expanded_work, HashSet::from([(42, 40)]));
+            assert_eq!(pane.expanded_work, pane.expanded_files);
+            assert!(view.response(id, (42, 0)).is_none());
+            assert_eq!(view.response(id, (42, 40)).unwrap().0.reply, "Reply 40");
+            window.remove_window();
+        })
+        .unwrap();
     std::fs::remove_dir_all(root).unwrap();
 }
