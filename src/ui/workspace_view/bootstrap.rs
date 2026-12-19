@@ -160,7 +160,7 @@ impl WorkspaceView {
             agent_notification_requests: HashMap::new(),
             agent_state_since: HashMap::new(),
             _agent_clock_task: None,
-            _ripple_clock_task: None,
+            redraw_clock: None,
             arcade: empty_space::ArcadeState::new(settings.snake_best),
             agent_hook_status: None,
             agent_hook_error: None,

@@ -82,7 +82,6 @@ pub(super) struct ChatPane {
 struct LiveTurn {
     job: ChatJob,
     _reader: Task<()>,
-    _clock: Task<()>,
     started: Instant,
     work: ChatWork,
     activity: String,
@@ -496,25 +495,6 @@ impl WorkspaceView {
         pane.turn = Some(LiveTurn {
             job,
             _reader: reader,
-            _clock: cx.spawn(async move |this, cx| {
-                loop {
-                    Timer::after(Duration::from_secs(1)).await;
-                    if this
-                        .update(cx, |this, cx| {
-                            if this
-                                .snapshot
-                                .selected_tab()
-                                .is_some_and(|tab| tab.sessions.iter().any(|s| s.id == id))
-                            {
-                                cx.notify();
-                            }
-                        })
-                        .is_err()
-                    {
-                        break;
-                    }
-                }
-            }),
             started: Instant::now(),
             work: ChatWork::default(),
             activity: "Thinking".into(),

@@ -1697,29 +1697,27 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
                 view.space_activity(view.snapshot.project(project).unwrap()),
                 SpaceActivity::Quiet
             );
-            view.sync_ripple_clock(cx);
-            assert!(
-                view._ripple_clock_task.is_none(),
-                "a quiet space never ticks"
-            );
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_none(), "a quiet space never ticks");
 
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Working), cx);
             assert_eq!(
                 view.space_activity(view.snapshot.project(project).unwrap()),
                 SpaceActivity::Working
             );
-            view.sync_ripple_clock(cx);
-            assert!(
-                view._ripple_clock_task.is_none(),
-                "Spaces is only a folder list"
-            );
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_none(), "Spaces is only a folder list");
             view.workspace_section = WorkspaceSection::Activity;
-            view.sync_ripple_clock(cx);
-            assert!(view._ripple_clock_task.is_some());
+            view.window_is_active = false;
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_none());
+            view.window_is_active = true;
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_some());
             // Activity stays visible while the sidebar is hidden.
             view.left_sidebar_progress = 0.0;
-            view.sync_ripple_clock(cx);
-            assert!(view._ripple_clock_task.is_some());
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_some());
 
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Waiting), cx);
             assert_eq!(
@@ -1731,8 +1729,8 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
                 view.space_activity(view.snapshot.project(project).unwrap()),
                 SpaceActivity::Idle
             );
-            view.sync_ripple_clock(cx);
-            assert!(view._ripple_clock_task.is_none(), "idle badges hold still");
+            view.sync_redraw_clock(cx);
+            assert!(view.redraw_clock.is_none(), "idle badges hold still");
             window.remove_window();
         })
         .unwrap();

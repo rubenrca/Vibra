@@ -31,8 +31,6 @@ use super::{ContextMenuKind, PaneIdentity, WorkspaceSection, WorkspaceView, side
 
 /// Time-in-state labels count minutes, so this is often enough to keep them true.
 const AGENT_CLOCK_TICK: Duration = Duration::from_secs(30);
-/// Redraw the activity pulse at 20 Hz while Activity is visible.
-const RIPPLE_TICK: Duration = Duration::from_millis(50);
 /// An agent card and the gap below it.
 const AGENT_CARD_PITCH: f32 = 50.0;
 /// The agent's tile, inset as far from the card's left edge as from its top.
@@ -167,32 +165,6 @@ impl WorkspaceView {
                 }
             }
         }));
-    }
-
-    /// Only Activity animates agents on folder tiles. The folder list in
-    /// Spaces stays quiet and doesn't need a redraw clock.
-    pub(super) fn sync_ripple_clock(&mut self, cx: &mut Context<Self>) {
-        let shown = self.workspace_section == WorkspaceSection::Activity;
-        let moving = shown
-            && self
-                .snapshot
-                .projects
-                .iter()
-                .any(|project| self.space_activity(project).moves());
-        if !moving {
-            self._ripple_clock_task = None;
-            return;
-        }
-        if self._ripple_clock_task.is_none() {
-            self._ripple_clock_task = Some(cx.spawn(async move |this, cx| {
-                loop {
-                    Timer::after(RIPPLE_TICK).await;
-                    if this.update(cx, |_, cx| cx.notify()).is_err() {
-                        break;
-                    }
-                }
-            }));
-        }
     }
 
     /// Every agent in any space, grouped by what it needs, the most recent

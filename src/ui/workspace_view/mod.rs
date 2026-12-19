@@ -133,7 +133,8 @@ pub struct WorkspaceView {
     agent_state_since: HashMap<Uuid, Instant>,
     _agent_clock_task: Option<Task<()>>,
     /// Redraws moving ripples while a space's agents work.
-    _ripple_clock_task: Option<Task<()>>,
+    /// Only one of Activity or live conversations can be in front.
+    redraw_clock: Option<(Duration, Task<()>)>,
     arcade: empty_space::ArcadeState,
     agent_hook_status: Option<AgentHookStatus>,
     agent_hook_error: Option<SharedString>,
@@ -497,6 +498,44 @@ impl WorkspaceView {
             })
     }
 
+    fn sync_redraw_clock(&mut self, cx: &mut Context<Self>) {
+        let interval = match self.workspace_section {
+            _ if !self.window_is_active => None,
+            WorkspaceSection::Activity
+                if self
+                    .snapshot
+                    .projects
+                    .iter()
+                    .any(|p| self.space_activity(p).moves()) =>
+            {
+                Some(Duration::from_millis(50))
+            }
+            WorkspaceSection::Workspace
+                if self
+                    .visible_surfaces
+                    .iter()
+                    .any(|id| self.chats.get(id).is_some_and(chat::ChatPane::running)) =>
+            {
+                Some(Duration::from_secs(1))
+            }
+            _ => None,
+        };
+        if self.redraw_clock.as_ref().map(|(tick, _)| *tick) == interval {
+            return;
+        }
+        self.redraw_clock = interval.map(|tick| {
+            let task = cx.spawn(async move |this, cx| {
+                loop {
+                    Timer::after(tick).await;
+                    if this.update(cx, |_, cx| cx.notify()).is_err() {
+                        break;
+                    }
+                }
+            });
+            (tick, task)
+        });
+    }
+
     fn update_window_activity(&mut self, window: &Window, cx: &mut Context<Self>) {
         self.window_is_active = window.is_window_active();
         for id in &self.visible_surfaces {
@@ -734,7 +773,7 @@ impl Render for WorkspaceView {
         self.ensure_activation_subscription(window, cx);
         self.settle_space_front(window, cx);
         self.sync_terminal_surface_visibility(cx);
-        self.sync_ripple_clock(cx);
+        self.sync_redraw_clock(cx);
         self.sync_arcade_clock(cx);
         self.ensure_appearance_subscription(window, cx);
         self.sync_window_backdrop(window);
