@@ -40,7 +40,6 @@ use settings::SettingsPage;
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -133,20 +132,7 @@ pub struct WorkspaceView {
     _agent_clock_task: Option<Task<()>>,
     /// Redraws moving ripples while a space's agents work.
     _ripple_clock_task: Option<Task<()>>,
-    /// The game hidden in an empty space's field of tiles.
-    snake: crate::ui::retro::snake::Snake,
-    /// Where the field was last laid out, to size the board.
-    arcade_bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
-    /// The pointer is over the field, which lifts it a little.
-    arcade_hovered: bool,
-    _arcade_step_task: Option<Task<()>>,
-    _arcade_rest_task: Option<Task<()>>,
-    /// How far the field has opened into a game (`0.0` at rest … `1.0` open).
-    arcade_stage: f32,
-    arcade_stage_target: f32,
-    _arcade_stage_task: Option<Task<()>>,
-    /// The faint snake that plays by itself on the resting field.
-    attract: crate::ui::retro::attract::Attract,
+    arcade: empty_space::ArcadeState,
     agent_hook_status: Option<AgentHookStatus>,
     agent_hook_error: Option<SharedString>,
     window_is_active: bool,

@@ -605,7 +605,7 @@ fn empty_space_session_rows_follow_the_picker_and_never_start_the_game(
             cx.run_until_parked();
             window
                 .update(&mut cx, |view, _, cx| {
-                    assert_eq!(view.snake.phase(), SnakePhase::Title);
+                    assert_eq!(view.arcade.snake.phase(), SnakePhase::Title);
                     assert!(!view.arcade_shown(cx));
                     assert_eq!(
                         view.snapshot.selected_session().unwrap().chat.is_some(),

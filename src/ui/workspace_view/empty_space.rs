@@ -5,7 +5,9 @@
 //! on a slow tick and a game asks for a frame only on each step, both only
 //! while in sight in the active window.
 
-use std::time::{Duration, Instant};
+use std::cell::Cell;
+use std::rc::Rc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use gpui::{
     AnyElement, Context, Div, MouseButton, MouseDownEvent, Timer, Window, canvas, div, prelude::*,
@@ -20,6 +22,38 @@ use crate::ui::theme::colors;
 
 use super::chrome::ease_out_cubic;
 use super::{WorkspaceSection, WorkspaceView};
+
+pub(super) struct ArcadeState {
+    pub(super) snake: crate::ui::retro::snake::Snake,
+    pub(super) attract: crate::ui::retro::attract::Attract,
+    pub(super) bounds: Rc<Cell<gpui::Bounds<gpui::Pixels>>>,
+    hovered: bool,
+    pub(super) step_task: Option<gpui::Task<()>>,
+    pub(super) rest_task: Option<gpui::Task<()>>,
+    /// How far the field has opened into a game (0 at rest, 1 open).
+    pub(super) stage: f32,
+    pub(super) stage_target: f32,
+    pub(super) stage_task: Option<gpui::Task<()>>,
+}
+
+impl ArcadeState {
+    pub(super) fn new(best: u32) -> Self {
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(1, |elapsed| elapsed.subsec_nanos());
+        Self {
+            snake: crate::ui::retro::snake::Snake::new(best, seed),
+            attract: crate::ui::retro::attract::Attract::new(seed.rotate_left(7)),
+            bounds: Default::default(),
+            hovered: false,
+            step_task: None,
+            rest_task: None,
+            stage: 0.,
+            stage_target: 0.,
+            stage_task: None,
+        }
+    }
+}
 
 /// The resting field's twinkle and its snake are slow, so ten frames a second
 /// keep them smooth at a fraction of the cost of every display refresh.
@@ -46,20 +80,21 @@ impl WorkspaceView {
     pub(super) fn sync_arcade_clock(&mut self, cx: &mut Context<Self>) {
         let in_sight = self.arcade_shown(cx) && self.window_is_active;
         if !in_sight {
-            self.snake.pause();
+            self.arcade.snake.pause();
         }
-        let phase = self.snake.phase();
+        let phase = self.arcade.snake.phase();
         let stage_target = if phase == SnakePhase::Title { 0.0 } else { 1.0 };
-        if self.arcade_stage_target != stage_target {
+        if self.arcade.stage_target != stage_target {
             self.open_stage(stage_target, cx);
         }
         // The snake waits for the field to finish opening.
-        if phase != SnakePhase::Playing || self.arcade_stage < 0.999 {
-            self._arcade_step_task = None;
-        } else if self._arcade_step_task.is_none() {
-            self._arcade_step_task = Some(cx.spawn(async move |this, cx| {
+        if phase != SnakePhase::Playing || self.arcade.stage < 0.999 {
+            self.arcade.step_task = None;
+        } else if self.arcade.step_task.is_none() {
+            self.arcade.step_task = Some(cx.spawn(async move |this, cx| {
                 loop {
-                    let Ok(interval) = this.update(cx, |this, _| this.snake.interval()) else {
+                    let Ok(interval) = this.update(cx, |this, _| this.arcade.snake.interval())
+                    else {
                         break;
                     };
                     Timer::after(interval).await;
@@ -70,21 +105,21 @@ impl WorkspaceView {
             }));
         }
         if !(in_sight && phase == SnakePhase::Title) {
-            self._arcade_rest_task = None;
-        } else if self._arcade_rest_task.is_none() {
-            self._arcade_rest_task = Some(cx.spawn(async move |this, cx| {
+            self.arcade.rest_task = None;
+        } else if self.arcade.rest_task.is_none() {
+            self.arcade.rest_task = Some(cx.spawn(async move |this, cx| {
                 let mut frame = 0_u32;
                 loop {
                     Timer::after(REST_FRAME).await;
                     frame = frame.wrapping_add(1);
                     let alive = this.update(cx, |this, cx| {
                         if frame.is_multiple_of(ATTRACT_EVERY) {
-                            let bounds = this.arcade_bounds.get();
+                            let bounds = this.arcade.bounds.get();
                             let (columns, rows) = field_grid(
                                 f32::from(bounds.size.width),
                                 f32::from(bounds.size.height),
                             );
-                            this.attract.step(columns, rows);
+                            this.arcade.attract.step(columns, rows);
                         }
                         cx.notify();
                     });
@@ -98,17 +133,17 @@ impl WorkspaceView {
 
     /// Eases the field toward `to`: 1 open over the card, 0 at rest.
     fn open_stage(&mut self, to: f32, cx: &mut Context<Self>) {
-        self.arcade_stage_target = to;
-        let from = self.arcade_stage;
+        self.arcade.stage_target = to;
+        let from = self.arcade.stage;
         let started = Instant::now();
-        self._arcade_stage_task = Some(cx.spawn(async move |this, cx| {
+        self.arcade.stage_task = Some(cx.spawn(async move |this, cx| {
             loop {
                 Timer::after(STAGE_FRAME).await;
                 let opening = this
                     .update(cx, |this, cx| {
                         let t = (started.elapsed().as_secs_f32() / STAGE_DURATION.as_secs_f32())
                             .min(1.0);
-                        this.arcade_stage = from + (to - from) * ease_out_cubic(t);
+                        this.arcade.stage = from + (to - from) * ease_out_cubic(t);
                         cx.notify();
                         t < 1.0
                     })
@@ -122,7 +157,7 @@ impl WorkspaceView {
 
     /// The field and board sizes, and where the board sits in the field.
     fn arcade_grids(&self) -> ((i32, i32), (i32, i32), (i32, i32)) {
-        let bounds = self.arcade_bounds.get();
+        let bounds = self.arcade.bounds.get();
         let (width, height) = (f32::from(bounds.size.width), f32::from(bounds.size.height));
         let field = field_grid(width, height);
         let board = board_grid(width, height);
@@ -130,9 +165,9 @@ impl WorkspaceView {
     }
 
     fn step_snake(&mut self, cx: &mut Context<Self>) {
-        self.snake.step();
-        if self.snake.best() > self.settings.snake_best {
-            self.settings.snake_best = self.snake.best();
+        self.arcade.snake.step();
+        if self.arcade.snake.best() > self.settings.snake_best {
+            self.settings.snake_best = self.arcade.snake.best();
             self.persist_settings(cx);
         }
         cx.notify();
@@ -142,29 +177,42 @@ impl WorkspaceView {
     /// it is; after a game, a fresh snake starts in the middle.
     pub(super) fn start_snake(&mut self) {
         let (_, (columns, rows), (dx, dy)) = self.arcade_grids();
-        if self.snake.phase() != SnakePhase::Title {
-            self.snake.start(columns, rows);
+        if self.arcade.snake.phase() != SnakePhase::Title {
+            self.arcade.snake.start(columns, rows);
             return;
         }
-        let body: Vec<(i32, i32)> = self.attract.body().map(|(x, y)| (x - dx, y - dy)).collect();
-        let food = self.attract.food().map(|(x, y)| (x - dx, y - dy));
-        let heading = self.attract.heading();
-        self.snake.start_from(columns, rows, &body, heading, food);
+        let body: Vec<(i32, i32)> = self
+            .arcade
+            .attract
+            .body()
+            .map(|(x, y)| (x - dx, y - dy))
+            .collect();
+        let food = self.arcade.attract.food().map(|(x, y)| (x - dx, y - dy));
+        let heading = self.arcade.attract.heading();
+        self.arcade
+            .snake
+            .start_from(columns, rows, &body, heading, food);
     }
 
     /// Back to the resting field, which takes the player's snake with it.
     fn leave_snake(&mut self) {
         let ((columns, rows), _, (dx, dy)) = self.arcade_grids();
-        let body: Vec<(i32, i32)> = self.snake.body().map(|(x, y)| (x + dx, y + dy)).collect();
-        self.attract
-            .adopt(&body, self.snake.heading(), columns, rows);
-        self.snake.quit();
+        let body: Vec<(i32, i32)> = self
+            .arcade
+            .snake
+            .body()
+            .map(|(x, y)| (x + dx, y + dy))
+            .collect();
+        self.arcade
+            .attract
+            .adopt(&body, self.arcade.snake.heading(), columns, rows);
+        self.arcade.snake.quit();
     }
 
     /// Keys for the game, while the empty space has the keyboard. Returns
     /// whether the key was the game's.
     pub(super) fn arcade_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
-        let phase = self.snake.phase();
+        let phase = self.arcade.snake.phase();
         let heading = match key {
             "up" | "w" | "k" => Some(Heading::Up),
             "down" | "s" | "j" => Some(Heading::Down),
@@ -175,11 +223,11 @@ impl WorkspaceView {
         match (key, phase) {
             // The resting field stays a picture until it is clicked.
             ("space" | "enter", SnakePhase::Over) => self.start_snake(),
-            ("space" | "enter" | "p", SnakePhase::Paused) => self.snake.resume(),
-            ("space" | "p" | "escape", SnakePhase::Playing) => self.snake.pause(),
+            ("space" | "enter" | "p", SnakePhase::Paused) => self.arcade.snake.resume(),
+            ("space" | "p" | "escape", SnakePhase::Playing) => self.arcade.snake.pause(),
             ("escape", SnakePhase::Paused | SnakePhase::Over) => self.leave_snake(),
             (_, SnakePhase::Playing) if heading.is_some() => {
-                self.snake.turn(heading.unwrap_or(Heading::Right));
+                self.arcade.snake.turn(heading.unwrap_or(Heading::Right));
                 return true;
             }
             _ => return false,
@@ -191,19 +239,19 @@ impl WorkspaceView {
     fn on_field_click(&mut self, _: &MouseDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         // The game takes its keys from the workspace itself.
         self.focus_handle.focus(window);
-        match self.snake.phase() {
+        match self.arcade.snake.phase() {
             SnakePhase::Title | SnakePhase::Over => self.start_snake(),
-            SnakePhase::Paused => self.snake.resume(),
+            SnakePhase::Paused => self.arcade.snake.resume(),
             SnakePhase::Playing => {}
         }
         cx.notify();
     }
 
     pub(super) fn empty_project_content(&self, cx: &mut Context<Self>) -> AnyElement {
-        let snake = self.snake.clone();
-        let attract = self.attract.clone();
-        let measured = self.arcade_bounds.clone();
-        let hovered = self.arcade_hovered;
+        let snake = self.arcade.snake.clone();
+        let attract = self.arcade.attract.clone();
+        let measured = self.arcade.bounds.clone();
+        let hovered = self.arcade.hovered;
         let seed = field_seed(
             self.snapshot
                 .selected_project()
@@ -211,8 +259,8 @@ impl WorkspaceView {
         );
         let ink = colors().foreground;
         let accent = colors().accent;
-        let stage = self.arcade_stage;
-        let phase = self.snake.phase();
+        let stage = self.arcade.stage;
+        let phase = self.arcade.snake.phase();
         let idle = matches!(phase, SnakePhase::Title | SnakePhase::Over);
         div()
             .id("snake-field")
@@ -220,7 +268,7 @@ impl WorkspaceView {
             .relative()
             .when(idle, |field| field.cursor_pointer())
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.arcade_hovered = *hovered;
+                this.arcade.hovered = *hovered;
                 cx.notify();
             }))
             .on_mouse_down(MouseButton::Left, cx.listener(Self::on_field_click))

@@ -1480,7 +1480,7 @@ fn snake_hides_in_the_field_of_an_empty_space_and_pauses_out_of_sight(
     window
         .update(cx, |view, window, cx| {
             view.window_is_active = true;
-            view.arcade_bounds.set(gpui::Bounds::new(
+            view.arcade.bounds.set(gpui::Bounds::new(
                 gpui::point(gpui::px(0.0), gpui::px(0.0)),
                 gpui::size(gpui::px(800.0), gpui::px(280.0)),
             ));
@@ -1498,13 +1498,13 @@ fn snake_hides_in_the_field_of_an_empty_space_and_pauses_out_of_sight(
                 view.close_tab(tab, window, cx);
             }
             assert!(view.arcade_shown(cx));
-            assert_eq!(view.snake.phase(), SnakePhase::Title);
+            assert_eq!(view.arcade.snake.phase(), SnakePhase::Title);
             view.sync_arcade_clock(cx);
             assert!(
-                view._arcade_step_task.is_none(),
+                view.arcade.step_task.is_none(),
                 "the resting field takes no steps"
             );
-            assert!(view._arcade_rest_task.is_some(), "but it twinkles");
+            assert!(view.arcade.rest_task.is_some(), "but it twinkles");
 
             // The resting field is a picture: keys leave it alone.
             assert!(!view.arcade_key("w", cx));
@@ -1512,46 +1512,50 @@ fn snake_hides_in_the_field_of_an_empty_space_and_pauses_out_of_sight(
 
             // The faint snake that plays by itself becomes the player's.
             for _ in 0..12 {
-                view.attract.step(57, 20);
+                view.arcade.attract.step(57, 20);
             }
-            let resting: Vec<_> = view.attract.body().collect();
+            let resting: Vec<_> = view.arcade.attract.body().collect();
             assert!(!resting.is_empty());
             view.start_snake();
-            assert_eq!(view.snake.phase(), SnakePhase::Playing);
-            assert_eq!(view.snake.grid(), (57, 20), "the board fills the field");
-            assert_eq!(view.snake.body().collect::<Vec<_>>(), resting);
+            assert_eq!(view.arcade.snake.phase(), SnakePhase::Playing);
+            assert_eq!(
+                view.arcade.snake.grid(),
+                (57, 20),
+                "the board fills the field"
+            );
+            assert_eq!(view.arcade.snake.body().collect::<Vec<_>>(), resting);
 
             // It waits for the field to finish opening before it moves.
             view.sync_arcade_clock(cx);
-            assert_eq!(view.arcade_stage_target, 1.0);
-            assert!(view._arcade_stage_task.is_some(), "the field opens");
-            assert!(view._arcade_step_task.is_none());
-            view.arcade_stage = 1.0;
+            assert_eq!(view.arcade.stage_target, 1.0);
+            assert!(view.arcade.stage_task.is_some(), "the field opens");
+            assert!(view.arcade.step_task.is_none());
+            view.arcade.stage = 1.0;
             view.sync_arcade_clock(cx);
-            assert!(view._arcade_step_task.is_some(), "a game steps");
+            assert!(view.arcade.step_task.is_some(), "a game steps");
             assert!(
-                view._arcade_rest_task.is_none(),
+                view.arcade.rest_task.is_none(),
                 "the board does not twinkle"
             );
 
             // A background window pauses the game and stops its steps.
             view.window_is_active = false;
             view.sync_arcade_clock(cx);
-            assert_eq!(view.snake.phase(), SnakePhase::Paused);
-            assert!(view._arcade_step_task.is_none());
-            assert!(view._arcade_rest_task.is_none());
+            assert_eq!(view.arcade.snake.phase(), SnakePhase::Paused);
+            assert!(view.arcade.step_task.is_none());
+            assert!(view.arcade.rest_task.is_none());
 
             view.window_is_active = true;
-            let playing: Vec<_> = view.snake.body().collect();
+            let playing: Vec<_> = view.arcade.snake.body().collect();
             assert!(view.arcade_key("escape", cx), "escape leaves a paused game");
-            assert_eq!(view.snake.phase(), SnakePhase::Title);
+            assert_eq!(view.arcade.snake.phase(), SnakePhase::Title);
             assert_eq!(
-                view.attract.body().collect::<Vec<_>>(),
+                view.arcade.attract.body().collect::<Vec<_>>(),
                 playing,
                 "the field takes the snake back where it was"
             );
             view.sync_arcade_clock(cx);
-            assert_eq!(view.arcade_stage_target, 0.0, "the field closes");
+            assert_eq!(view.arcade.stage_target, 0.0, "the field closes");
             window.remove_window();
         })
         .unwrap();
@@ -1581,7 +1585,7 @@ fn snake_keys_never_reach_the_game_while_something_else_holds_the_keyboard(
             }
             view.focus_handle.focus(window);
             view.start_snake();
-            view.snake.pause();
+            view.arcade.snake.pause();
         })
         .unwrap();
     cx.run_until_parked();
@@ -1589,12 +1593,12 @@ fn snake_keys_never_reach_the_game_while_something_else_holds_the_keyboard(
     window
         .update(&mut cx, |view, window, _| {
             assert_eq!(
-                view.snake.phase(),
+                view.arcade.snake.phase(),
                 SnakePhase::Title,
                 "escape leaves the game"
             );
             view.start_snake();
-            view.snake.pause();
+            view.arcade.snake.pause();
             // With something else holding the keyboard, the game hears nothing.
             window.blur();
         })
@@ -1602,7 +1606,7 @@ fn snake_keys_never_reach_the_game_while_something_else_holds_the_keyboard(
     cx.simulate_keystrokes("escape");
     window
         .update(&mut cx, |view, window, _| {
-            assert_eq!(view.snake.phase(), SnakePhase::Paused);
+            assert_eq!(view.arcade.snake.phase(), SnakePhase::Paused);
             window.remove_window();
         })
         .unwrap();
