@@ -296,49 +296,31 @@ impl WorkspaceView {
     }
 
     pub(super) fn context_menu_overlay(
-        &mut self,
+        &self,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let menu = self.context_menu.clone()?;
-        let pane_identity = match &menu.kind {
-            ContextMenuKind::Pane { session_id } => self.pane_identity_by_id(*session_id, cx),
-            ContextMenuKind::Project { .. }
-            | ContextMenuKind::NewSession { .. }
-            | ContextMenuKind::ChatModels { .. }
-            | ContextMenuKind::Chat { .. }
-            | ContextMenuKind::SidebarBackground
-            | ContextMenuKind::Review
-            | ContextMenuKind::Tool(_) => None,
-        };
-        let row = |label: &'static str, icon: &'static str, action| {
-            Some((MenuRow::new(label).icon(icon), action))
-        };
-        let entries: Vec<Option<(MenuRow, ContextMenuAction)>> = match &menu.kind {
-            ContextMenuKind::NewSession { .. } => {
-                use crate::domain::chat::NewSessionMode;
-                self.settings
-                    .new_session_mode
-                    .preferred_first()
-                    .into_iter()
-                    .map(|mode| {
-                        Some(match mode {
-                            NewSessionMode::Chat => (
-                                MenuRow::new("Chat")
-                                    .icon("chrome-icons/comment.svg")
-                                    .shortcut("⇧⌘T"),
-                                ContextMenuAction::NewChat,
-                            ),
-                            NewSessionMode::Terminal => (
-                                MenuRow::new("Terminal")
-                                    .icon("chrome-icons/terminal.svg")
-                                    .shortcut("⌘T"),
-                                ContextMenuAction::NewTab,
-                            ),
-                        })
-                    })
-                    .collect()
-            }
+        use crate::domain::chat::NewSessionMode;
+        use ContextMenuAction::*;
+        let menu = self.context_menu.as_ref()?;
+        let row = |name: &'static str, icon| MenuRow::new(name).icon(icon);
+        let item = |name, icon, action| Some((row(name, icon), action));
+        let key = |name, icon, shortcut, action| Some((row(name, icon).shortcut(shortcut), action));
+        let danger = |name, icon, action| Some((row(name, icon).danger(), action));
+        let chat = |name| key(name, "chrome-icons/comment.svg", "⇧⌘T", NewChat);
+        let terminal = |name| key(name, "chrome-icons/terminal.svg", "⌘T", NewTab);
+        let close = |name, action| key(name, "chrome-icons/close.svg", "⌘W", action);
+        let entries = match &menu.kind {
+            ContextMenuKind::NewSession { .. } => self
+                .settings
+                .new_session_mode
+                .preferred_first()
+                .into_iter()
+                .map(|mode| match mode {
+                    NewSessionMode::Chat => chat("Chat"),
+                    NewSessionMode::Terminal => terminal("Terminal"),
+                })
+                .collect(),
             ContextMenuKind::ChatModels { session_id, picker } => {
                 return self.model_overlay(*session_id, picker, window, cx);
             }
@@ -347,59 +329,32 @@ impl WorkspaceView {
             } => self.chat_choices(*session_id, *menu),
             ContextMenuKind::Project { project_id } => {
                 let pinned = self.settings.pinned_project_ids.contains(project_id);
-                // Only a space with terminals asks before closing.
                 let asks = self
                     .snapshot
                     .project(*project_id)
                     .is_some_and(|project| project.terminal_sessions().next().is_some());
+                let label = if asks {
+                    "Close space…"
+                } else {
+                    "Close space"
+                };
                 vec![
-                    row(
-                        "New chat",
-                        "chrome-icons/comment.svg",
-                        ContextMenuAction::NewChat,
-                    )
-                    .map(|(item, action)| (item.shortcut("⇧⌘T"), action)),
-                    row(
-                        "New terminal",
-                        "chrome-icons/terminal.svg",
-                        ContextMenuAction::NewTab,
-                    )
-                    .map(|(item, action)| (item.shortcut("⌘T"), action)),
-                    row(
-                        "Rename space",
-                        "chrome-icons/pencil.svg",
-                        ContextMenuAction::Rename,
-                    ),
+                    chat("New chat"),
+                    terminal("New terminal"),
+                    item("Rename space", "chrome-icons/pencil.svg", Rename),
                     if pinned {
-                        row(
-                            "Unpin space",
-                            "chrome-icons/pin-off.svg",
-                            ContextMenuAction::ToggleProjectPin,
-                        )
+                        item("Unpin space", "chrome-icons/pin-off.svg", ToggleProjectPin)
                     } else {
-                        row(
-                            "Pin space",
-                            "chrome-icons/pin.svg",
-                            ContextMenuAction::ToggleProjectPin,
-                        )
+                        item("Pin space", "chrome-icons/pin.svg", ToggleProjectPin)
                     },
                     None,
-                    row(
+                    item(
                         "Reveal in Finder",
                         "chrome-icons/folder-open.svg",
-                        ContextMenuAction::RevealProject,
+                        RevealProject,
                     ),
                     None,
-                    row(
-                        if asks {
-                            "Close space…"
-                        } else {
-                            "Close space"
-                        },
-                        "chrome-icons/trash.svg",
-                        ContextMenuAction::RemoveProject,
-                    )
-                    .map(|(item, action)| (item.danger(), action)),
+                    danger(label, "chrome-icons/trash.svg", RemoveProject),
                 ]
             }
             ContextMenuKind::Review => {
@@ -408,107 +363,70 @@ impl WorkspaceView {
                 } else {
                     "Close review"
                 };
-                vec![
-                    row(
-                        label,
-                        "chrome-icons/close.svg",
-                        ContextMenuAction::CloseReview,
-                    )
-                    .map(|(item, action)| (item.shortcut("⌘W"), action)),
-                ]
+                vec![close(label, CloseReview)]
             }
-            ContextMenuKind::Tool(tool) => vec![Some((
-                MenuRow::new(match tool {
+            ContextMenuKind::Tool(tool) => vec![close(
+                match tool {
                     ToolTab::Repository => "Close Repository",
                     ToolTab::Activity => "Close Activity",
-                })
-                .icon("chrome-icons/close.svg")
-                .shortcut("⌘W"),
-                ContextMenuAction::CloseTool(*tool),
-            ))],
+                },
+                CloseTool(*tool),
+            )],
             ContextMenuKind::SidebarBackground => vec![
-                row(
-                    "New chat",
-                    "chrome-icons/comment.svg",
-                    ContextMenuAction::NewChat,
-                )
-                .map(|(item, action)| (item.shortcut("⇧⌘T"), action)),
-                row(
-                    "New terminal",
-                    "chrome-icons/terminal.svg",
-                    ContextMenuAction::NewTab,
-                )
-                .map(|(item, action)| (item.shortcut("⌘T"), action)),
+                chat("New chat"),
+                terminal("New terminal"),
                 None,
-                row(
-                    "New space",
-                    "chrome-icons/plus.svg",
-                    ContextMenuAction::NewSpace,
-                )
-                .map(|(item, action)| (item.shortcut("⌘N"), action)),
-                row(
+                key("New space", "chrome-icons/plus.svg", "⌘N", NewSpace),
+                key(
                     "Open folder…",
                     "chrome-icons/folder-plus.svg",
-                    ContextMenuAction::AddProject,
-                )
-                .map(|(item, action)| (item.shortcut("⇧⌘O"), action)),
+                    "⇧⌘O",
+                    AddProject,
+                ),
             ],
             ContextMenuKind::Pane { session_id } => {
                 let mut entries = vec![
-                    row(
-                        "Rename",
-                        "chrome-icons/pencil.svg",
-                        ContextMenuAction::Rename,
-                    ),
+                    item("Rename", "chrome-icons/pencil.svg", Rename),
                     None,
-                    row(
+                    key(
                         "Split right",
                         "chrome-icons/split-view.svg",
-                        ContextMenuAction::SplitRight,
-                    )
-                    .map(|(item, action)| (item.shortcut("⌘D"), action)),
-                    row(
-                        "Split down",
-                        "chrome-icons/rows.svg",
-                        ContextMenuAction::SplitDown,
-                    )
-                    .map(|(item, action)| (item.shortcut("⇧⌘D"), action)),
-                    row(
-                        "Split with chat",
-                        "chrome-icons/comment.svg",
-                        ContextMenuAction::SplitChat,
+                        "⌘D",
+                        SplitRight,
                     ),
-                    row(
+                    key("Split down", "chrome-icons/rows.svg", "⇧⌘D", SplitDown),
+                    item("Split with chat", "chrome-icons/comment.svg", SplitChat),
+                    key(
                         "Zoom or restore",
                         "chrome-icons/maximize.svg",
-                        ContextMenuAction::ToggleZoom,
-                    )
-                    .map(|(item, action)| (item.shortcut("⇧⌘↩"), action)),
+                        "⇧⌘↩",
+                        ToggleZoom,
+                    ),
                     None,
-                    row(
-                        "Close pane",
-                        "chrome-icons/close.svg",
-                        ContextMenuAction::ClosePane,
-                    )
-                    .map(|(item, action)| (item.danger(), action)),
+                    danger("Close pane", "chrome-icons/close.svg", ClosePane),
                 ];
-                // The selected tab shows this menu instead of a close button,
-                // so a tab of several panes can still close as a whole.
                 if self
                     .tab_of_session(*session_id)
                     .is_some_and(|tab| tab.sessions.len() > 1)
                 {
-                    entries.push(
-                        row(
-                            "Close tab",
-                            "chrome-icons/close.svg",
-                            ContextMenuAction::CloseTab,
-                        )
-                        .map(|(item, action)| (item.danger(), action)),
-                    );
+                    entries.push(danger("Close tab", "chrome-icons/close.svg", CloseTab));
                 }
                 entries
             }
+        };
+        self.render_context_menu(menu, entries, window, cx)
+    }
+
+    fn render_context_menu(
+        &self,
+        menu: &ContextMenuState,
+        entries: Vec<Option<(MenuRow, ContextMenuAction)>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let pane_identity = match &menu.kind {
+            ContextMenuKind::Pane { session_id } => self.pane_identity_by_id(*session_id, cx),
+            _ => None,
         };
         let rows = entries.iter().flatten().count();
         let separators = entries.len() - rows;
