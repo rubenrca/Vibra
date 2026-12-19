@@ -200,13 +200,19 @@ fn capture_command(
     }
     let cancelled = Arc::new(AtomicBool::new(false));
     let reader_cancelled = cancelled.clone();
+    // stdout often closes when a short-lived command exits. Wake the waiter
+    // early while retaining the timeout for descendants holding a pipe open.
+    let (notify, ready) = std::sync::mpsc::channel();
+    let stdout_done = notify.clone();
     let reader = thread::spawn(move || {
-        capture_pipe(
+        let result = capture_pipe(
             stdout,
             limits.stdout.saturating_add(1),
             stop_at_stdout_limit,
             &reader_cancelled,
-        )
+        );
+        let _ = stdout_done.send(());
+        result
     });
     let error_cancelled = cancelled.clone();
     let error_reader = process.child.stderr.take().map(|stderr| {
@@ -225,7 +231,7 @@ fn capture_command(
         match process.child.try_wait() {
             Ok(Some(status)) => break Ok(status),
             Ok(None) if started.elapsed() < limits.timeout => {
-                thread::sleep(Duration::from_millis(20));
+                let _ = ready.recv_timeout(Duration::from_millis(20));
             }
             Ok(None) => {
                 break Err(anyhow::anyhow!(
@@ -236,6 +242,8 @@ fn capture_command(
             Err(error) => break Err(error).context("Could not wait for the command."),
         }
     };
+    // Keep the channel connected until exit, even if stdout closed early.
+    drop(notify);
     // The main process may have exited while a descendant still owns a pipe.
     // Close that private group before joining readers, including on errors.
     process.stop();
@@ -502,6 +510,18 @@ mod tests {
         .unwrap_err();
         assert!(error.to_string().contains("timed out"));
         assert!(started.elapsed() < Duration::from_secs(2));
+    }
+
+    #[test]
+    fn closing_stdout_early_still_waits_for_exit_and_drains_stderr() {
+        let output = command_output(
+            Command::new("sh").args(["-c", "exec 1>&-; sleep 0.04; echo later >&2; exit 7"]),
+            None,
+            limits(),
+        )
+        .unwrap();
+        assert_eq!(output.status.code(), Some(7));
+        assert_eq!(output.stderr, b"later\n");
     }
 
     #[test]
