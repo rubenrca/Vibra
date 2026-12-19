@@ -182,24 +182,24 @@ pub(super) fn installed_claude_version(home: &Path) -> Option<CliVersion> {
                 .file_name()
                 .and_then(|name| parse_cli_version(&name.to_string_lossy()))
         });
+    #[derive(serde::Deserialize)]
+    struct ClaudeState {
+        #[serde(rename = "lastReleaseNotesSeen")]
+        version: String,
+    }
     let launched = read_file_limited(&home.join(".claude.json"), MAX_CLAUDE_STATE_BYTES, "16 MiB")
         .ok()
-        .and_then(|content| serde_json::from_slice::<Value>(&content).ok())
-        .and_then(|state| {
-            state
-                .get("lastReleaseNotesSeen")
-                .and_then(Value::as_str)
-                .and_then(parse_cli_version)
-        });
+        .and_then(|content| serde_json::from_slice::<ClaudeState>(&content).ok())
+        .and_then(|state| parse_cli_version(&state.version));
     [native, launched].into_iter().flatten().min()
 }
 
 /// Brings integrations an older Vibra installed up to the current hook set,
 /// without touching agents the user never set up.
-pub fn upgrade_outdated_agent_hooks() -> Result<()> {
+pub fn initialize_agent_hooks() -> Result<AgentHookStatus> {
     // Tests construct workspaces too; they must never rewrite user config.
     if cfg!(test) {
-        return Ok(());
+        return Ok(AgentHookStatus::default());
     }
     let home = BaseDirs::new()
         .map(|directories| directories.home_dir().to_path_buf())
@@ -225,16 +225,24 @@ pub fn upgrade_outdated_agent_hooks() -> Result<()> {
                 })
         })
         .collect();
-    if !outdated.is_empty() {
-        manage_agent_hooks(
-            &home,
-            &outdated,
-            AgentHookOperation::Install,
-            false,
-            claude_version,
-        )?;
+    if outdated.is_empty() {
+        return Ok(agent_hook_status_from_report(&report));
     }
-    Ok(())
+    manage_agent_hooks(
+        &home,
+        &outdated,
+        AgentHookOperation::Install,
+        false,
+        claude_version,
+    )?;
+    let updated = manage_agent_hooks(
+        &home,
+        &all,
+        AgentHookOperation::Status,
+        false,
+        claude_version,
+    )?;
+    Ok(agent_hook_status_from_report(&updated))
 }
 
 pub(super) fn agent_hook_status_from_report(report: &Value) -> AgentHookStatus {

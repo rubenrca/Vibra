@@ -5,8 +5,7 @@ use std::path::{Path, PathBuf};
 use gpui::{Context, FocusHandle, SharedString};
 
 use crate::domain::workspace::{PaneSplitDirection, WorkspaceSnapshot};
-use crate::infrastructure::automation::upgrade_outdated_agent_hooks;
-use crate::infrastructure::automation::{AutomationServer, agent_hook_status};
+use crate::infrastructure::automation::initialize_agent_hooks;
 use crate::infrastructure::persistence::{FinishError, PersistenceQueue};
 use crate::infrastructure::settings::AppSettings;
 use crate::ui::diff_view::{DiffFileIndexView, DiffView, DiffViewEvent};
@@ -203,16 +202,6 @@ impl WorkspaceView {
                 }
             },
         );
-        if let Err(error) = upgrade_outdated_agent_hooks() {
-            eprintln!("Vibra could not update agent hooks: {error:#}");
-        }
-        let (agent_hook_status, agent_hook_error) = match agent_hook_status() {
-            Ok(status) => (Some(status), None),
-            Err(error) => (
-                None,
-                Some(format!("Could not query integrations: {error}").into()),
-            ),
-        };
         let (persistence_queue, persistence_result_task) =
             match PersistenceQueue::start(repository.clone(), settings_repository.clone()) {
                 Ok((queue, results)) => {
@@ -290,8 +279,9 @@ impl WorkspaceView {
             _agent_clock_task: None,
             _ripple_clock_task: None,
             arcade: empty_space::ArcadeState::new(settings.snake_best),
-            agent_hook_status,
-            agent_hook_error,
+            agent_hook_status: None,
+            agent_hook_error: None,
+            agent_hook_task: None,
             window_is_active: true,
             focus_handle,
             sidebar_layout: Default::default(),
@@ -380,6 +370,9 @@ impl WorkspaceView {
         view.start_status_poll(cx);
         view.start_agent_clock(cx);
         view.start_inbox_poll(cx);
+        if !cfg!(test) {
+            view.run_agent_hook_task(initialize_agent_hooks, cx);
+        }
         view
     }
 }

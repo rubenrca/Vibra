@@ -793,7 +793,9 @@ impl WorkspaceView {
         let agent_hooks = self.agent_hook_status.unwrap_or_default();
         let all_agent_hooks_installed = agent_hooks.all_installed();
         let any_agent_hooks_installed = agent_hooks.any_installed();
-        let agent_hooks_status = if all_agent_hooks_installed {
+        let agent_hooks_status = if self.agent_hook_task.is_some() {
+            "Checking…"
+        } else if all_agent_hooks_installed {
             "Configured"
         } else if any_agent_hooks_installed {
             "Partially configured"
@@ -838,33 +840,35 @@ impl WorkspaceView {
             .when_some(self.agent_hook_error.clone(), |card, error| {
                 card.child(settings_note(error).text_color(colors().danger))
             })
-            .child(
-                div()
-                    .pt(px(2.0))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(self.settings_primary_button(
-                        if all_agent_hooks_installed {
-                            "Update hooks"
-                        } else if any_agent_hooks_installed {
-                            "Install missing hooks"
-                        } else {
-                            "Install hooks"
-                        },
-                        "settings-agent-hooks-install",
-                        cx,
-                        |this, cx| this.install_agent_hooks_from_settings(cx),
-                    ))
-                    .when(any_agent_hooks_installed, |buttons| {
-                        buttons.child(self.settings_button(
-                            "Disable",
-                            "settings-agent-hooks-uninstall",
+            .when(self.agent_hook_task.is_none(), |card| {
+                card.child(
+                    div()
+                        .pt(px(2.0))
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .child(self.settings_primary_button(
+                            if all_agent_hooks_installed {
+                                "Update hooks"
+                            } else if any_agent_hooks_installed {
+                                "Install missing hooks"
+                            } else {
+                                "Install hooks"
+                            },
+                            "settings-agent-hooks-install",
                             cx,
-                            |this, cx| this.uninstall_agent_hooks_from_settings(cx),
+                            |this, cx| this.run_agent_hook_task(install_agent_hooks, cx),
                         ))
-                    }),
-            );
+                        .when(any_agent_hooks_installed, |buttons| {
+                            buttons.child(self.settings_button(
+                                "Disable",
+                                "settings-agent-hooks-uninstall",
+                                cx,
+                                |this, cx| this.run_agent_hook_task(uninstall_agent_hooks, cx),
+                            ))
+                        }),
+                )
+            });
         panel.child(settings_section(
             self.settings_section_heading(
                 "Agent activity",
@@ -903,33 +907,38 @@ impl WorkspaceView {
         ))
     }
 
-    fn apply_agent_hook_result(
+    /// Serialize startup upgrades and manual changes so an earlier read
+    /// cannot overwrite a newer result or race a settings file write.
+    pub(super) fn run_agent_hook_task(
         &mut self,
-        result: anyhow::Result<AgentHookStatus>,
+        operation: fn() -> anyhow::Result<AgentHookStatus>,
         cx: &mut Context<Self>,
     ) {
-        match result {
-            Ok(status) => {
-                self.agent_hook_status = Some(status);
-                self.agent_hook_error = None;
-            }
-            Err(error) => {
-                if let Ok(status) = agent_hook_status() {
-                    self.agent_hook_status = Some(status);
-                }
-                self.agent_hook_error =
-                    Some(format!("Could not update integrations: {error}").into());
-            }
+        if self.agent_hook_task.is_some() {
+            return;
         }
+        self.agent_hook_task = Some(cx.spawn(async move |this, cx| {
+            let (status, error) = cx
+                .background_spawn(async move {
+                    match operation() {
+                        Ok(status) => (Some(status), None),
+                        Err(error) => (
+                            agent_hook_status().ok(),
+                            Some(format!("Could not update integrations: {error}")),
+                        ),
+                    }
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.agent_hook_task = None;
+                this.agent_hook_status = status;
+                this.agent_hook_error = error.map(Into::into);
+                if this.workspace_section == WorkspaceSection::Settings {
+                    cx.notify();
+                }
+            });
+        }));
         cx.notify();
-    }
-
-    fn install_agent_hooks_from_settings(&mut self, cx: &mut Context<Self>) {
-        self.apply_agent_hook_result(install_agent_hooks(), cx);
-    }
-
-    fn uninstall_agent_hooks_from_settings(&mut self, cx: &mut Context<Self>) {
-        self.apply_agent_hook_result(uninstall_agent_hooks(), cx);
     }
 
     fn set_diff_font_size(&mut self, size: f32, cx: &mut Context<Self>) {

@@ -135,6 +135,7 @@ pub struct WorkspaceView {
     arcade: empty_space::ArcadeState,
     agent_hook_status: Option<AgentHookStatus>,
     agent_hook_error: Option<SharedString>,
+    agent_hook_task: Option<Task<()>>,
     window_is_active: bool,
     focus_handle: FocusHandle,
     /// Visual open amount for the left sidebar (`0.0` closed … `1.0` open).
