@@ -15,7 +15,7 @@ use std::io::Read;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant, SystemTime};
+use std::time::SystemTime;
 
 use anyhow::Result;
 
@@ -27,13 +27,6 @@ use crate::ports::git::{
 /// Line counts for untracked files stay local. A full `git diff --no-index` on
 /// every sidebar poll would rebuild patches the list never shows.
 pub(super) const MAX_UNTRACKED_STAT_BYTES: u64 = 8 * 1024 * 1024;
-const BRANCH_SUMMARY_TTL: Duration = Duration::from_millis(1_500);
-
-#[derive(Clone)]
-struct CachedBranchSummary {
-    summary: GitBranchSummary,
-    fetched_at: Instant,
-}
 
 #[derive(Clone)]
 pub(super) struct CachedUntrackedStat {
@@ -108,43 +101,11 @@ impl DiffAccumulator {
 
 #[derive(Default)]
 pub struct GitCliPort {
-    branch_cache: Mutex<HashMap<PathBuf, CachedBranchSummary>>,
     untracked_stats: Mutex<HashMap<PathBuf, CachedUntrackedStat>>,
     capture_indexes: Mutex<HashMap<PathBuf, CachedCaptureSlot>>,
 }
 
 impl GitCliPort {
-    fn cached_branch_summary(&self, root: &Path) -> Option<GitBranchSummary> {
-        let cache = self
-            .branch_cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        let entry = cache.get(root)?;
-        (entry.fetched_at.elapsed() < BRANCH_SUMMARY_TTL).then(|| entry.summary.clone())
-    }
-
-    fn remember_branch_summary(&self, root: PathBuf, summary: GitBranchSummary) {
-        let mut cache = self
-            .branch_cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner());
-        cache.retain(|_, entry| entry.fetched_at.elapsed() < BRANCH_SUMMARY_TTL * 4);
-        cache.insert(
-            root,
-            CachedBranchSummary {
-                summary,
-                fetched_at: Instant::now(),
-            },
-        );
-    }
-
-    fn forget_branch_summary(&self, root: &Path) {
-        self.branch_cache
-            .lock()
-            .unwrap_or_else(|error| error.into_inner())
-            .remove(root);
-    }
-
     /// Fills `+N` for untracked text files so the list does not wait for the diff to open.
     fn fill_untracked_line_counts(&self, root: &Path, changes: &mut [GitFileChange]) {
         let mut cache = self
@@ -239,7 +200,7 @@ fn changes_between(
     Ok(GitCommitChanges {
         snapshot: GitRepositorySnapshot {
             root,
-            branch: revision.clone(),
+            summary: None,
             changes,
             additions,
             deletions,

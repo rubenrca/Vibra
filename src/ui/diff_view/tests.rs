@@ -85,7 +85,7 @@ fn file_preview_loads_without_git_and_late_files_cannot_replace_the_latest_choic
         );
         view.snapshot = Some(GitRepositorySnapshot {
             root: root.clone(),
-            branch: "main".into(),
+            summary: None,
             changes: vec![GitFileChange {
                 index_version: None,
                 path: "second.rs".into(),
@@ -202,7 +202,7 @@ fn changing_repository_clears_old_snapshot_before_refresh(cx: &mut gpui::TestApp
         let mut view = DiffView::new(old_root.clone(), Arc::new(GitCliPort::default()), cx);
         view.snapshot = Some(GitRepositorySnapshot {
             root: old_root.clone(),
-            branch: "main".into(),
+            summary: None,
             changes: vec![change],
             additions: 1,
             deletions: 0,
@@ -223,6 +223,52 @@ fn changing_repository_clears_old_snapshot_before_refresh(cx: &mut gpui::TestApp
         assert!(index.get("src/main.rs", false).is_none());
         assert!(!view.select_path_if_changed("src/main.rs", cx));
     });
+}
+
+#[gpui::test]
+fn reconcile_keeps_cached_and_pending_sources_only_while_current(cx: &mut gpui::TestAppContext) {
+    use crate::infrastructure::git::GitCliPort;
+    let root = committed_repository();
+    std::fs::write(root.join("notes.txt"), "changed\n").unwrap();
+    std::fs::write(root.join("new.txt"), "pending\n").unwrap();
+    let port = Arc::new(GitCliPort::default());
+    let mut snapshot = port.snapshot(&root).unwrap().unwrap();
+    let view = cx.new(|cx| DiffView::new(root.clone(), port.clone(), cx));
+    view.update(cx, |view, cx| {
+        view.apply_snapshot(snapshot.clone(), cx);
+        for change in &snapshot.changes {
+            let source = DiffSource::new(&snapshot, change, None, None);
+            if change.untracked {
+                view.pending_loads.insert(
+                    change.path.clone(),
+                    PendingDiffLoad {
+                        request_id: 1,
+                        source,
+                    },
+                );
+            } else {
+                let diff = port.diff(&root, change).unwrap();
+                let document = Arc::new(DiffDocument::prepare(diff));
+                view.documents
+                    .insert(change.path.clone(), CachedDiffDocument { source, document });
+            }
+        }
+        // A collapsed file may still have a valid prepared document.
+        view.apply_snapshot(snapshot.clone(), cx);
+        assert!(view.documents.contains_key("notes.txt"));
+        assert!(view.pending_loads.contains_key("new.txt"));
+
+        // An identical summary does not guarantee identical worktree bytes.
+        std::fs::write(root.join("notes.txt"), "other content\n").unwrap();
+        view.apply_snapshot(snapshot.clone(), cx);
+        assert!(view.documents.is_empty());
+        assert!(view.pending_loads.contains_key("new.txt"));
+
+        snapshot.changes.clear();
+        view.apply_snapshot(snapshot, cx);
+        assert!(view.pending_loads.is_empty());
+    });
+    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -247,7 +293,7 @@ fn diff_source_tracks_worktree_file_changes() {
     };
     let snapshot = GitRepositorySnapshot {
         root: root.clone(),
-        branch: "main".into(),
+        summary: None,
         changes: vec![change.clone()],
         additions: 1,
         deletions: 1,
@@ -575,7 +621,7 @@ fn opening_a_review_file_preserves_comments_and_cached_diff_when_reopened(
     };
     let snapshot = GitRepositorySnapshot {
         root: std::env::temp_dir().join(format!("vibra-review-reopen-{}", uuid::Uuid::new_v4())),
-        branch: "main".into(),
+        summary: None,
         changes: vec![change.clone()],
         additions: 1,
         deletions: 0,
@@ -1026,47 +1072,38 @@ fn aborted_chat_does_not_replace_last_turn(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn reconcile_keeps_cached_and_pending_sources_only_while_current(cx: &mut gpui::TestAppContext) {
+fn files_and_footer_share_one_refresh_and_only_changes_requests_the_graph(
+    cx: &mut gpui::TestAppContext,
+) {
     use crate::infrastructure::git::GitCliPort;
     let root = committed_repository();
-    std::fs::write(root.join("notes.txt"), "changed\n").unwrap();
-    std::fs::write(root.join("new.txt"), "pending\n").unwrap();
-    let port = Arc::new(GitCliPort::default());
-    let mut snapshot = port.snapshot(&root).unwrap().unwrap();
-    let view = cx.new(|cx| DiffView::new(root.clone(), port.clone(), cx));
-    view.update(cx, |view, cx| {
-        view.apply_snapshot(snapshot.clone(), cx);
-        for change in &snapshot.changes {
-            let source = DiffSource::new(&snapshot, change, None, None);
-            if change.untracked {
-                view.pending_loads.insert(
-                    change.path.clone(),
-                    PendingDiffLoad {
-                        request_id: 1,
-                        source,
-                    },
-                );
-            } else {
-                let diff = port.diff(&root, change).unwrap();
-                let document = Arc::new(DiffDocument::prepare(diff));
-                view.documents
-                    .insert(change.path.clone(), CachedDiffDocument { source, document });
-            }
+    let view = cx.new(|cx| DiffView::new(root.clone(), Arc::new(GitCliPort::default()), cx));
+    let first = view.update(cx, |view, cx| {
+        view.poll(cx);
+        let first = view.snapshot_request_id;
+        view.poll(cx);
+        assert!(!view.refresh_pending);
+        for _ in 0..3 {
+            view.refresh_from_fs_event(false, cx);
         }
-        // A collapsed file may still have a valid prepared document.
-        view.apply_snapshot(snapshot.clone(), cx);
-        assert!(view.documents.contains_key("notes.txt"));
-        assert!(view.pending_loads.contains_key("new.txt"));
-
-        // An identical summary does not guarantee identical worktree bytes.
-        std::fs::write(root.join("notes.txt"), "other content\n").unwrap();
-        view.apply_snapshot(snapshot.clone(), cx);
-        assert!(view.documents.is_empty());
-        assert!(view.pending_loads.contains_key("new.txt"));
-
-        snapshot.changes.clear();
-        view.apply_snapshot(snapshot, cx);
-        assert!(view.pending_loads.is_empty());
+        assert!(view.refresh_pending);
+        assert_eq!(view.snapshot_request_id, first);
+        assert!(!view.history_refreshing);
+        first
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, cx| {
+        assert_eq!(view.snapshot_request_id, first + 1);
+        assert!(!view.refreshing && !view.refresh_pending);
+        assert!(view.worktree().1.unwrap().summary.is_some());
+        let (_, index) = view.status_index();
+        assert!(Arc::ptr_eq(&index, &view.status_index().1));
+        assert!(view.history.is_none());
+        view.set_panel_visible(true, cx);
+    });
+    cx.run_until_parked();
+    view.update(cx, |view, _| {
+        assert!(!view.history.as_ref().unwrap().commits.is_empty())
     });
     std::fs::remove_dir_all(root).unwrap();
 }

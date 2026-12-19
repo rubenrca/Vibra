@@ -5,6 +5,7 @@ use std::fs;
 use std::os::unix::fs::MetadataExt;
 use std::process::Command;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 use uuid::Uuid;
 
 fn git(root: &Path, arguments: &[&str]) {
@@ -588,19 +589,23 @@ fn snapshot_resolves_the_repository_from_a_nested_working_directory() {
 }
 
 #[test]
-fn branch_summary_reports_dirty_and_tracking_without_full_snapshot() {
+fn snapshot_includes_branch_and_dirty_status() {
     let root = repository();
     let clean = GitCliPort::default()
-        .branch_summary(&root)
+        .snapshot(&root)
         .unwrap()
+        .unwrap()
+        .summary
         .unwrap();
     assert!(!clean.dirty);
     assert!(clean.branch == "main" || clean.branch == "master");
 
     fs::write(root.join("tracked.txt"), "one\nchanged\n").unwrap();
     let dirty = GitCliPort::default()
-        .branch_summary(&root)
+        .snapshot(&root)
         .unwrap()
+        .unwrap()
+        .summary
         .unwrap();
     assert!(dirty.dirty);
 
@@ -608,20 +613,35 @@ fn branch_summary_reports_dirty_and_tracking_without_full_snapshot() {
 }
 
 #[test]
-fn snapshot_seeds_the_branch_summary_cache() {
+fn agent_branch_name_handles_detached_and_unborn_worktrees() {
     let root = repository();
     let port = GitCliPort::default();
-    let snapshot = port.snapshot(&root).unwrap().unwrap();
-    assert!(snapshot.changes.is_empty());
-
-    fs::write(root.join("tracked.txt"), "one\nchanged\n").unwrap();
-    let cached = port.branch_summary(&root).unwrap().unwrap();
-    assert_eq!(cached.branch, snapshot.branch);
-    assert!(
-        !cached.dirty,
-        "branch_summary should reuse the snapshot cache within the TTL"
+    git(&root, &["checkout", "-qb", "feature/test"]);
+    assert_eq!(
+        port.branch_name(&root).unwrap().as_deref(),
+        Some("feature/test")
     );
+    git(&root, &["checkout", "--detach", "-q"]);
+    assert_eq!(
+        port.branch_name(&root).unwrap().as_deref(),
+        Some("detached")
+    );
+    git(&root, &["checkout", "--orphan", "empty"]);
+    assert_eq!(port.branch_name(&root).unwrap().as_deref(), Some("empty"));
+    fs::remove_dir_all(root).unwrap();
+}
 
+#[test]
+fn a_new_snapshot_sees_a_checkout_without_waiting_for_a_cache_timeout() {
+    let root = repository();
+    let port = GitCliPort::default();
+    let before = port.snapshot(&root).unwrap().unwrap().summary.unwrap();
+    git(&root, &["checkout", "-qb", "other"]);
+    fs::write(root.join("tracked.txt"), "changed\n").unwrap();
+    let after = port.snapshot(&root).unwrap().unwrap().summary.unwrap();
+    assert_ne!(before.branch, after.branch);
+    assert_eq!(after.branch, "other");
+    assert!(!before.dirty && after.dirty);
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -937,7 +957,7 @@ fn worktree_captures_compare_one_turn_without_touching_the_index() {
     // The real index and status are exactly as they were.
     let status_after = port.snapshot(&root).unwrap().unwrap();
     assert!(status_after.changes.iter().all(|change| !change.staged));
-    assert_eq!(status_before.branch, status_after.branch);
+    assert_eq!(status_before.summary, status_after.summary);
     fs::remove_dir_all(root).unwrap();
 }
 

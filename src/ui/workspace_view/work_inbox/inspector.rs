@@ -7,9 +7,9 @@ use crate::ui::workspace_view::sidebar_tooltip;
 use gpui::{IntoElement, div, prelude::*, px, svg};
 
 impl WorkspaceView {
-    fn inspector_pull(&self) -> Option<&WorkItem> {
+    fn inspector_pull(&self, cx: &gpui::App) -> Option<&WorkItem> {
         let project = self.snapshot.selected_project_id?;
-        let branch = &self.current_branch_summary()?.branch;
+        let branch = &self.current_worktree(cx)?.summary.as_ref()?.branch;
         let refs = self
             .project_folder(project)
             .and_then(|root| self.repo_refs(&root));
@@ -46,7 +46,7 @@ impl WorkspaceView {
         cx: &mut Context<Self>,
     ) {
         let target = if tab == RepositoryTab::PullRequests {
-            self.inspector_pull()
+            self.inspector_pull(cx)
                 .map(|item| (item.url.clone(), item.relation))
         } else {
             None
@@ -79,7 +79,7 @@ impl WorkspaceView {
         &self,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let pull = self.inspector_pull();
+        let pull = self.inspector_pull(cx);
         let links = [
             (
                 "inspector-history",
@@ -149,7 +149,6 @@ impl WorkspaceView {
 mod tests {
     use super::*;
     use crate::domain::work_items::pull_fixture;
-    use crate::ports::git::GitBranchSummary;
     use crate::ui::workspace_view::tests::open_recording_workspace;
     use uuid::Uuid;
 
@@ -158,18 +157,16 @@ mod tests {
         cx: &mut gpui::TestAppContext,
     ) {
         let (root, _, _, window) = open_recording_workspace(cx, "inspector-links");
+        crate::ui::workspace_view::tests::init_branch(&root, "feature/search");
+        window
+            .update(cx, |view, _, cx| {
+                view.diff_view.update(cx, |diff, cx| diff.refresh_now(cx))
+            })
+            .unwrap();
+        cx.run_until_parked();
         window
             .update(cx, |view, window, cx| {
                 let project = view.snapshot.selected_project_id.unwrap();
-                view.branch_summary = Some((
-                    view.project_root(),
-                    GitBranchSummary {
-                        branch: "feature/search".into(),
-                        ahead: 0,
-                        behind: 0,
-                        dirty: true,
-                    },
-                ));
                 let mut pull = pull_fixture();
                 pull.project_id = Some(project);
                 let mut other = pull.clone();
@@ -181,11 +178,11 @@ mod tests {
                 fork.pull.as_mut().unwrap().cross_repository = true;
                 fork.updated_at += 2;
                 view.work_inbox.github.items = vec![other, fork];
-                assert!(view.inspector_pull().is_none());
+                assert!(view.inspector_pull(cx).is_none());
                 view.work_inbox.github.items.push(pull.clone());
                 view.work_inbox.filter.query = "another issue".into();
                 view.work_inbox.collapsed_groups.insert(pull.relation);
-                assert_eq!(view.inspector_pull().unwrap().url, pull.url);
+                assert_eq!(view.inspector_pull(cx).unwrap().url, pull.url);
                 view.open_inspector_repository(RepositoryTab::PullRequests, window, cx);
                 assert_eq!(view.work_inbox.selected.as_ref(), Some(&pull.url));
                 assert_eq!(view.work_inbox.filter.project, Some(project));

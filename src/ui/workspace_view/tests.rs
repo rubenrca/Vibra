@@ -591,6 +591,45 @@ fn restore_defers_hidden_shells_and_preserves_the_first_settings_error(
 }
 
 #[gpui::test]
+fn branch_queries_only_cover_visible_agents_outside_the_active_root(cx: &mut gpui::TestAppContext) {
+    let (root, snapshot, _, window) = open_recording_workspace(cx, "agent-roots");
+    window
+        .update(cx, |view, window, _| {
+            view.window_is_active = true;
+            view.settings.left_sidebar_visible = true;
+            let peer = root.join("peer");
+            let project = view.snapshot.add_project(&peer);
+            let (_, a) = view.snapshot.open_tab_in_project(project, true).unwrap();
+            let (_, b) = view.snapshot.open_tab_in_project(project, true).unwrap();
+            let active = snapshot.selected_project_id.unwrap();
+            view.snapshot.select_project(active);
+            assert!(view.agent_branch_roots().is_empty());
+            for id in [a, b, snapshot.selected_session().unwrap().id] {
+                view.agent_presence.insert(
+                    id,
+                    TerminalAgentPresence {
+                        kind: "Claude".into(),
+                        kind_source: TerminalAgentKindSource::Process,
+                        state: AgentRuntimeState::Idle,
+                        state_source: TerminalAgentStateSource::Heuristic,
+                        attention: None,
+                        process_id: Some(7),
+                    },
+                );
+            }
+            assert_eq!(view.agent_branch_roots(), HashSet::from([peer]));
+            view.settings.left_sidebar_visible = false;
+            assert!(view.agent_branch_roots().is_empty());
+            view.settings.left_sidebar_visible = true;
+            view.window_is_active = false;
+            assert!(view.agent_branch_roots().is_empty());
+            window.remove_window();
+        })
+        .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_navigation(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -1323,30 +1362,53 @@ fn explorer_opens_unchanged_documents_without_replacing_terminals(cx: &mut gpui:
     std::fs::remove_dir_all(root).unwrap();
 }
 
+pub(super) fn init_branch(root: &Path, branch: &str) {
+    std::fs::create_dir_all(root).unwrap();
+    assert!(
+        std::process::Command::new("git")
+            .current_dir(root)
+            .args(["init", "-q", "-b", branch])
+            .status()
+            .unwrap()
+            .success()
+    );
+}
+
 #[gpui::test]
 fn changing_project_hides_old_branch_and_ignores_late_results(cx: &mut gpui::TestAppContext) {
-    use crate::ports::git::GitBranchSummary;
     let (root, _, _, window) = open_recording_workspace(cx, "status-root");
-    let summary = |branch: &str| GitBranchSummary {
-        branch: branch.into(),
-        ahead: 0,
-        behind: 0,
-        dirty: false,
-    };
+    let first = root.join("first");
+    let second = root.join("second");
+    init_branch(&first, "one");
+    init_branch(&second, "two");
+    std::fs::write(first.join("a.rs"), "one\n").unwrap();
+    std::fs::write(second.join("b.rs"), "one\ntwo\n").unwrap();
     window
         .update(cx, |view, window, cx| {
-            view.apply_branch_summary(root.clone(), Some(summary("first")), cx);
-            assert_eq!(view.current_branch_summary().unwrap().branch, "first");
-            let next_root = root.join("second");
-            let next = view.snapshot.add_project(&next_root);
-            view.select_project(next, window, cx);
-            assert!(view.current_branch_summary().is_none());
-            view.apply_branch_summary(next_root.clone(), Some(summary("second")), cx);
-            view.apply_branch_summary(root.clone(), None, cx);
-            view.apply_branch_summary(root.clone(), Some(summary("late-first")), cx);
-            assert_eq!(view.current_branch_summary().unwrap().branch, "second");
-            view.apply_branch_summary(next_root, None, cx);
-            assert!(view.current_branch_summary().is_none());
+            let id = view.snapshot.add_project(&first);
+            view.select_project(id, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |view, window, cx| {
+            let status = view.current_worktree(cx).unwrap();
+            assert_eq!(status.summary.as_ref().unwrap().branch, "one");
+            assert_eq!(status.additions, 1);
+            // An outstanding refresh for the first root must not overwrite the second.
+            view.diff_view.update(cx, |diff, cx| diff.refresh_now(cx));
+            let id = view.snapshot.add_project(&second);
+            assert!(view.current_worktree(cx).is_none());
+            view.select_project(id, window, cx);
+            assert!(view.current_worktree(cx).is_none());
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |view, window, cx| {
+            let status = view.current_worktree(cx).unwrap();
+            assert_eq!(status.summary.as_ref().unwrap().branch, "two");
+            assert_eq!((status.additions, status.deletions), (2, 0));
             window.remove_window();
         })
         .unwrap();
@@ -1355,41 +1417,36 @@ fn changing_project_hides_old_branch_and_ignores_late_results(cx: &mut gpui::Tes
 
 #[gpui::test]
 fn project_diff_counts_follow_folders_and_ignore_removed_projects(cx: &mut gpui::TestAppContext) {
-    use super::projects::ProjectDiffStats;
-    let (root, snapshot, _, window) = open_recording_workspace(cx, "project-diff-counts");
-    let first = snapshot.selected_project_id.unwrap();
-    let first_stats = ProjectDiffStats {
-        additions: 12,
-        deletions: 3,
-    };
-    let second_stats = ProjectDiffStats {
-        additions: 4,
-        deletions: 8,
-    };
+    let (root, _, _, window) = open_recording_workspace(cx, "project-diff-counts");
+    let first = root.join("first");
+    let replacement = root.join("replacement");
+    init_branch(&first, "one");
+    std::fs::write(first.join("a.txt"), "a\nb\nc\n").unwrap();
+    std::fs::create_dir_all(&replacement).unwrap();
+    let id = window
+        .update(cx, |view, window, cx| {
+            let id = view.snapshot.add_project(&first);
+            view.select_project(id, window, cx);
+            id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(cx, |view, _, cx| {
+            assert_eq!(view.current_worktree(cx).unwrap().additions, 3);
+            view.snapshot.set_project_directory(id, &replacement);
+            assert!(view.current_worktree(cx).is_none());
+            view.sync_diff_root(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
     window
         .update(cx, |view, window, cx| {
-            let second_root = root.join("second");
-            let second = view.snapshot.add_project(&second_root);
-            view.apply_project_diff_stats(root.clone(), Some(first_stats), cx);
-            view.apply_project_diff_stats(second_root.clone(), Some(second_stats), cx);
-            assert_eq!(view.project_diff_stats(first), Some(first_stats));
-            assert_eq!(view.project_diff_stats(second), Some(second_stats));
-
-            let replacement_root = root.join("replacement");
-            view.snapshot
-                .set_project_directory(first, &replacement_root);
-            view.apply_project_diff_stats(root.clone(), Some(second_stats), cx);
-            assert_eq!(view.project_diff_stats(first), None);
-            view.apply_project_diff_stats(replacement_root.clone(), Some(first_stats), cx);
-            assert_eq!(view.project_diff_stats(first), Some(first_stats));
-            // A failed refresh or a folder that is no longer a repo clears its count.
-            view.apply_project_diff_stats(replacement_root, None, cx);
-            assert_eq!(view.project_diff_stats(first), None);
-            assert_eq!(view.project_diff_stats(second), Some(second_stats));
-
-            view.snapshot.remove_project(second);
-            view.apply_project_diff_stats(second_root, Some(first_stats), cx);
-            assert_eq!(view.project_diff_stats(second), None);
+            assert!(view.current_worktree(cx).is_none());
+            view.snapshot.set_project_directory(id, &first);
+            view.sync_diff_root(cx);
+            view.snapshot.remove_project(id);
+            assert!(view.current_worktree(cx).is_none());
             window.remove_window();
         })
         .unwrap();
@@ -2438,6 +2495,7 @@ fn an_agent_card_keeps_a_short_space_name_on_one_line(cx: &mut gpui::TestAppCont
     use gpui::px;
 
     let (root, snapshot, _, window) = open_recording_workspace(cx, "agent-card-space");
+    init_branch(&root, "main");
     let pane = snapshot.selected_session().unwrap().id;
     let space = snapshot.selected_project_id.unwrap();
     let selector: &'static str = Box::leak(format!("sidebar-agent-space-{pane}").into_boxed_str());
@@ -2451,11 +2509,9 @@ fn an_agent_card_keeps_a_short_space_name_on_one_line(cx: &mut gpui::TestAppCont
                 .find(|project| project.id == space)
                 .unwrap();
             project.name = "Vibra".into();
-            let directory = project.directory().unwrap().to_owned();
             // The branch beside the name made the row lay its text out at
             // min-content first, which used to leave the name 0px wide.
-            view.project_branches
-                .insert(directory.into(), "main".into());
+            view.diff_view.update(cx, |diff, cx| diff.refresh_now(cx));
             view.handle_terminal_view_event(
                 &TerminalViewEvent::AgentPresenceChanged {
                     session_id: pane,
@@ -2494,6 +2550,7 @@ fn a_long_space_name_is_cut_rather_than_wrapped(cx: &mut gpui::TestAppContext) {
     use gpui::px;
 
     let (root, snapshot, _, window) = open_recording_workspace(cx, "space-name-cut");
+    init_branch(&root, "main");
     let pane = snapshot.selected_session().unwrap().id;
     let space = snapshot.selected_project_id.unwrap();
     let row: &'static str = Box::leak(format!("space-row-{space}").into_boxed_str());
@@ -2509,9 +2566,7 @@ fn a_long_space_name_is_cut_rather_than_wrapped(cx: &mut gpui::TestAppContext) {
                 .find(|project| project.id == space)
                 .unwrap();
             project.name = "A space whose name is far too long for the sidebar".into();
-            let directory = project.directory().unwrap().to_owned();
-            view.project_branches
-                .insert(directory.into(), "main".into());
+            view.diff_view.update(cx, |diff, cx| diff.refresh_now(cx));
             view.handle_terminal_view_event(
                 &TerminalViewEvent::AgentPresenceChanged {
                     session_id: pane,

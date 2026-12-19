@@ -5,7 +5,8 @@ use anyhow::Result;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitRepositorySnapshot {
     pub root: PathBuf,
-    pub branch: String,
+    /// Only a worktree status has an upstream and a checked-out branch.
+    pub summary: Option<GitBranchSummary>,
     pub changes: Vec<GitFileChange>,
     pub additions: usize,
     pub deletions: usize,
@@ -238,8 +239,8 @@ pub enum GitSyncOperation {
 /// explicit Repository actions (sync and run_ref_action) update refs.
 pub trait GitPort: Send + Sync {
     fn snapshot(&self, root: &Path) -> Result<Option<GitRepositorySnapshot>>;
-    /// Fast branch + ahead/behind + dirty flag for sidebar tabs (no numstat/diff work).
-    fn branch_summary(&self, root: &Path) -> Result<Option<GitBranchSummary>>;
+    /// For inactive agent cards, without scanning the worktree.
+    fn branch_name(&self, root: &Path) -> Result<Option<String>>;
     fn diff(&self, repository: &Path, change: &GitFileChange) -> Result<GitDiff>;
     fn branches(&self, root: &Path) -> Result<Vec<GitBranchRef>>;
     fn branch_changes(

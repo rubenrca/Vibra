@@ -1,11 +1,12 @@
 //! Project branch and Keep Awake controls.
 
-use std::path::PathBuf;
-use std::time::Duration;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
-use gpui::{AnyElement, Context, Div, Timer, div, prelude::*, px, svg};
+use gpui::{AnyElement, Context, Div, Task, Timer, div, prelude::*, px, svg};
 
-use crate::ports::git::GitBranchSummary;
+use crate::ports::git::GitRepositorySnapshot;
 use crate::ui::theme::{colors, frame_surface};
 
 use super::{RightSidebarMode, WorkspaceView, sidebar_tooltip};
@@ -16,6 +17,13 @@ const STATUS_BAR_HEIGHT: f32 = 36.0;
 /// Status items stay flat: hovering one lights its icon and label, never a
 /// box, so nothing solid sits against the window's rounder bottom corners.
 const STATUS_ITEM_HEIGHT: f32 = 22.0;
+
+#[derive(Default)]
+pub(super) struct GitStatus {
+    branches: HashMap<PathBuf, String>,
+    poll: Option<Task<()>>,
+    agent_branches: Option<Task<()>>,
+}
 
 impl WorkspaceView {
     fn toggle_keep_awake(&mut self, cx: &mut Context<Self>) {
@@ -31,105 +39,115 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    /// Refreshes branch chrome and diff counts for the visible project list.
-    pub(super) fn start_status_poll(&mut self, cx: &mut Context<Self>) {
-        self._status_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let Ok((target, roots, port)) = this.update(cx, |this, _| {
-                    let target = (this.right_sidebar_allowed() && this.has_project_context())
-                        .then(|| this.project_root());
-                    let mut roots = this
-                        .snapshot
-                        .projects
-                        .iter()
-                        .filter_map(|project| project.directory().map(PathBuf::from))
-                        .collect::<Vec<_>>();
-                    roots.sort();
-                    roots.dedup();
-                    this.project_diff_stats
-                        .retain(|root, _| roots.contains(root));
-                    this.project_branches.retain(|root, _| roots.contains(root));
-                    if !this.settings.left_sidebar_visible {
-                        roots.retain(|root| Some(root) == target.as_ref());
+    /// The footer and Files share the worktree request. Background branches
+    /// have their own job so a slow checkout cannot delay the active project.
+    pub(super) fn sync_status_poll(&mut self, cx: &mut Context<Self>) {
+        if !self.window_is_active || !self.right_sidebar_allowed() || !self.has_project_context() {
+            self.git_status.poll = None;
+            self.git_status.agent_branches = None;
+        } else if self.git_status.poll.is_none() {
+            self.git_status.poll = Some(cx.spawn(async move |this, cx| {
+                let mut labels = Instant::now();
+                loop {
+                    let tick = this.update(cx, |this, cx| {
+                        this.diff_view.update(cx, |view, cx| view.poll(cx));
+                        this.poll_agent_branches(cx);
+                        // Agent labels show elapsed minutes. Reuse this clock.
+                        if labels.elapsed() >= Duration::from_secs(30) {
+                            labels = Instant::now();
+                            if this.settings.left_sidebar_visible
+                                && !this.agent_state_since.is_empty()
+                            {
+                                cx.notify();
+                            }
+                        }
+                    });
+                    if tick.is_err() {
+                        break;
                     }
-                    (target, roots, this.git_port.clone())
-                }) else {
-                    break;
-                };
-                if target.is_none() && roots.is_empty() {
                     Timer::after(STATUS_POLL).await;
-                    continue;
                 }
-                let (summary, stats) = cx
-                    .background_spawn(async move {
-                        let stats = roots
-                            .into_iter()
-                            .map(|root| {
-                                let stats = port.snapshot(&root).ok().flatten().map(|snapshot| {
-                                    super::projects::ProjectDiffStats {
-                                        additions: snapshot.additions,
-                                        deletions: snapshot.deletions,
-                                    }
-                                });
-                                // The snapshot just filled the branch cache.
-                                let branch = port
-                                    .branch_summary(&root)
-                                    .ok()
-                                    .flatten()
-                                    .map(|summary| summary.branch);
-                                (root, stats, branch)
-                            })
-                            .collect::<Vec<_>>();
-                        // Snapshots populate the branch cache, so reuse it when possible.
-                        let summary = target.map(|root| {
-                            let summary = port.branch_summary(&root).ok().flatten();
-                            (root, summary)
-                        });
-                        (summary, stats)
-                    })
-                    .await;
-                if this
-                    .update(cx, |this, cx| {
-                        if let Some((root, summary)) = summary {
-                            this.apply_branch_summary(root, summary, cx);
-                        }
-                        for (root, stats, branch) in stats {
-                            this.apply_project_branch(root.clone(), branch, cx);
-                            this.apply_project_diff_stats(root, stats, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
+            }));
+        }
+    }
+
+    fn poll_agent_branches(&mut self, cx: &mut Context<Self>) {
+        if self.git_status.agent_branches.is_some() {
+            return;
+        }
+        let roots = self.agent_branch_roots();
+        if roots.is_empty() {
+            self.git_status.branches.clear();
+            return;
+        }
+        let port = self.git_port.clone();
+        self.git_status.agent_branches = Some(cx.spawn(async move |this, cx| {
+            let branches = cx
+                .background_spawn(async move {
+                    roots
+                        .into_iter()
+                        .filter_map(|root| {
+                            let branch = port.branch_name(&root).ok()??;
+                            Some((root, branch))
+                        })
+                        .collect::<HashMap<_, _>>()
+                })
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                this.git_status.agent_branches = None;
+                let visible = this.agent_branch_roots();
+                let mut branches = branches;
+                branches.retain(|root, _| visible.contains(root));
+                if this.git_status.branches != branches {
+                    this.git_status.branches = branches;
+                    cx.notify();
                 }
-                Timer::after(STATUS_POLL).await;
-            }
+            });
         }));
     }
 
-    pub(super) fn apply_branch_summary(
-        &mut self,
-        root: PathBuf,
-        summary: Option<GitBranchSummary>,
-        cx: &mut Context<Self>,
-    ) {
-        // Keep the request's root even on failure. A late failed request must
-        // not erase the current project's successful result.
-        if !self.has_project_context() || root != self.project_root() {
-            return;
+    pub(super) fn agent_branch_roots(&self) -> HashSet<PathBuf> {
+        if !self.window_is_active
+            || !self.settings.left_sidebar_visible
+            || !self.right_sidebar_allowed()
+        {
+            return Default::default();
         }
-        let summary = summary.map(|summary| (root, summary));
-        if self.branch_summary != summary {
-            self.branch_summary = summary;
-            cx.notify();
-        }
+        let selected = self.project_root();
+        self.snapshot
+            .projects
+            .iter()
+            .filter_map(|project| {
+                let root = Path::new(project.directory()?);
+                (root != selected
+                    && project
+                        .terminal_sessions()
+                        .any(|session| self.has_agent_card(session)))
+                .then(|| root.to_owned())
+            })
+            .collect()
     }
 
-    pub(super) fn current_branch_summary(&self) -> Option<&GitBranchSummary> {
-        self.branch_summary
-            .as_ref()
-            .filter(|(root, _)| self.has_project_context() && *root == self.project_root())
-            .map(|(_, summary)| summary)
+    /// Files, Changes and the footer all read the same accepted worktree.
+    pub(super) fn current_worktree<'a>(
+        &self,
+        cx: &'a gpui::App,
+    ) -> Option<&'a GitRepositorySnapshot> {
+        let (root, snapshot) = self.diff_view.read(cx).worktree();
+        snapshot.filter(|_| self.has_project_context() && self.project_root() == root)
+    }
+
+    pub(super) fn project_branch(
+        &self,
+        project: &crate::domain::workspace::ProjectSnapshot,
+        cx: &gpui::App,
+    ) -> Option<String> {
+        let path = Path::new(project.directory()?);
+        let (root, snapshot) = self.diff_view.read(cx).worktree();
+        if path == root {
+            return Some(snapshot?.summary.as_ref()?.branch.clone());
+        }
+        self.git_status.branches.get(path).cloned()
     }
 
     /// The workspace has exactly one footer. Its bounds never depend on the
@@ -235,12 +253,9 @@ impl WorkspaceView {
                 .bg(colors().border_subtle)
         };
 
-        let summary = self.current_branch_summary();
-        let changes = self
-            .snapshot
-            .selected_project_id
-            .and_then(|id| self.project_diff_stats(id))
-            .filter(|stats| stats.additions > 0 || stats.deletions > 0);
+        let snapshot = self.current_worktree(cx);
+        let summary = snapshot.and_then(|s| s.summary.as_ref());
+        let changes = snapshot.filter(|s| s.additions > 0 || s.deletions > 0);
         row.when_some(summary, |bar, summary| {
             bar.child(
                 item("status-branch")

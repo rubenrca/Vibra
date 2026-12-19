@@ -34,7 +34,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use gpui::{
     Context, EventEmitter, FocusHandle, IntoElement, ListAlignment, ListState, Render, Rgba,
-    SharedString, Task, Timer, Window, div, prelude::*, px,
+    SharedString, Task, Window, div, prelude::*, px,
 };
 
 use uuid::Uuid;
@@ -55,7 +55,6 @@ use crate::ui::git_graph::GitGraphRow;
 use crate::ui::text_edit::delete_last_word;
 use crate::ui::theme::colors;
 
-const POLL_INTERVAL: Duration = Duration::from_millis(2_500);
 const HISTORY_ROW_HEIGHT: f32 = 36.0;
 const HISTORY_HEADER_HEIGHT: f32 = 24.0;
 pub(crate) const GRAPH_LANE_WIDTH: f32 = 12.0;
@@ -293,7 +292,6 @@ pub struct DiffView {
     _branch_task: Option<Task<()>>,
     _history_task: Option<Task<()>>,
     _diff_tasks: Vec<Task<()>>,
-    _poll_task: Task<()>,
     layout: DiffLayout,
     wrap: bool,
     font_size: f32,
@@ -418,23 +416,6 @@ impl EventEmitter<DiffViewEvent> for DiffView {}
 
 impl DiffView {
     pub fn new(context_root: PathBuf, git_port: Arc<dyn GitPort>, cx: &mut Context<Self>) -> Self {
-        let poll_task = cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(POLL_INTERVAL).await;
-                if this
-                    .update(cx, |this, cx| {
-                        if this.external.is_none()
-                            && crate::ui::idle::should_poll_git_snapshot(this.panel_visible)
-                        {
-                            this.refresh_visible_sources(false, cx);
-                        }
-                    })
-                    .is_err()
-                {
-                    break;
-                }
-            }
-        });
         Self {
             external: None,
             full_file: false,
@@ -494,7 +475,6 @@ impl DiffView {
             _branch_task: None,
             _history_task: None,
             _diff_tasks: Vec::new(),
-            _poll_task: poll_task,
             layout: DiffLayout::Unified,
             wrap: false,
             font_size: BASE_DIFF_FONT_SIZE,
@@ -743,7 +723,10 @@ impl DiffView {
         Option<PathBuf>,
         Arc<crate::ui::workspace_view::FileStatusIndex>,
     ) {
-        let snapshot = self.worktree().1;
+        if self.snapshot_error.is_some() {
+            return (None, Default::default());
+        }
+        let snapshot = self.snapshot.as_ref();
         let index = self.status_index.get_or_init(|| {
             Arc::new(
                 snapshot

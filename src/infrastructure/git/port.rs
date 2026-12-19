@@ -42,7 +42,6 @@ impl GitPort for GitCliPort {
                 run_git_write(&root, &["push", "-u", &remote, "HEAD"], "git push")?;
             }
         }
-        self.forget_branch_summary(&root);
         Ok(())
     }
 
@@ -51,11 +50,7 @@ impl GitPort for GitCliPort {
     }
 
     fn run_ref_action(&self, root: &Path, action: &GitRefAction) -> Result<()> {
-        super::catalog::run_ref_action(root, action)?;
-        if let Some(root) = repository_root(root)? {
-            self.forget_branch_summary(&root);
-        }
-        Ok(())
+        super::catalog::run_ref_action(root, action)
     }
 
     fn snapshot(&self, root: &Path) -> Result<Option<GitRepositorySnapshot>> {
@@ -129,52 +124,31 @@ impl GitPort for GitCliPort {
         changes.sort_by_cached_key(|change| (change_priority(change), change.path.to_lowercase()));
         let additions = changes.iter().filter_map(|change| change.additions).sum();
         let deletions = changes.iter().filter_map(|change| change.deletions).sum();
-        self.remember_branch_summary(
-            root.clone(),
-            GitBranchSummary {
-                branch: branch.clone(),
-                ahead,
-                behind,
-                dirty: !changes.is_empty(),
-            },
-        );
+        let summary = GitBranchSummary {
+            branch,
+            ahead,
+            behind,
+            dirty: !changes.is_empty(),
+        };
         Ok(Some(GitRepositorySnapshot {
             root,
-            branch,
+            summary: Some(summary),
             changes,
             additions,
             deletions,
         }))
     }
 
-    fn branch_summary(&self, root: &Path) -> Result<Option<GitBranchSummary>> {
-        let Some(root) = repository_root(root)? else {
-            return Ok(None);
-        };
-        if let Some(cached) = self.cached_branch_summary(&root) {
-            return Ok(Some(cached));
+    fn branch_name(&self, root: &Path) -> Result<Option<String>> {
+        let output = run_git(root, ["symbolic-ref", "--quiet", "--short", "HEAD"])?;
+        if output.status.code() == Some(1) {
+            return Ok(Some("detached".into()));
         }
-        // Porcelain without numstat/diff: enough for branch, tracking counts, and dirty.
-        let output = run_git(
-            &root,
-            [
-                "status",
-                "--porcelain=v2",
-                "-z",
-                "--branch",
-                "--untracked-files=normal",
-            ],
-        )?;
-        ensure_success(&output, "git status")?;
-        let porcelain = parse_porcelain_status(&output.stdout);
-        let summary = GitBranchSummary {
-            branch: porcelain.branch,
-            ahead: porcelain.ahead,
-            behind: porcelain.behind,
-            dirty: !porcelain.files.is_empty(),
-        };
-        self.remember_branch_summary(root, summary.clone());
-        Ok(Some(summary))
+        if is_not_a_repository(&output.stderr) {
+            return Ok(None);
+        }
+        ensure_success(&output, "git symbolic-ref")?;
+        Ok(Some(git_stdout(&output)))
     }
 
     fn diff(&self, repository: &Path, change: &GitFileChange) -> Result<GitDiff> {
@@ -284,22 +258,19 @@ impl GitPort for GitCliPort {
         let Some(root) = repository_root(root)? else {
             return Ok(None);
         };
-        let Some(summary) = self.branch_summary(&root)? else {
-            return Ok(None);
-        };
         let explicit_base = base.is_some();
         let selected_head = head
             .map(|reference| resolve_commit(&root, reference))
             .transpose()?;
         let base = match base {
             Some(reference) => Some(reference.to_owned()),
-            None => compare_base(&root, &summary.branch)?,
+            None => compare_base(&root, &current_branch(&root)?)?,
         };
         let Some(base) = base else {
             return Ok(Some(GitBranchChanges {
                 snapshot: GitRepositorySnapshot {
                     root,
-                    branch: summary.branch,
+                    summary: None,
                     changes: Vec::new(),
                     additions: 0,
                     deletions: 0,
@@ -366,10 +337,7 @@ impl GitPort for GitCliPort {
         Ok(Some(GitBranchChanges {
             snapshot: GitRepositorySnapshot {
                 root,
-                branch: head
-                    .map(display_branch_ref)
-                    .unwrap_or(&summary.branch)
-                    .to_owned(),
+                summary: None,
                 changes,
                 additions,
                 deletions,

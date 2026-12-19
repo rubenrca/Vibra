@@ -8,7 +8,6 @@ mod diff_words;
 mod file_view;
 mod git_graph;
 pub(crate) mod glass;
-pub mod idle;
 mod markdown;
 pub mod menu;
 pub mod retro;

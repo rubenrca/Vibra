@@ -99,11 +99,7 @@ pub struct WorkspaceView {
     terminal_port: Arc<dyn TerminalPort>,
     file_port: Arc<dyn FileSystemPort>,
     git_port: Arc<dyn GitPort>,
-    branch_summary: Option<(PathBuf, crate::ports::git::GitBranchSummary)>,
-    project_diff_stats: HashMap<PathBuf, projects::ProjectDiffStats>,
-    /// Checked-out branch per project root, shown on its agent cards.
-    project_branches: HashMap<PathBuf, String>,
-    _status_task: Option<Task<()>>,
+    git_status: status_bar::GitStatus,
     keep_awake: KeepAwake,
     keep_awake_error: Option<SharedString>,
     diff_view: Entity<DiffView>,
@@ -131,7 +127,6 @@ pub struct WorkspaceView {
     agent_notification_requests: HashMap<Uuid, Instant>,
     /// When each agent entered its current state, for the sidebar's Agents list.
     agent_state_since: HashMap<Uuid, Instant>,
-    _agent_clock_task: Option<Task<()>>,
     /// Only one of Activity or live conversations can be in front.
     redraw_clock: Option<(Duration, Task<()>)>,
     arcade: empty_space::ArcadeState,
@@ -234,13 +229,11 @@ impl WorkspaceView {
             && (self.settings.right_sidebar_visible || self.right_sidebar_progress > 0.001)
             && self.has_project_context();
         self.sync_files_panel(sidebar, cx);
-        let visible = self.has_project_context() && (self.review_visible(cx) || sidebar);
+        let visible = sidebar && self.right_sidebar_mode == RightSidebarMode::Diff;
         self.diff_view
             .update(cx, |diff_view, cx| diff_view.set_panel_visible(visible, cx));
-        self.sync_inbox_poll(
-            sidebar && self.right_sidebar_mode == RightSidebarMode::Diff,
-            cx,
-        );
+        self.sync_status_poll(cx);
+        self.sync_inbox_poll(visible, cx);
         self.sync_activity_poll(cx);
     }
 

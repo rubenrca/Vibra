@@ -2,7 +2,7 @@
 //! terminals keep their cwd; `spaces.rs` moves a space to follow it.
 
 use std::cell::Cell;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::rc::Rc;
 
 use gpui::{
@@ -27,75 +27,7 @@ use super::{
 const PROJECT_ROW_PITCH: f32 = 36.0;
 const PROJECT_ROW_PADDING: f32 = 10.0;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct ProjectDiffStats {
-    pub additions: usize,
-    pub deletions: usize,
-}
-
 impl WorkspaceView {
-    pub(super) fn apply_project_diff_stats(
-        &mut self,
-        root: PathBuf,
-        stats: Option<ProjectDiffStats>,
-        cx: &mut Context<Self>,
-    ) {
-        // A project can be removed or linked to another folder during the poll.
-        if !self.snapshot.projects.iter().any(|project| {
-            project
-                .directory()
-                .is_some_and(|path| Path::new(path) == root)
-        }) {
-            return;
-        }
-        if self.project_diff_stats.get(&root).copied() == stats {
-            return;
-        }
-        if let Some(stats) = stats {
-            self.project_diff_stats.insert(root, stats);
-        } else {
-            self.project_diff_stats.remove(&root);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn apply_project_branch(
-        &mut self,
-        root: PathBuf,
-        branch: Option<String>,
-        cx: &mut Context<Self>,
-    ) {
-        if self.project_branches.get(&root) == branch.as_ref() {
-            return;
-        }
-        if let Some(branch) = branch {
-            self.project_branches.insert(root, branch);
-        } else {
-            self.project_branches.remove(&root);
-        }
-        cx.notify();
-    }
-
-    pub(super) fn project_branch(&self, id: Uuid) -> Option<String> {
-        let root = self
-            .snapshot
-            .projects
-            .iter()
-            .find(|project| project.id == id)?
-            .directory()?;
-        self.project_branches.get(Path::new(root)).cloned()
-    }
-
-    pub(super) fn project_diff_stats(&self, id: Uuid) -> Option<ProjectDiffStats> {
-        let root = self
-            .snapshot
-            .projects
-            .iter()
-            .find(|project| project.id == id)?
-            .directory()?;
-        self.project_diff_stats.get(Path::new(root)).copied()
-    }
-
     pub(super) fn add_project(
         &mut self,
         _: &AddProject,

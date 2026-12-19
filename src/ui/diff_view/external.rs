@@ -105,7 +105,7 @@ mod tests {
         ExternalDiffSource {
             snapshot: GitRepositorySnapshot {
                 root: PathBuf::from("https://github.com/example/repo/pull/1"),
-                branch: "#1".into(),
+                summary: None,
                 changes: (0..files)
                     .map(|index| GitFileChange {
                         index_version: None,

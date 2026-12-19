@@ -265,7 +265,7 @@ impl WorkspaceView {
 fn review_source(item: WorkItem, diff: WorkDiff) -> ExternalDiffSource {
     let snapshot = GitRepositorySnapshot {
         root: std::path::PathBuf::from(&item.url),
-        branch: item.reference.clone(),
+        summary: None,
         changes: diff
             .files
             .iter()

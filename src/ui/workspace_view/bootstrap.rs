@@ -135,10 +135,7 @@ impl WorkspaceView {
             terminal_port,
             file_port,
             git_port,
-            branch_summary: None,
-            project_diff_stats: HashMap::new(),
-            project_branches: HashMap::new(),
-            _status_task: None,
+            git_status: Default::default(),
             keep_awake: KeepAwake::default(),
             keep_awake_error: None,
             diff_view,
@@ -159,7 +156,6 @@ impl WorkspaceView {
             agent_activity_seen: HashMap::new(),
             agent_notification_requests: HashMap::new(),
             agent_state_since: HashMap::new(),
-            _agent_clock_task: None,
             redraw_clock: None,
             arcade: empty_space::ArcadeState::new(settings.snake_best),
             agent_hook_status: None,
@@ -246,8 +242,6 @@ impl WorkspaceView {
         view.reconcile_terminal_views(cx);
         view.sync_diff_root(cx);
         view.sync_panel_visibility(cx);
-        view.start_status_poll(cx);
-        view.start_agent_clock(cx);
         if !cfg!(test) {
             view.run_agent_hook_task(initialize_agent_hooks, cx);
             cx.background_spawn(async {

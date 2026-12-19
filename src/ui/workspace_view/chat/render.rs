@@ -126,7 +126,7 @@ impl WorkspaceView {
             let project = self.snapshot.project_for_session(id);
             let folder = project.map(|p| p.name.as_str()).unwrap_or("Choose project");
             let branch = project
-                .and_then(|p| self.project_branch(p.id))
+                .and_then(|p| self.project_branch(p, cx))
                 .unwrap_or_else(|| "Local".into());
             // Decide on a single line before layout, so a long project name
             // never leaves the introduction or the question mark on its own.

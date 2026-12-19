@@ -11,8 +11,8 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::{
-    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Timer,
-    Window, div, prelude::*, px, svg,
+    AnyElement, Bounds, Context, Div, MouseButton, MouseDownEvent, Pixels, SharedString, Window,
+    div, prelude::*, px, svg,
 };
 use uuid::Uuid;
 
@@ -29,8 +29,6 @@ use super::chrome::{
 };
 use super::{ContextMenuKind, PaneIdentity, WorkspaceSection, WorkspaceView, sidebar_tooltip};
 
-/// Time-in-state labels count minutes, so this is often enough to keep them true.
-const AGENT_CLOCK_TICK: Duration = Duration::from_secs(30);
 /// An agent card and the gap below it.
 const AGENT_CARD_PITCH: f32 = 50.0;
 /// The agent's tile, inset as far from the card's left edge as from its top.
@@ -163,22 +161,6 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn start_agent_clock(&mut self, cx: &mut Context<Self>) {
-        self._agent_clock_task = Some(cx.spawn(async move |this, cx| {
-            loop {
-                Timer::after(AGENT_CLOCK_TICK).await;
-                let alive = this.update(cx, |this, cx| {
-                    if !this.agent_state_since.is_empty() {
-                        cx.notify();
-                    }
-                });
-                if alive.is_err() {
-                    break;
-                }
-            }
-        }));
-    }
-
     /// Every agent in any space, grouped by what it needs, the most recent
     /// change first within a group. A remembered task title alone is not an agent.
     pub(super) fn sidebar_agents(
@@ -199,7 +181,7 @@ impl WorkspaceView {
                 let agent = SidebarAgent {
                     session_id: session.id,
                     space: project.name.clone(),
-                    branch: self.project_branch(project.id),
+                    branch: self.project_branch(project, cx),
                     identity,
                     since: self.agent_state_since.get(&session.id).copied(),
                 };
