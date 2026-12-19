@@ -305,8 +305,20 @@ impl WorkspaceView {
     }
 
     pub(super) fn resolved_agent_presence(&self, pane_id: Uuid) -> Option<ResolvedAgentPresence> {
-        if let Some(pane) = self.chats.get(&pane_id)
-            && let Some(chat) = self.snapshot.chat(pane_id)
+        let chat = self
+            .chats
+            .get(&pane_id)
+            .and_then(|_| self.snapshot.chat(pane_id));
+        self.presence_for(pane_id, chat)
+    }
+
+    pub(super) fn presence_for(
+        &self,
+        pane_id: Uuid,
+        chat: Option<&crate::domain::chat::ChatSession>,
+    ) -> Option<ResolvedAgentPresence> {
+        if let Some(chat) = chat
+            && let Some(pane) = self.chats.get(&pane_id)
         {
             if chat.turns.is_empty() {
                 return None;

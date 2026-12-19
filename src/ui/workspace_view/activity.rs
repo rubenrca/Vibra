@@ -190,7 +190,7 @@ impl WorkspaceView {
                     shell_pid,
                 });
             }
-            let Some(presence) = self.resolved_agent_presence(session.id) else {
+            let Some(presence) = self.presence_for(session.id, session.chat.as_ref()) else {
                 continue;
             };
             let kind = AgentKind::ALL
@@ -222,7 +222,10 @@ impl WorkspaceView {
                         memory = memory.map(|memory| memory + usage.memory);
                         servers.extend(usage.servers.iter().cloned());
                     }
-                    let identity = self.pane_identity(session, index, cx);
+                    if !self.has_agent_card(session) {
+                        continue;
+                    }
+                    let identity = self.pane_identity(session, Some(&project.name), index, cx);
                     if identity.agent_kind.is_none() || identity.agent_state.is_none() {
                         continue;
                     }
@@ -239,7 +242,7 @@ impl WorkspaceView {
                 SpaceSummary {
                     project_id: project.id,
                     name: project.name.clone(),
-                    activity: self.space_activity(project.id),
+                    activity: self.space_activity(project),
                     memory,
                     servers,
                     agents,

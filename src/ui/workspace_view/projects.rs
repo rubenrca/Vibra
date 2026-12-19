@@ -339,13 +339,13 @@ impl WorkspaceView {
     }
 
     /// What the space's agents are doing, the most urgent first, for its mark.
-    pub(super) fn space_activity(&self, project_id: Uuid) -> SpaceActivity {
-        let Some(project) = self.snapshot.project(project_id) else {
-            return SpaceActivity::Quiet;
-        };
+    pub(super) fn space_activity(
+        &self,
+        project: &crate::domain::workspace::ProjectSnapshot,
+    ) -> SpaceActivity {
         project
             .terminal_sessions()
-            .filter_map(|session| self.resolved_agent_presence(session.id))
+            .filter_map(|session| self.presence_for(session.id, session.chat.as_ref()))
             .map(|presence| match presence.state {
                 AgentRuntimeState::Waiting => SpaceActivity::NeedsYou,
                 AgentRuntimeState::Working => SpaceActivity::Working,

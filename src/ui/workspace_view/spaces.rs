@@ -178,7 +178,7 @@ impl WorkspaceView {
                 .snapshot
                 .projects
                 .iter()
-                .any(|project| self.space_activity(project.id).moves());
+                .any(|project| self.space_activity(project).moves());
         if !moving {
             self._ripple_clock_task = None;
             return;
@@ -204,7 +204,10 @@ impl WorkspaceView {
         let mut groups: Vec<(AgentGroup, Vec<SidebarAgent>)> = Vec::new();
         for project in &self.snapshot.projects {
             for (index, session) in project.terminal_sessions().enumerate() {
-                let identity = self.pane_identity(session, index, cx);
+                if !self.has_agent_card(session) {
+                    continue;
+                }
+                let identity = self.pane_identity(session, Some(&project.name), index, cx);
                 let (Some(_), Some(state)) = (&identity.agent_kind, identity.agent_state) else {
                     continue;
                 };

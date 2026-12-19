@@ -477,6 +477,10 @@ impl super::WorkspaceView {
         self.tab_fronts
             .get_mut()
             .retain(|id, _| tabs.iter().any(|tab| tab.id == *id));
+        let project_name = self
+            .snapshot
+            .selected_project()
+            .map(|project| project.name.as_str());
         let tab_list = div()
             .id("top-tabs")
             .debug_selector(|| "top-tabs".into())
@@ -511,7 +515,8 @@ impl super::WorkspaceView {
                     .iter()
                     .find(|session| Some(session.id) == tab.selected_session_id)
                     .or_else(|| tab.sessions.first());
-                let identity = session.map(|session| self.pane_identity(session, index, cx));
+                let identity =
+                    session.map(|session| self.pane_identity(session, project_name, index, cx));
                 let session_id = session.map(|session| session.id);
                 // The focused pane's tile leads; the tab's other panes stack behind it.
                 let pane_stack: Vec<(Uuid, Tile)> = session_id
@@ -522,7 +527,12 @@ impl super::WorkspaceView {
                         tab.sessions
                             .iter()
                             .filter(|other| Some(other.id) != session_id)
-                            .map(|other| (other.id, self.pane_identity(other, index, cx).tile)),
+                            .map(|other| {
+                                (
+                                    other.id,
+                                    self.pane_identity(other, project_name, index, cx).tile,
+                                )
+                            }),
                     )
                     .collect();
                 let pane_tiles: Vec<Tile> = pane_stack.iter().map(|(_, tile)| *tile).collect();

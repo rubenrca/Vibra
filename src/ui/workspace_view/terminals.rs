@@ -25,15 +25,28 @@ impl WorkspaceView {
         cx.notify();
     }
 
-    pub(super) fn pane_identity_with_cwd(
+    pub(super) fn has_agent_card(&self, session: &SessionSnapshot) -> bool {
+        session
+            .chat
+            .as_ref()
+            .is_some_and(|chat| !chat.turns.is_empty())
+            || self.agent_presence.contains_key(&session.id)
+            || self.hook_agent_presence.contains_key(&session.id)
+    }
+
+    pub(super) fn pane_identity(
         &self,
         session: &SessionSnapshot,
+        project_name: Option<&str>,
         index: usize,
-        working_directory: &str,
-        program_tile: Tile,
+        cx: &Context<Self>,
     ) -> PaneIdentity {
+        let terminal = self.terminals.get(&session.id).map(|view| view.read(cx));
+        let live_cwd = terminal.map(|view| view.cached_working_directory().to_string_lossy());
+        let working_directory = live_cwd.as_deref().unwrap_or(&session.working_directory);
+        let program_tile = terminal.map_or(Tile::TERMINAL, TerminalView::program_tile);
         let alias = self.pane_names.get(&session.id).map(String::as_str);
-        let presence = self.resolved_agent_presence(session.id);
+        let presence = self.presence_for(session.id, session.chat.as_ref());
         if let Some(chat) = &session.chat {
             return PaneIdentity {
                 title: alias
@@ -56,12 +69,8 @@ impl WorkspaceView {
         );
         // The space already names the root folder. Give plain shells a
         // meaningful breadcrumb, retaining cwd labels for subdirectories.
-        let unnamed_shell = task.is_none()
-            && presence.is_none()
-            && self
-                .snapshot
-                .project_for_session(session.id)
-                .is_some_and(|project| project.name == title);
+        let unnamed_shell =
+            task.is_none() && presence.is_none() && project_name == Some(title.as_str());
         PaneIdentity {
             title: if unnamed_shell {
                 "Terminal".into()
@@ -84,32 +93,16 @@ impl WorkspaceView {
         }
     }
 
-    pub(super) fn pane_identity(
-        &self,
-        session: &SessionSnapshot,
-        index: usize,
-        cx: &Context<Self>,
-    ) -> PaneIdentity {
-        let terminal = self.terminals.get(&session.id).map(|view| view.read(cx));
-        let live_cwd = terminal.map(|view| view.cached_working_directory().to_string_lossy());
-        self.pane_identity_with_cwd(
-            session,
-            index,
-            live_cwd.as_deref().unwrap_or(&session.working_directory),
-            terminal.map_or(Tile::TERMINAL, TerminalView::program_tile),
-        )
-    }
-
     pub(super) fn pane_identity_by_id(
         &self,
         session_id: Uuid,
         cx: &Context<Self>,
     ) -> Option<PaneIdentity> {
-        let session = self
-            .snapshot
+        let project = self.snapshot.project_for_session(session_id)?;
+        let session = project
             .terminal_sessions()
             .find(|session| session.id == session_id)?;
-        Some(self.pane_identity(session, 0, cx))
+        Some(self.pane_identity(session, Some(&project.name), 0, cx))
     }
 
     /// Active console directory: live PTY cwd when available, else snapshot / launch dir.

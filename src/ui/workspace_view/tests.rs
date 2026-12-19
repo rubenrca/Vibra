@@ -1693,7 +1693,10 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
     window
         .update(cx, |view, window, cx| {
             view.left_sidebar_progress = 1.0;
-            assert_eq!(view.space_activity(project), SpaceActivity::Quiet);
+            assert_eq!(
+                view.space_activity(view.snapshot.project(project).unwrap()),
+                SpaceActivity::Quiet
+            );
             view.sync_ripple_clock(cx);
             assert!(
                 view._ripple_clock_task.is_none(),
@@ -1701,7 +1704,10 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
             );
 
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Working), cx);
-            assert_eq!(view.space_activity(project), SpaceActivity::Working);
+            assert_eq!(
+                view.space_activity(view.snapshot.project(project).unwrap()),
+                SpaceActivity::Working
+            );
             view.sync_ripple_clock(cx);
             assert!(
                 view._ripple_clock_task.is_none(),
@@ -1716,9 +1722,15 @@ fn only_activity_animates_project_tiles_for_busy_agents(cx: &mut gpui::TestAppCo
             assert!(view._ripple_clock_task.is_some());
 
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Waiting), cx);
-            assert_eq!(view.space_activity(project), SpaceActivity::NeedsYou);
+            assert_eq!(
+                view.space_activity(view.snapshot.project(project).unwrap()),
+                SpaceActivity::NeedsYou
+            );
             view.handle_terminal_view_event(&presence(AgentRuntimeState::Idle), cx);
-            assert_eq!(view.space_activity(project), SpaceActivity::Idle);
+            assert_eq!(
+                view.space_activity(view.snapshot.project(project).unwrap()),
+                SpaceActivity::Idle
+            );
             view.sync_ripple_clock(cx);
             assert!(view._ripple_clock_task.is_none(), "idle badges hold still");
             window.remove_window();
