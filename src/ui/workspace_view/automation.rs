@@ -150,6 +150,29 @@ fn resolve_agent_presence(
 }
 
 impl WorkspaceView {
+    pub(super) fn start_automation(&mut self, cx: &mut Context<Self>) {
+        match super::AutomationServer::start() {
+            Ok(server) => {
+                let requests = server.receiver();
+                let task = cx.spawn(async move |this, cx| {
+                    while let Ok(request) = requests.recv().await {
+                        if this
+                            .update(cx, |this, cx| this.handle_automation_request(request, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                });
+                self.automation = Some((server, task));
+            }
+            Err(error) => {
+                self.persistence_error
+                    .get_or_insert_with(|| format!("Local automation unavailable: {error}").into());
+            }
+        }
+    }
+
     pub(super) fn handle_automation_request(
         &mut self,
         request: AutomationIncoming,

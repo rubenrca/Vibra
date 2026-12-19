@@ -6,13 +6,72 @@ use gpui::{Context, FocusHandle, SharedString};
 
 use crate::domain::workspace::{PaneSplitDirection, WorkspaceSnapshot};
 use crate::infrastructure::automation::initialize_agent_hooks;
-use crate::infrastructure::persistence::{FinishError, PersistenceQueue};
 use crate::infrastructure::settings::AppSettings;
 use crate::ui::diff_view::{DiffFileIndexView, DiffView, DiffViewEvent};
 use crate::ui::terminal::TerminalInsertStatus;
 use crate::ui::theme;
 
 use super::*;
+
+/// Keep unreadable files intact, including during shutdown.
+fn load_document<T: Default>(result: anyhow::Result<T>, action: &str) -> (T, Option<SharedString>) {
+    match result {
+        Ok(value) => (value, None),
+        Err(error) => (T::default(), Some(format!(
+            "Could not {action}: {error}. Changes will not be saved until the file is repaired."
+        ).into())),
+    }
+}
+
+struct RestoredWorkspace {
+    snapshot: WorkspaceSnapshot,
+    workspace_load_error: Option<SharedString>,
+    persistence_error: Option<SharedString>,
+}
+
+fn restore_workspace(
+    repository: &WorkspaceRepository,
+    launch_directory: &Path,
+    home: Option<&Path>,
+    files: &dyn FileSystemPort,
+    settings: &AppSettings,
+) -> RestoredWorkspace {
+    let (restored, workspace_load_error) =
+        load_document(repository.load(), "restore the workspace");
+    let first_launch = restored.is_none() && workspace_load_error.is_none();
+    let mut snapshot = restored.unwrap_or_default();
+    // Each step can change the snapshot, even if a previous one already did.
+    let mut changed = snapshot.consolidate_project_sessions();
+    changed |=
+        launch_directory.is_dir() && snapshot.relocate_root(Path::new("/"), launch_directory);
+    changed |= snapshot.follow_space_locations(|cwd| spaces::locate_space(files, cwd, home));
+    if first_launch {
+        let project = snapshot.add_project(launch_directory);
+        if settings.new_session_mode == crate::domain::chat::NewSessionMode::Chat {
+            snapshot.open_chat_in_directory(
+                project,
+                launch_directory.to_string_lossy().into_owned(),
+                settings.chat_agent,
+            );
+        } else {
+            snapshot.open_tab_in_project(project, true);
+        }
+        changed = true;
+    }
+    let persistence_error = if changed && workspace_load_error.is_none() {
+        repository
+            .save(&snapshot)
+            .err()
+            .map(|error| format!("Could not save the workspace: {error}").into())
+    } else {
+        None
+    };
+    RestoredWorkspace {
+        snapshot,
+        workspace_load_error,
+        persistence_error,
+    }
+}
 
 impl WorkspaceView {
     pub fn new(
@@ -24,103 +83,25 @@ impl WorkspaceView {
         let WorkspaceDependencies {
             repository,
             settings_repository,
+            initial_settings,
             terminal_port,
             file_port,
             git_port,
         } = dependencies;
-        let (mut snapshot, mut persistence_error, first_launch, workspace_load_error) =
-            match repository.load() {
-                Ok(Some(snapshot)) => (snapshot, None, false, None),
-                Ok(None) => (WorkspaceSnapshot::default(), None, true, None),
-                Err(error) => {
-                    let message: SharedString = format!(
-                        concat!(
-                            "Could not restore the workspace: {error}. ",
-                            "Changes will not be saved until the file is repaired."
-                        ),
-                        error = error
-                    )
-                    .into();
-                    (WorkspaceSnapshot::default(), None, false, Some(message))
-                }
-            };
         theme::refresh_user_themes();
-        let (settings, settings_load_error) = match settings_repository.load() {
-            Ok(settings) => (settings, None),
-            Err(error) => {
-                let message: SharedString = format!(
-                    concat!(
-                        "Could not load settings: {error}. ",
-                        "Changes will not be saved until the file is repaired."
-                    ),
-                    error = error
-                )
-                .into();
-                (AppSettings::default(), Some(message))
-            }
-        };
-        // Earlier versions kept several sessions per project; the UI now has
-        // one row of tabs per project, so their tabs are merged on load.
-        let consolidated =
-            workspace_load_error.is_none() && snapshot.consolidate_project_sessions();
-        let relocated =
-            launch_directory.is_dir() && snapshot.relocate_root(Path::new("/"), &launch_directory);
+        let (settings, settings_load_error) = load_document(initial_settings, "load settings");
         let home_directory = directories::BaseDirs::new().map(|dirs| dirs.home_dir().to_path_buf());
-        // Spaces catch up with where their terminals were left; one without
-        // terminals keeps the folder it had.
-        let followed = workspace_load_error.is_none()
-            && snapshot.follow_space_locations(|cwd| {
-                spaces::locate_space(file_port.as_ref(), cwd, home_directory.as_deref())
-            });
-        let mut snapshot_changed = consolidated || relocated || followed;
-        if first_launch {
-            let project = snapshot.add_project(&launch_directory);
-            if settings.new_session_mode == crate::domain::chat::NewSessionMode::Chat {
-                snapshot.open_chat_in_directory(
-                    project,
-                    launch_directory.to_string_lossy().into_owned(),
-                    settings.chat_agent,
-                );
-            } else {
-                snapshot.open_tab_in_project(project, true);
-            }
-            snapshot_changed = true;
-        }
-        if snapshot_changed
-            && workspace_load_error.is_none()
-            && let Err(error) = repository.save(&snapshot)
-        {
-            persistence_error = Some(format!("Could not save the workspace: {error}").into());
-        }
-
-        let (automation_server, automation_socket, automation_task) =
-            match AutomationServer::start() {
-                Ok(server) => {
-                    let socket = server.path().to_path_buf();
-                    let requests = server.receiver();
-                    let task = cx.spawn(async move |this, cx| {
-                        while let Ok(request) = requests.recv().await {
-                            if this
-                                .update(cx, |this, cx| {
-                                    this.handle_automation_request(request, cx);
-                                })
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    });
-                    (Some(server), Some(socket), Some(task))
-                }
-                Err(error) => {
-                    if persistence_error.is_none() {
-                        persistence_error =
-                            Some(format!("Local automation unavailable: {error}").into());
-                    }
-                    (None, None, None)
-                }
-            };
-
+        let RestoredWorkspace {
+            snapshot,
+            workspace_load_error,
+            persistence_error,
+        } = restore_workspace(
+            &repository,
+            &launch_directory,
+            home_directory.as_deref(),
+            file_port.as_ref(),
+            &settings,
+        );
         let diff_root = snapshot
             .selected_project()
             .and_then(|project| project.directory().map(PathBuf::from))
@@ -136,117 +117,13 @@ impl WorkspaceView {
             view
         });
         let diff_file_index = cx.new(|cx| DiffFileIndexView::new(diff_view.clone(), cx));
-        let diff_subscription = cx.subscribe(
-            &diff_view,
-            |this, _diff_view, event: &DiffViewEvent, cx| match event {
-                DiffViewEvent::ReviewOpened => {
-                    // Opened from the right sidebar beside Repository or
-                    // Activity: the review shows in the space.
-                    if ToolTab::of(this.workspace_section).is_some() {
-                        this.workspace_section = WorkspaceSection::Workspace;
-                        this.sync_git_panel_visibility(cx);
-                        this.sync_files_watcher(cx);
-                    }
-                    this.sync_review_docking(cx);
-                    if let Some(tab_id) = this.review_dock_owner() {
-                        this.snapshot.select_tab(tab_id);
-                    }
-                    this.review_tab_active = true;
-                    this.sync_terminal_surface_visibility(cx);
-                    cx.notify();
-                }
-                DiffViewEvent::Changed => {
-                    this.sync_review_docking(cx);
-                    if !this.diff_view.read(cx).review_expanded() {
-                        this.review_tab_active = false;
-                    }
-                    this.sync_terminal_surface_visibility(cx);
-                    this.sync_git_panel_visibility(cx);
-                    cx.notify();
-                }
-                DiffViewEvent::ReturnToTerminal => {
-                    if this.workspace_section == WorkspaceSection::Workspace {
-                        this.pending_focus_session =
-                            this.snapshot.selected_session().map(|session| session.id);
-                        cx.notify();
-                    }
-                }
-                // The workspace review has no remote "Viewed" marks.
-                DiffViewEvent::ToggleViewed { .. } => {}
-                DiffViewEvent::PreferencesChanged { split, wrap } => {
-                    this.settings.diff_split = *split;
-                    this.settings.diff_wrap = *wrap;
-                    this.sync_inbox_review_preferences(cx);
-                    this.persist_settings(cx);
-                }
-                DiffViewEvent::SendReview {
-                    prompt,
-                    delivery_id,
-                } => {
-                    let status = this.send_review_to_agent(prompt, *delivery_id, cx);
-                    if status == TerminalInsertStatus::Pending {
-                        return;
-                    }
-                    let diff_view = this.diff_view.clone();
-                    let delivery_id = *delivery_id;
-                    cx.spawn(async move |_, cx| {
-                        let _ = diff_view.update(cx, |view, cx| {
-                            view.resolve_review_delivery(
-                                delivery_id,
-                                status == TerminalInsertStatus::Accepted,
-                                cx,
-                            );
-                        });
-                    })
-                    .detach();
-                }
-            },
-        );
-        let (persistence_queue, persistence_result_task) =
-            match PersistenceQueue::start(repository.clone(), settings_repository.clone()) {
-                Ok((queue, results)) => {
-                    let task = cx.spawn(async move |this, cx| {
-                        while let Ok(result) = results.recv().await {
-                            if this
-                                .update(cx, |this, cx| this.apply_persistence_result(result, cx))
-                                .is_err()
-                            {
-                                break;
-                            }
-                        }
-                    });
-                    (Some(queue), Some(task))
-                }
-                Err(error) => {
-                    if persistence_error.is_none() {
-                        persistence_error =
-                            Some(format!("Background saving unavailable: {error}").into());
-                    }
-                    (None, None)
-                }
-            };
-        let release_subscription = cx.on_release(|this, _| {
-            let workspace = (this.persist_generation > 0 && this.workspace_load_error.is_none())
-                .then(|| (this.persist_generation, this.snapshot.clone()));
-            let settings = ((this.settings_generation > 0
-                || this.window_size_persist_generation > 0)
-                && this.settings_load_error.is_none())
-            .then(|| (this.settings_generation, this.settings.clone()));
-            if let Some(queue) = &this.persistence_queue {
-                match queue.finish(workspace, settings) {
-                    Ok(()) => {}
-                    Err(FinishError::Save(error)) => eprintln!("{error}"),
-                    Err(FinishError::Unavailable) => this.save_final_direct(),
-                }
-            } else {
-                this.save_final_direct();
-            }
+        let diff_subscription = cx.subscribe(&diff_view, |this, _, event, cx| {
+            this.handle_diff_event(event, cx)
         });
         let mut view = Self {
             snapshot,
             repository,
             settings_repository,
-            settings: settings.clone(),
             launch_directory,
             terminal_port,
             file_port,
@@ -267,9 +144,7 @@ impl WorkspaceView {
             terminal_subscriptions: HashMap::new(),
             pending_review_pastes: HashMap::new(),
             automation_tokens: HashMap::new(),
-            automation_socket,
-            _automation_server: automation_server,
-            _automation_task: automation_task,
+            automation: None,
             agent_presence: HashMap::new(),
             hook_agent_presence: HashMap::new(),
             pane_names: HashMap::new(),
@@ -339,8 +214,8 @@ impl WorkspaceView {
             settings_save_error: settings_load_error.clone(),
             workspace_load_error,
             settings_load_error,
-            persistence_queue,
-            _persistence_result_task: persistence_result_task,
+            persistence_queue: None,
+            _persistence_result_task: None,
             persist_generation: 0,
             _persist_task: None,
             settings_generation: 0,
@@ -354,12 +229,16 @@ impl WorkspaceView {
             pane_focus: Default::default(),
             _activation_subscription: None,
             _window_bounds_subscription: None,
-            _release_subscription: release_subscription,
             window_size_persist_generation: 0,
             _window_size_persist_task: None,
+            settings,
         };
-        if settings.agent_notifications {
-            crate::infrastructure::notifications::request_authorization();
+        view.start_persistence(cx);
+        if !cfg!(test) {
+            view.start_automation(cx);
+            if view.settings.agent_notifications {
+                crate::infrastructure::notifications::request_authorization();
+            }
         }
         // System appearance is refined on first paint via observe_window_appearance.
         view.apply_theme_preference(true, cx);
@@ -374,5 +253,71 @@ impl WorkspaceView {
             view.run_agent_hook_task(initialize_agent_hooks, cx);
         }
         view
+    }
+
+    fn handle_diff_event(&mut self, event: &DiffViewEvent, cx: &mut Context<Self>) {
+        match event {
+            DiffViewEvent::ReviewOpened => {
+                // Opened from the right sidebar beside Repository or
+                // Activity: the review shows in the space.
+                if ToolTab::of(self.workspace_section).is_some() {
+                    self.workspace_section = WorkspaceSection::Workspace;
+                    self.sync_git_panel_visibility(cx);
+                    self.sync_files_watcher(cx);
+                }
+                self.sync_review_docking(cx);
+                if let Some(tab_id) = self.review_dock_owner() {
+                    self.snapshot.select_tab(tab_id);
+                }
+                self.review_tab_active = true;
+                self.sync_terminal_surface_visibility(cx);
+                cx.notify();
+            }
+            DiffViewEvent::Changed => {
+                self.sync_review_docking(cx);
+                if !self.diff_view.read(cx).review_expanded() {
+                    self.review_tab_active = false;
+                }
+                self.sync_terminal_surface_visibility(cx);
+                self.sync_git_panel_visibility(cx);
+                cx.notify();
+            }
+            DiffViewEvent::ReturnToTerminal => {
+                if self.workspace_section == WorkspaceSection::Workspace {
+                    self.pending_focus_session =
+                        self.snapshot.selected_session().map(|session| session.id);
+                    cx.notify();
+                }
+            }
+            // The workspace review has no remote "Viewed" marks.
+            DiffViewEvent::ToggleViewed { .. } => {}
+            DiffViewEvent::PreferencesChanged { split, wrap } => {
+                self.settings.diff_split = *split;
+                self.settings.diff_wrap = *wrap;
+                self.sync_inbox_review_preferences(cx);
+                self.persist_settings(cx);
+            }
+            DiffViewEvent::SendReview {
+                prompt,
+                delivery_id,
+            } => {
+                let status = self.send_review_to_agent(prompt, *delivery_id, cx);
+                if status == TerminalInsertStatus::Pending {
+                    return;
+                }
+                let diff_view = self.diff_view.clone();
+                let delivery_id = *delivery_id;
+                cx.spawn(async move |_, cx| {
+                    let _ = diff_view.update(cx, |view, cx| {
+                        view.resolve_review_delivery(
+                            delivery_id,
+                            status == TerminalInsertStatus::Accepted,
+                            cx,
+                        );
+                    });
+                })
+                .detach();
+            }
+        }
     }
 }

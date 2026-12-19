@@ -128,7 +128,7 @@ fn run() -> Result<()> {
         .context("could not resolve the Vibra data directory")?;
     let settings_repository =
         SettingsRepository::for_current_user().context("could not resolve Vibra settings.json")?;
-    let initial_settings = settings_repository.load().unwrap_or_default();
+    let initial_settings = settings_repository.load();
     let launch_directory = launch_directory();
 
     Application::new()
@@ -278,10 +278,10 @@ fn run() -> Result<()> {
             // Packaged builds carry SUFeedURL; development runs are a no-op.
             infrastructure::sparkle::start();
 
-            let (mut window_width, mut window_height) = (
-                initial_settings.window_width,
-                initial_settings.window_height,
-            );
+            let defaults = Default::default();
+            let settings = initial_settings.as_ref().unwrap_or(&defaults);
+            let (mut window_width, mut window_height) =
+                (settings.window_width, settings.window_height);
             if let Some(display) = cx.primary_display() {
                 let display_bounds = display.bounds();
                 let display_width: f32 = display_bounds.size.width.into();
@@ -290,8 +290,8 @@ fn run() -> Result<()> {
                 window_height = window_height.min((display_height - 40.0).max(MIN_WINDOW_HEIGHT));
             }
             let bounds = Bounds::centered(None, size(px(window_width), px(window_height)), cx);
-            ui::theme::set_translucent(initial_settings.window_transparency);
-            ui::theme::set_interface_style(initial_settings.interface_style);
+            ui::theme::set_translucent(settings.window_transparency);
+            ui::theme::set_interface_style(settings.interface_style);
             cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
@@ -318,6 +318,7 @@ fn run() -> Result<()> {
                             WorkspaceDependencies {
                                 repository,
                                 settings_repository,
+                                initial_settings,
                                 terminal_port: terminal_backend(),
                                 file_port: Arc::new(LocalFileSystemPort),
                                 git_port: Arc::new(GitCliPort::default()),

@@ -10,6 +10,73 @@ use crate::infrastructure::persistence::{
 };
 
 impl WorkspaceView {
+    pub(super) fn start_persistence(&mut self, cx: &mut Context<Self>) {
+        cx.on_release(|this, _| this.finish_persistence()).detach();
+        match super::PersistenceQueue::start(
+            self.repository.clone(),
+            self.settings_repository.clone(),
+        ) {
+            Ok((queue, results)) => {
+                self.persistence_queue = Some(queue);
+                self._persistence_result_task = Some(cx.spawn(async move |this, cx| {
+                    while let Ok(result) = results.recv().await {
+                        if this
+                            .update(cx, |this, cx| this.apply_persistence_result(result, cx))
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                }));
+            }
+            Err(error) => {
+                self.persistence_error.get_or_insert_with(|| {
+                    format!("Background saving unavailable: {error}").into()
+                });
+            }
+        }
+    }
+
+    fn finish_persistence(&self) {
+        let workspace = || {
+            (self.persist_generation > 0 && self.workspace_load_error.is_none())
+                .then(|| self.snapshot.clone())
+        };
+        let settings = || {
+            ((self.settings_generation > 0 || self.window_size_persist_generation > 0)
+                && self.settings_load_error.is_none())
+            .then(|| self.settings.clone())
+        };
+
+        if let Some(queue) = &self.persistence_queue {
+            match queue.finish(
+                workspace().map(|value| (self.persist_generation, value)),
+                settings().map(|value| (self.settings_generation, value)),
+            ) {
+                Ok(()) => return,
+                Err(FinishError::Save(error)) => {
+                    eprintln!("{error}");
+                    return;
+                }
+                Err(FinishError::Unavailable) => {}
+            }
+        }
+        let (workspace, settings) = (workspace(), settings());
+        if (workspace.is_some() || settings.is_some())
+            && let Err(error) = save_final_blocking(
+                self.repository.clone(),
+                self.settings_repository.clone(),
+                workspace,
+                settings,
+            )
+        {
+            match error {
+                FinishError::Save(error) => eprintln!("{error}"),
+                FinishError::Unavailable => eprintln!("Final save unavailable"),
+            }
+        }
+    }
+
     pub(super) fn persist(&mut self, cx: &mut Context<Self>) {
         cx.notify();
         if self.workspace_load_error.is_some() {
@@ -77,29 +144,6 @@ impl WorkspaceView {
         if result.error.is_some() || result.generation == generation {
             *error = result.error.map(Into::into);
             cx.notify();
-        }
-    }
-
-    pub(super) fn save_final_direct(&self) {
-        let workspace = (self.persist_generation > 0 && self.workspace_load_error.is_none())
-            .then(|| self.snapshot.clone());
-        let settings = ((self.settings_generation > 0 || self.window_size_persist_generation > 0)
-            && self.settings_load_error.is_none())
-        .then(|| self.settings.clone());
-        if workspace.is_none() && settings.is_none() {
-            return;
-        }
-        match save_final_blocking(
-            self.repository.clone(),
-            self.settings_repository.clone(),
-            workspace,
-            settings,
-        ) {
-            Ok(()) => {}
-            Err(FinishError::Save(error)) => eprintln!("{error}"),
-            Err(FinishError::Unavailable) => {
-                eprintln!("Final save unavailable")
-            }
         }
     }
 }

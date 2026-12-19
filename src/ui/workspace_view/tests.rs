@@ -290,6 +290,7 @@ fn startup_preserves_unavailable_theme_preference(cx: &mut gpui::TestAppContext)
                     WorkspaceView::new(
                         WorkspaceDependencies {
                             repository,
+                            initial_settings: settings_repository.load(),
                             settings_repository,
                             terminal_port: Arc::new(SilentTerminalPort),
                             file_port: Arc::new(LocalFileSystemPort),
@@ -346,6 +347,7 @@ fn switching_tabs_and_workspaces_hides_offscreen_terminals(cx: &mut gpui::TestAp
                     WorkspaceView::new(
                         WorkspaceDependencies {
                             repository,
+                            initial_settings: settings_repository.load(),
                             settings_repository,
                             terminal_port: Arc::new(SilentTerminalPort),
                             file_port: Arc::new(LocalFileSystemPort),
@@ -576,6 +578,7 @@ fn central_review_preserves_terminals_when_sidebar_closes_and_restores_terminal_
                     WorkspaceView::new(
                         WorkspaceDependencies {
                             repository,
+                            initial_settings: settings_repository.load(),
                             settings_repository,
                             terminal_port: Arc::new(CountingSilentTerminalPort {
                                 spawns: spawns.clone(),
@@ -776,6 +779,7 @@ pub(super) fn open_recording_workspace(
                     WorkspaceView::new(
                         WorkspaceDependencies {
                             repository,
+                            initial_settings: settings_repository.load(),
                             settings_repository,
                             terminal_port: Arc::new(port),
                             file_port: Arc::new(LocalFileSystemPort),

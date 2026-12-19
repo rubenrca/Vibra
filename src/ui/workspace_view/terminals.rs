@@ -181,10 +181,10 @@ impl WorkspaceView {
                     executable.to_string_lossy().into_owned(),
                 );
             }
-            if let Some(socket) = &self.automation_socket {
+            if let Some((server, _)) = &self.automation {
                 environment.insert(
                     "VIBRA_AUTOMATION_SOCKET".into(),
-                    socket.to_string_lossy().into_owned(),
+                    server.path().to_string_lossy().into_owned(),
                 );
             }
             let terminal = cx.new(|cx| {

@@ -116,9 +116,7 @@ pub struct WorkspaceView {
     /// External paste token → destination pane. DiffView owns the comments.
     pending_review_pastes: HashMap<Uuid, Uuid>,
     automation_tokens: HashMap<Uuid, Uuid>,
-    automation_socket: Option<PathBuf>,
-    _automation_server: Option<AutomationServer>,
-    _automation_task: Option<gpui::Task<()>>,
+    automation: Option<(AutomationServer, Task<()>)>,
     agent_presence: HashMap<Uuid, TerminalAgentPresence>,
     hook_agent_presence: HashMap<Uuid, HookAgentPresence>,
     /// Display names assigned by the user or an automation. Agent identity
@@ -214,7 +212,6 @@ pub struct WorkspaceView {
     pane_focus: panes::PaneFocus,
     _activation_subscription: Option<Subscription>,
     _window_bounds_subscription: Option<Subscription>,
-    _release_subscription: Subscription,
     window_size_persist_generation: u64,
     _window_size_persist_task: Option<Task<()>>,
 }
@@ -222,6 +219,7 @@ pub struct WorkspaceView {
 pub struct WorkspaceDependencies {
     pub repository: WorkspaceRepository,
     pub settings_repository: SettingsRepository,
+    pub initial_settings: anyhow::Result<AppSettings>,
     pub terminal_port: Arc<dyn TerminalPort>,
     pub file_port: Arc<dyn FileSystemPort>,
     pub git_port: Arc<dyn GitPort>,
