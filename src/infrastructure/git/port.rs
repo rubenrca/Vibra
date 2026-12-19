@@ -110,8 +110,12 @@ impl GitPort for GitCliPort {
         }
 
         let mut stats = HashMap::<String, (usize, usize)>::new();
-        collect_numstat(&root, &[], &mut stats)?;
-        collect_numstat(&root, &["--cached"], &mut stats)?;
+        if changes.iter().any(|change| change.unstaged) {
+            collect_numstat(&root, &[], &mut stats)?;
+        }
+        if changes.iter().any(|change| change.staged) {
+            collect_numstat(&root, &["--cached"], &mut stats)?;
+        }
         for change in &mut changes {
             if change.untracked && !change.staged {
                 continue;

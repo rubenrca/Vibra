@@ -881,9 +881,19 @@ impl DiffView {
         against: Option<&str>,
         head: Option<&str>,
     ) {
+        // Only retained paths can consume a source. Avoid stat and string
+        // copies for the rest, even when a large worktree changes often.
         let sources: HashMap<String, DiffSource> = snapshot
             .changes
             .iter()
+            .filter(|change| {
+                let path = &change.path;
+                self.documents.contains_key(path)
+                    || self.pending_loads.contains_key(path)
+                    || self.expanded.contains(path)
+                    || self.selected_review_path.as_ref() == Some(path)
+                    || self.folds.contains_key(path)
+            })
             .map(|change| {
                 (
                     change.path.clone(),

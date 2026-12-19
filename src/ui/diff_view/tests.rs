@@ -1008,3 +1008,49 @@ fn aborted_chat_does_not_replace_last_turn(cx: &mut gpui::TestAppContext) {
     view.update(cx, |view, _| assert!(view.turn_baselines.is_empty()));
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui::test]
+fn reconcile_keeps_cached_and_pending_sources_only_while_current(cx: &mut gpui::TestAppContext) {
+    use crate::infrastructure::git::GitCliPort;
+    let root = committed_repository();
+    std::fs::write(root.join("notes.txt"), "changed\n").unwrap();
+    std::fs::write(root.join("new.txt"), "pending\n").unwrap();
+    let port = Arc::new(GitCliPort::default());
+    let mut snapshot = port.snapshot(&root).unwrap().unwrap();
+    let view = cx.new(|cx| DiffView::new(root.clone(), port.clone(), cx));
+    view.update(cx, |view, cx| {
+        view.apply_snapshot(snapshot.clone(), cx);
+        for change in &snapshot.changes {
+            let source = DiffSource::new(&snapshot, change, None, None);
+            if change.untracked {
+                view.pending_loads.insert(
+                    change.path.clone(),
+                    PendingDiffLoad {
+                        request_id: 1,
+                        source,
+                    },
+                );
+            } else {
+                let diff = port.diff(&root, change).unwrap();
+                let document = Arc::new(DiffDocument::prepare(diff));
+                view.documents
+                    .insert(change.path.clone(), CachedDiffDocument { source, document });
+            }
+        }
+        // A collapsed file may still have a valid prepared document.
+        view.apply_snapshot(snapshot.clone(), cx);
+        assert!(view.documents.contains_key("notes.txt"));
+        assert!(view.pending_loads.contains_key("new.txt"));
+
+        // An identical summary does not guarantee identical worktree bytes.
+        std::fs::write(root.join("notes.txt"), "other content\n").unwrap();
+        view.apply_snapshot(snapshot.clone(), cx);
+        assert!(view.documents.is_empty());
+        assert!(view.pending_loads.contains_key("new.txt"));
+
+        snapshot.changes.clear();
+        view.apply_snapshot(snapshot, cx);
+        assert!(view.pending_loads.is_empty());
+    });
+    std::fs::remove_dir_all(root).unwrap();
+}
