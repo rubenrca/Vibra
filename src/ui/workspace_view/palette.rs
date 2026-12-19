@@ -16,16 +16,28 @@ use crate::{OpenIde, QuickOpen, ToggleCommandPalette};
 
 use super::{PaletteAction, PaletteItem, PaletteMode, RightSidebarMode, WorkspaceSection};
 
+#[derive(Default)]
+pub(super) struct PaletteState {
+    pub(super) mode: Option<PaletteMode>,
+    pub(super) query: String,
+    pub(super) selected: usize,
+    pub(super) files: Vec<std::path::PathBuf>,
+    pub(super) loading: bool,
+    pub(super) error: Option<SharedString>,
+    pub(super) request_id: u64,
+    pub(super) task: Option<gpui::Task<()>>,
+}
+
 impl super::WorkspaceView {
     pub(super) fn open_palette(&mut self, mode: PaletteMode, cx: &mut Context<Self>) {
         self.close_palette(cx);
-        self.palette_mode = Some(mode);
+        self.palette.mode = Some(mode);
         self.context_menu = None;
         self.ide_menu_open = false;
         self.rename_prompt = None;
         if mode == PaletteMode::Files && self.has_project_context() {
-            self.palette_loading = true;
-            let request_id = self.palette_request_id;
+            self.palette.loading = true;
+            let request_id = self.palette.request_id;
             let root = self.project_root();
             let port = self.file_port.clone();
             let task = cx.background_spawn(async move {
@@ -36,15 +48,15 @@ impl super::WorkspaceView {
                     .map(|error| format!("Could not search files: {error}"));
                 (files, error)
             });
-            self._palette_task = Some(cx.spawn(async move |this, cx| {
+            self.palette.task = Some(cx.spawn(async move |this, cx| {
                 let (files, error) = task.await;
                 let _ = this.update(cx, |this, cx| {
-                    if request_id != this.palette_request_id {
+                    if request_id != this.palette.request_id {
                         return;
                     }
-                    this.palette_files = files;
-                    this.palette_loading = false;
-                    this.palette_error = error.map(Into::into);
+                    this.palette.files = files;
+                    this.palette.loading = false;
+                    this.palette.error = error.map(Into::into);
                     cx.notify();
                 });
             }));
@@ -55,14 +67,11 @@ impl super::WorkspaceView {
     /// Every dismissal cancels its file search, including Escape and clicks
     /// outside the modal. Late results cannot repopulate a closed palette.
     pub(super) fn close_palette(&mut self, cx: &mut Context<Self>) {
-        let was_open = self.palette_mode.take().is_some();
-        self.palette_request_id = self.palette_request_id.wrapping_add(1);
-        self._palette_task = None;
-        self.palette_query.clear();
-        self.palette_selected = 0;
-        self.palette_files.clear();
-        self.palette_loading = false;
-        self.palette_error = None;
+        let was_open = self.palette.mode.is_some();
+        self.palette = PaletteState {
+            request_id: self.palette.request_id.wrapping_add(1),
+            ..Default::default()
+        };
         if was_open {
             cx.notify();
         }
@@ -74,7 +83,7 @@ impl super::WorkspaceView {
         _: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette_mode.is_some() {
+        if self.palette.mode.is_some() {
             self.close_palette(cx);
         } else {
             self.open_palette(PaletteMode::Commands, cx);
@@ -86,7 +95,7 @@ impl super::WorkspaceView {
     }
 
     pub(super) fn palette_items(&self) -> Vec<PaletteItem> {
-        let Some(mode) = self.palette_mode else {
+        let Some(mode) = self.palette.mode else {
             return Vec::new();
         };
         let mut items: Vec<_> = match mode {
@@ -158,9 +167,10 @@ impl super::WorkspaceView {
             .collect(),
             PaletteMode::Files => {
                 let root = self.project_root();
-                let query = self.palette_query.to_lowercase();
+                let query = self.palette.query.to_lowercase();
                 let tokens: Vec<_> = query.split_whitespace().collect();
-                self.palette_files
+                self.palette
+                    .files
                     .iter()
                     .filter_map(|path| {
                         let label = path
@@ -194,7 +204,7 @@ impl super::WorkspaceView {
             }));
         }
         if mode != PaletteMode::Files {
-            let query = self.palette_query.to_lowercase();
+            let query = self.palette.query.to_lowercase();
             if !query.is_empty() {
                 let tokens: Vec<_> = query.split_whitespace().collect();
                 items.retain(|item| {
@@ -248,18 +258,18 @@ impl super::WorkspaceView {
     }
 
     pub(super) fn palette_modal(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let mode = self.palette_mode?;
+        let mode = self.palette.mode?;
         let items = self.palette_items();
         let empty = items.is_empty();
-        let empty_message = if self.palette_loading {
+        let empty_message = if self.palette.loading {
             "Searching files…".into()
-        } else if let Some(error) = &self.palette_error {
+        } else if let Some(error) = &self.palette.error {
             error.to_string()
         } else {
             "No results".into()
         };
-        let selected = self.palette_selected.min(items.len().saturating_sub(1));
-        let query = self.palette_query.clone();
+        let selected = self.palette.selected.min(items.len().saturating_sub(1));
+        let query = self.palette.query.clone();
         let (placeholder, run_label) = match mode {
             PaletteMode::Commands => ("Search commands…", "Run"),
             PaletteMode::Files => ("Open file…", "Open"),

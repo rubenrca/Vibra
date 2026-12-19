@@ -504,7 +504,7 @@ impl WorkspaceView {
         // away or opened an overlay while the callback was waiting.
         if self.workspace_section != WorkspaceSection::Workspace
             || self.review_covers_terminal(cx)
-            || self.palette_mode.is_some()
+            || self.palette.mode.is_some()
             || self.rename_prompt.is_some()
             || self
                 .snapshot

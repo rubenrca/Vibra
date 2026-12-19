@@ -180,12 +180,7 @@ pub struct WorkspaceView {
     project_files: Arc<Vec<ProjectFileRow>>,
     selected_file_path: Option<PathBuf>,
     file_error: Option<SharedString>,
-    palette_mode: Option<PaletteMode>,
-    palette_query: String,
-    palette_selected: usize,
-    palette_files: Vec<PathBuf>,
-    palette_loading: bool,
-    palette_error: Option<SharedString>,
+    palette: palette::PaletteState,
     settings_page: SettingsPage,
     theme_query: String,
     context_menu: Option<ContextMenuState>,
@@ -220,8 +215,6 @@ pub struct WorkspaceView {
     files_request_id: u64,
     _files_task: Option<Task<()>>,
     files_watch: Option<files::FilesWatch>,
-    palette_request_id: u64,
-    _palette_task: Option<Task<()>>,
     _open_ide_task: Option<Task<()>>,
     home_directory: Option<PathBuf>,
     /// Subscribed once so system light/dark flips re-resolve the palette.
@@ -893,7 +886,7 @@ impl WorkspaceView {
     pub(crate) fn visual_covered(&self, window: &Window, cx: &gpui::App) -> bool {
         self.workspace_section != WorkspaceSection::Workspace
             || self.context_menu.is_some()
-            || self.palette_mode.is_some()
+            || self.palette.mode.is_some()
             || self.rename_prompt.is_some()
             || self.ide_menu_open
             || self.review_covers_terminal(cx)

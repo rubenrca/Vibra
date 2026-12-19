@@ -279,7 +279,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if self.palette_mode.is_some() || self.rename_prompt.is_some() {
+        if self.palette.mode.is_some() || self.rename_prompt.is_some() {
             return;
         }
         let order = self.visible_project_order();

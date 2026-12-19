@@ -2239,14 +2239,14 @@ fn settings_search_routes_keys_to_the_frontmost_overlay(cx: &mut gpui::TestAppCo
                     window,
                     cx,
                 );
-                assert_eq!(view.palette_query, "x");
+                assert_eq!(view.palette.query, "x");
                 assert_eq!(view.theme_query, "vibra");
                 let escape = gpui::KeyDownEvent {
                     keystroke: gpui::Keystroke::parse("escape").unwrap(),
                     is_held: false,
                 };
                 view.on_workspace_key_down(&escape, window, cx);
-                assert!(view.palette_mode.is_none());
+                assert!(view.palette.mode.is_none());
                 assert_eq!(view.workspace_section, WorkspaceSection::Settings);
                 assert_eq!(view.theme_query, "vibra");
                 view.on_workspace_key_down(&escape, window, cx);
@@ -2275,14 +2275,14 @@ fn dismissing_quick_open_cancels_pending_results(cx: &mut gpui::TestAppContext) 
                 window,
                 cx,
             );
-            assert!(view.palette_mode.is_none());
+            assert!(view.palette.mode.is_none());
         })
         .unwrap();
     cx.run_until_parked();
     window
         .update(cx, |view, window, _| {
-            assert!(view.palette_files.is_empty());
-            assert!(!view.palette_loading);
+            assert!(view.palette.files.is_empty());
+            assert!(!view.palette.loading);
             window.remove_window();
         })
         .unwrap();

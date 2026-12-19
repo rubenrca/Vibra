@@ -98,36 +98,36 @@ impl super::WorkspaceView {
             cx.stop_propagation();
             return;
         }
-        if self.palette_mode.is_some() {
+        if self.palette.mode.is_some() {
             match key.as_str() {
                 "escape" | "esc" => {
                     self.close_palette(cx);
                 }
                 "up" => {
-                    self.palette_selected = self.palette_selected.saturating_sub(1);
+                    self.palette.selected = self.palette.selected.saturating_sub(1);
                     cx.notify();
                 }
                 "down" => {
                     let count = self.palette_items().len();
-                    self.palette_selected =
-                        (self.palette_selected + 1).min(count.saturating_sub(1));
+                    self.palette.selected =
+                        (self.palette.selected + 1).min(count.saturating_sub(1));
                     cx.notify();
                 }
                 "enter" | "return" => {
                     let items = self.palette_items();
-                    if let Some(item) = items.get(self.palette_selected) {
+                    if let Some(item) = items.get(self.palette.selected) {
                         self.execute_palette_action(item.action.clone(), window, cx);
                     }
                 }
                 "backspace" => {
-                    self.palette_query.pop();
-                    self.palette_selected = 0;
+                    self.palette.query.pop();
+                    self.palette.selected = 0;
                     cx.notify();
                 }
                 _ if allows_text_input => {
                     if let Some(text) = event.keystroke.key_char.as_ref() {
-                        self.palette_query.push_str(text);
-                        self.palette_selected = 0;
+                        self.palette.query.push_str(text);
+                        self.palette.selected = 0;
                         cx.notify();
                     }
                 }

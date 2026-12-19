@@ -333,7 +333,7 @@ impl WorkspaceView {
     ) -> Option<Uuid> {
         if self.workspace_section != WorkspaceSection::Workspace
             || self.context_menu.is_some()
-            || self.palette_mode.is_some()
+            || self.palette.mode.is_some()
             || self.rename_prompt.is_some()
             || self.ide_menu_open
             || self.review_covers_terminal(cx)
