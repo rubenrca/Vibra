@@ -231,7 +231,6 @@ impl WorkspaceView {
         self.ide_menu_open = false;
         self.sync_terminal_surface_visibility(cx);
         self.sync_panel_visibility(cx);
-        self.sync_files_watcher(cx);
         self.diff_view.read(cx).focus_review(window);
         cx.notify();
     }
@@ -257,7 +256,6 @@ impl WorkspaceView {
         self.sync_terminal_surface_visibility(cx);
         self.sync_diff_root(cx);
         self.sync_panel_visibility(cx);
-        self.refresh_project_files(cx);
     }
 
     /// Opens a tab named `title` in the project and types `command` into its

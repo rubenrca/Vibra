@@ -1251,7 +1251,7 @@ impl super::WorkspaceView {
             self.follow_selected_space();
             self.reconcile_terminal_views(cx);
             self.sync_diff_root(cx);
-            self.refresh_project_files(cx);
+            self.sync_panel_visibility(cx);
             self.persist(cx);
             self.focus_selected_terminal(window, cx);
         }

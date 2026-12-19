@@ -221,8 +221,8 @@ impl DiffView {
     }
 
     /// Quiet refresh from workspace file events (no loading flash).
-    pub fn refresh_from_fs_event(&mut self, cx: &mut Context<Self>) {
-        if let Some((_, file)) = &self.file_preview {
+    pub fn refresh_from_fs_event(&mut self, reload_preview: bool, cx: &mut Context<Self>) {
+        if reload_preview && let Some((_, file)) = &self.file_preview {
             file.update(cx, |file, cx| file.reload(cx));
         }
         if self.panel_visible {

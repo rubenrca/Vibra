@@ -188,11 +188,7 @@ impl WorkspaceView {
             project_drop: None,
             navigation: tabs::Navigation::default(),
             work_inbox: work_inbox::WorkInbox::default(),
-            expanded_directories: HashSet::new(),
-            project_files_root: None,
-            project_files: Arc::new(Vec::new()),
-            selected_file_path: None,
-            file_error: None,
+            explorer: Default::default(),
             palette: Default::default(),
             settings_page: SettingsPage::General,
             theme_query: String::new(),
@@ -227,9 +223,6 @@ impl WorkspaceView {
             persist_generation: 0,
             _persist_task: None,
             settings_generation: 0,
-            files_request_id: 0,
-            _files_task: None,
-            files_watch: None,
             _open_ide_task: None,
             home_directory,
             _appearance_subscription: None,
@@ -252,7 +245,6 @@ impl WorkspaceView {
         view.apply_theme_preference(true, cx);
         view.reconcile_terminal_views(cx);
         view.sync_diff_root(cx);
-        view.refresh_project_files(cx);
         view.sync_panel_visibility(cx);
         view.start_status_poll(cx);
         view.start_agent_clock(cx);
@@ -274,7 +266,6 @@ impl WorkspaceView {
                 if ToolTab::of(self.workspace_section).is_some() {
                     self.workspace_section = WorkspaceSection::Workspace;
                     self.sync_panel_visibility(cx);
-                    self.sync_files_watcher(cx);
                 }
                 self.sync_review_docking(cx);
                 if let Some(tab_id) = self.review_dock_owner() {

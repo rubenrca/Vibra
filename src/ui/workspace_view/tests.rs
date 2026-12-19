@@ -518,8 +518,8 @@ fn switching_tabs_and_workspaces_hides_offscreen_terminals(cx: &mut gpui::TestAp
             assert!(view.snapshot.remove_project(first_project));
             view.show_terminal_tab(window, cx);
             assert!(!view.has_project_context());
-            assert!(view.project_files.is_empty());
-            assert!(view.files_watch.is_none());
+            assert!(view.explorer.rows.is_empty());
+            assert!(view.explorer.watch.is_none());
             view.flush_persist(cx);
             if let Some(queue) = &view.persistence_queue {
                 queue.wait_for_idle();
@@ -909,8 +909,8 @@ fn explorer_creates_entries_inside_the_project(cx: &mut gpui::TestAppContext) {
         .update(cx, |view, window, cx| {
             view.confirm_new_entry(root.clone(), "docs/plan.md", false, cx);
             assert!(root.join("docs/plan.md").is_file());
-            assert_eq!(view.selected_file_path, Some(root.join("docs/plan.md")));
-            assert!(view.expanded_directories.contains(&root.join("docs")));
+            assert_eq!(view.explorer.selected, Some(root.join("docs/plan.md")));
+            assert!(view.explorer.expanded.contains(&root.join("docs")));
             view.confirm_new_entry(root.clone(), "docs/plan.md", false, cx);
             assert!(view.persistence_error.is_some(), "existing files are kept");
             window.remove_window();
@@ -1293,7 +1293,7 @@ fn explorer_opens_unchanged_documents_without_replacing_terminals(cx: &mut gpui:
                 .map(|(id, terminal)| (*id, terminal.entity_id()))
                 .collect();
             view.open_project_file(path.clone(), window, cx);
-            assert_eq!(view.selected_file_path, Some(path.clone()));
+            assert_eq!(view.explorer.selected, Some(path.clone()));
             assert_eq!(view.diff_view.read(cx).preview_path(), Some(path.as_path()));
             assert!(view.review_covers_terminal(cx));
             assert!(
@@ -2152,17 +2152,17 @@ fn explorer_discards_previous_project_rows_before_loading_the_next(cx: &mut gpui
     cx.run_until_parked();
     window
         .update(cx, |view, window, cx| {
-            assert!(!view.project_files.is_empty());
-            view.file_error = Some("old error".into());
+            assert!(!view.explorer.rows.is_empty());
+            view.explorer.error = Some("old error".into());
             let next_root = root.join("second");
             std::fs::create_dir(&next_root).unwrap();
             let next = view.snapshot.add_project(&next_root);
             view.select_project(next, window, cx);
             assert!(
-                view.project_files.is_empty(),
+                view.explorer.rows.is_empty(),
                 "the previous project's rows must disappear synchronously"
             );
-            assert!(view.file_error.is_none());
+            assert!(view.explorer.error.is_none());
             window.remove_window();
         })
         .unwrap();

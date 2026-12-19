@@ -445,7 +445,8 @@ fn dragging_files_targets_the_right_pane_and_does_not_open_or_send(cx: &mut gpui
     cx.run_until_parked();
     let explorer_path = window
         .update(&mut cx, |view, _, _| {
-            view.project_files
+            view.explorer
+                .rows
                 .iter()
                 .find(|r| r.entry.name == name)
                 .unwrap()
@@ -468,7 +469,7 @@ fn dragging_files_targets_the_right_pane_and_does_not_open_or_send(cx: &mut gpui
             assert_eq!(composer.read(cx).text(), format!("Explain @\"{name}\" "));
             assert!(!view.chats[&chat].running());
             assert!(!view.diff_view.read(cx).review_expanded());
-            assert!(view.selected_file_path.is_none());
+            assert!(view.explorer.selected.is_none());
         })
         .unwrap();
     assert_eq!(inputs.lock().unwrap().len(), count);
@@ -498,7 +499,7 @@ fn dragging_files_targets_the_right_pane_and_does_not_open_or_send(cx: &mut gpui
         .update(&mut cx, |view, window, cx| {
             assert_eq!(view.snapshot.selected_session().unwrap().id, terminal);
             view.drop_paths_in_pane(terminal, &[root.join("first\nsecond")], window, cx);
-            assert!(view.file_error.is_some());
+            assert!(view.explorer.error.is_some());
             window.remove_window();
         })
         .unwrap();

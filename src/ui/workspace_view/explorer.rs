@@ -1,6 +1,6 @@
 //! Explorer loading, selection, tree rendering, and file/folder creation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -20,6 +20,18 @@ use super::{
     ProjectFileRow, RenamePrompt, RenamePromptKind, RightSidebarMode, WorkspaceView,
     sidebar_tooltip,
 };
+
+#[derive(Default)]
+pub(super) struct ExplorerState {
+    pub(super) expanded: HashSet<PathBuf>,
+    pub(super) root: Option<PathBuf>,
+    pub(super) rows: Arc<Vec<ProjectFileRow>>,
+    pub(super) selected: Option<PathBuf>,
+    pub(super) error: Option<SharedString>,
+    pub(super) request_id: u64,
+    load: Option<gpui::Task<()>>,
+    pub(super) watch: Option<super::files::FilesWatch>,
+}
 
 /// An Explorer drag carries a reference only. Moving the pointer never
 /// opens a preview or changes the file's location on disk.
@@ -44,7 +56,7 @@ impl WorkspaceView {
             let mut text = String::new();
             for path in paths {
                 let Some(name) = path.to_str().filter(|s| !s.contains(char::is_control)) else {
-                    self.file_error = Some(
+                    self.explorer.error = Some(
                         "This path contains characters a terminal cannot paste safely.".into(),
                     );
                     cx.notify();
@@ -62,32 +74,24 @@ impl WorkspaceView {
 
     /// Refresh the Explorer from the stable project root.
     pub(super) fn refresh_project_files(&mut self, cx: &mut Context<Self>) {
-        self.files_request_id = self.files_request_id.wrapping_add(1);
-        let root = self.has_project_context().then(|| self.project_root());
-        if self.project_files_root != root {
-            self.project_files_root.clone_from(&root);
-            self.project_files = Arc::new(Vec::new());
-            self.selected_file_path = None;
-            self.file_error = None;
-        }
-        let Some(root) = root else {
-            self._files_task = None;
-            self.files_watch = None;
+        self.explorer.request_id = self.explorer.request_id.wrapping_add(1);
+        let Some(root) = self.explorer.root.clone() else {
+            self.explorer.load = None;
             return;
         };
-        self.expanded_directories.insert(root.clone());
+        self.explorer.expanded.insert(root.clone());
         if self
-            .selected_file_path
+            .explorer
+            .selected
             .as_ref()
             .is_some_and(|path| !path.starts_with(&root))
         {
-            self.selected_file_path = None;
+            self.explorer.selected = None;
         }
-        let request_id = self.files_request_id;
-        let expanded = self.expanded_directories.clone();
+        let request_id = self.explorer.request_id;
+        let expanded = self.explorer.expanded.clone();
         let show_hidden = self.settings.show_hidden_files;
         let port = self.file_port.clone();
-        self.sync_files_watcher(cx);
         let task = cx.background_spawn(async move {
             let mut rows = Vec::new();
             let result = collect_project_files(
@@ -101,26 +105,27 @@ impl WorkspaceView {
             );
             (result, rows)
         });
-        self._files_task = Some(cx.spawn(async move |this, cx| {
+        self.explorer.load = Some(cx.spawn(async move |this, cx| {
             let (result, rows) = task.await;
             let _ = this.update(cx, |this, cx| {
-                if request_id != this.files_request_id {
+                if request_id != this.explorer.request_id {
                     return;
                 }
-                this.project_files = Arc::new(rows);
+                this.explorer.rows = Arc::new(rows);
                 match result {
                     Ok(()) => {
-                        this.file_error = None;
+                        this.explorer.error = None;
                         if this
-                            .selected_file_path
+                            .explorer
+                            .selected
                             .as_ref()
                             .is_some_and(|path| !path.exists())
                         {
-                            this.selected_file_path = None;
+                            this.explorer.selected = None;
                         }
                     }
                     Err(error) => {
-                        this.file_error = Some(error.to_string().into());
+                        this.explorer.error = Some(error.to_string().into());
                     }
                 }
                 cx.notify();
@@ -129,16 +134,16 @@ impl WorkspaceView {
     }
 
     pub(super) fn toggle_directory(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if !self.expanded_directories.remove(path) {
-            self.expanded_directories.insert(path.to_path_buf());
+        if !self.explorer.expanded.remove(path) {
+            self.explorer.expanded.insert(path.to_path_buf());
         }
-        self.selected_file_path = Some(path.to_path_buf());
+        self.explorer.selected = Some(path.to_path_buf());
         self.refresh_project_files(cx);
         cx.notify();
     }
 
     pub(super) fn select_file_path(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        self.selected_file_path = Some(path);
+        self.explorer.selected = Some(path);
         cx.notify();
     }
 
@@ -169,9 +174,9 @@ impl WorkspaceView {
     }
 
     pub(super) fn files_sidebar_content(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let rows = Arc::clone(&self.project_files);
-        let selected_path = self.selected_file_path.clone();
-        let file_error = self.file_error.clone();
+        let rows = Arc::clone(&self.explorer.rows);
+        let selected_path = self.explorer.selected.clone();
+        let file_error = self.explorer.error.clone();
         let project_root = self.project_root();
         let (git_root, git_statuses) = self.diff_view.read(cx).status_index();
         let status_root = git_root.unwrap_or_else(|| project_root.clone());
@@ -410,14 +415,16 @@ impl WorkspaceView {
     fn new_entry_directory(&self) -> PathBuf {
         let root = self.project_root();
         let selected = self
-            .selected_file_path
+            .explorer
+            .selected
             .as_ref()
             .filter(|path| path.starts_with(&root));
         let Some(selected) = selected else {
             return root;
         };
         let is_directory = self
-            .project_files
+            .explorer
+            .rows
             .iter()
             .find(|row| &row.entry.path == selected)
             .is_some_and(|row| row.entry.kind == FileEntryKind::Directory);
@@ -464,16 +471,16 @@ impl WorkspaceView {
                 self.persistence_error = None;
                 let mut parent = path.parent();
                 while let Some(directory) = parent {
-                    self.expanded_directories.insert(directory.to_path_buf());
+                    self.explorer.expanded.insert(directory.to_path_buf());
                     if directory == self.project_root() {
                         break;
                     }
                     parent = directory.parent();
                 }
                 if folder {
-                    self.expanded_directories.insert(path.clone());
+                    self.explorer.expanded.insert(path.clone());
                 }
-                self.selected_file_path = Some(path);
+                self.explorer.selected = Some(path);
                 self.refresh_project_files(cx);
             }
             Err(error) => self.persistence_error = Some(error.to_string().into()),
@@ -483,7 +490,7 @@ impl WorkspaceView {
 
     fn collapse_file_tree(&mut self, cx: &mut Context<Self>) {
         let root = self.project_root();
-        self.expanded_directories.retain(|path| *path == root);
+        self.explorer.expanded.retain(|path| *path == root);
         self.refresh_project_files(cx);
     }
 

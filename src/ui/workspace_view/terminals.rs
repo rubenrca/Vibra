@@ -248,7 +248,7 @@ impl WorkspaceView {
         self.follow_selected_space();
         self.sync_terminal_surface_visibility(cx);
         self.sync_diff_root(cx);
-        self.refresh_project_files(cx);
+        self.sync_panel_visibility(cx);
         self.persist(cx);
     }
 
@@ -294,11 +294,11 @@ impl WorkspaceView {
                     self.sync_diff_root(cx);
                     let new_root = self.project_root();
                     if previous_files_root.as_ref() != Some(&new_root) {
-                        self.expanded_directories.retain(|entry| {
+                        self.explorer.expanded.retain(|entry| {
                             entry.starts_with(&new_root) || new_root.starts_with(entry)
                         });
-                        self.expanded_directories.insert(new_root);
-                        self.refresh_project_files(cx);
+                        self.explorer.expanded.insert(new_root);
+                        self.sync_panel_visibility(cx);
                     }
                 }
                 if changed || moved {

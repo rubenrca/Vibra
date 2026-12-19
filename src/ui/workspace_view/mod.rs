@@ -132,7 +132,6 @@ pub struct WorkspaceView {
     /// When each agent entered its current state, for the sidebar's Agents list.
     agent_state_since: HashMap<Uuid, Instant>,
     _agent_clock_task: Option<Task<()>>,
-    /// Redraws moving ripples while a space's agents work.
     /// Only one of Activity or live conversations can be in front.
     redraw_clock: Option<(Duration, Task<()>)>,
     arcade: empty_space::ArcadeState,
@@ -165,11 +164,7 @@ pub struct WorkspaceView {
     project_drop: Option<Option<Uuid>>,
     navigation: tabs::Navigation,
     work_inbox: work_inbox::WorkInbox,
-    expanded_directories: HashSet<PathBuf>,
-    project_files_root: Option<PathBuf>,
-    project_files: Arc<Vec<ProjectFileRow>>,
-    selected_file_path: Option<PathBuf>,
-    file_error: Option<SharedString>,
+    explorer: explorer::ExplorerState,
     palette: palette::PaletteState,
     settings_page: SettingsPage,
     theme_query: String,
@@ -202,9 +197,6 @@ pub struct WorkspaceView {
     persist_generation: u64,
     _persist_task: Option<Task<()>>,
     settings_generation: u64,
-    files_request_id: u64,
-    _files_task: Option<Task<()>>,
-    files_watch: Option<files::FilesWatch>,
     _open_ide_task: Option<Task<()>>,
     home_directory: Option<PathBuf>,
     /// Subscribed once so system light/dark flips re-resolve the palette.
@@ -239,14 +231,14 @@ impl WorkspaceView {
 
     fn sync_panel_visibility(&mut self, cx: &mut Context<Self>) {
         let sidebar = self.right_sidebar_allowed()
-            && (self.settings.right_sidebar_visible || self.right_sidebar_progress > 0.001);
+            && (self.settings.right_sidebar_visible || self.right_sidebar_progress > 0.001)
+            && self.has_project_context();
+        self.sync_files_panel(sidebar, cx);
         let visible = self.has_project_context() && (self.review_visible(cx) || sidebar);
         self.diff_view
             .update(cx, |diff_view, cx| diff_view.set_panel_visible(visible, cx));
         self.sync_inbox_poll(
-            self.has_project_context()
-                && sidebar
-                && self.right_sidebar_mode == RightSidebarMode::Diff,
+            sidebar && self.right_sidebar_mode == RightSidebarMode::Diff,
             cx,
         );
         self.sync_activity_poll(cx);
@@ -315,7 +307,6 @@ impl WorkspaceView {
     fn set_right_sidebar_visible(&mut self, visible: bool, persist: bool, cx: &mut Context<Self>) {
         if self.settings.right_sidebar_visible == visible {
             self.sync_panel_visibility(cx);
-            self.sync_files_watcher(cx);
             cx.notify();
             return;
         }
@@ -325,7 +316,6 @@ impl WorkspaceView {
             self.persist_settings(cx);
         }
         self.start_sidebar_animation(cx);
-        self.sync_files_watcher(cx);
     }
 
     /// Interpolates left/right sidebar progress toward their targets (~160ms ease-out).

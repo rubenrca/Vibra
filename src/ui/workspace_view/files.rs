@@ -245,15 +245,11 @@ const FILES_WATCH_DEBOUNCE: Duration = Duration::from_millis(200);
 
 pub(super) struct FilesWatch {
     pub root: PathBuf,
-    stop: mpsc::Sender<()>,
-    _thread: thread::JoinHandle<()>,
+    // None means no change. The flag records whether the preview also changed.
+    deferred: Option<bool>,
+    // Dropping this sender releases the thread even when no files change.
+    _stop: mpsc::Sender<()>,
     _task: Task<()>,
-}
-
-impl Drop for FilesWatch {
-    fn drop(&mut self) {
-        let _ = self.stop.send(());
-    }
 }
 
 /// `home` marks a watch on the home folder (where new spaces start),
@@ -281,99 +277,124 @@ fn event_should_refresh(root: &Path, home: bool, event: &notify::Event) -> bool 
     })
 }
 
+// Missing paths, event loss or a full queue require a conservative reload.
+type FileChange = Option<Vec<PathBuf>>;
+
+fn changed_paths(event: notify::Event) -> FileChange {
+    // Some backends only report one side of a rename.
+    let rename = matches!(
+        event.kind,
+        EventKind::Modify(notify::event::ModifyKind::Name(_))
+    );
+    (!rename || event.paths.len() >= 2).then_some(event.paths)
+}
+
+fn affects_preview(event: &FileChange, path: &Path) -> bool {
+    event
+        .as_ref()
+        .is_none_or(|paths| paths.iter().any(|changed| path.starts_with(changed)))
+}
+
 fn run_files_watcher(
     root: PathBuf,
     home: bool,
-    events: async_channel::Sender<()>,
+    events: async_channel::Sender<FileChange>,
     stop: mpsc::Receiver<()>,
 ) {
-    let (tx, rx) = mpsc::channel();
-    let mut watcher = match notify::recommended_watcher(tx) {
-        Ok(watcher) => watcher,
-        Err(_) => return,
-    };
-    if watcher.watch(&root, RecursiveMode::Recursive).is_err() {
-        return;
-    }
-    loop {
-        // Check on every event, not only after a quiet 250 ms window. A busy
-        // build can otherwise keep an obsolete watcher alive after root change.
-        if !matches!(stop.try_recv(), Err(mpsc::TryRecvError::Empty)) {
-            break;
-        }
-        match rx.recv_timeout(Duration::from_millis(250)) {
-            Ok(Ok(event)) => {
-                if event_should_refresh(&root, home, &event) {
-                    let _ = events.try_send(());
-                }
+    let watched = root.clone();
+    let mut watcher =
+        match notify::recommended_watcher(move |result: notify::Result<notify::Event>| {
+            let change = match result {
+                Err(_) => None,
+                Ok(event) if event.need_rescan() || event.paths.is_empty() => None,
+                Ok(event) if event_should_refresh(&watched, home, &event) => changed_paths(event),
+                Ok(_) => return,
+            };
+            if let Err(async_channel::TrySendError::Full(_)) = events.try_send(change) {
+                let _ = events.force_send(None);
             }
-            Ok(Err(_)) => break,
-            Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => break,
-        }
+        }) {
+            Ok(watcher) => watcher,
+            Err(_) => return,
+        };
+    if watcher.watch(&root, RecursiveMode::Recursive).is_ok() {
+        let _ = stop.recv();
     }
 }
 
 impl super::WorkspaceView {
-    fn files_sidebar_active(&self) -> bool {
-        self.right_sidebar_allowed()
-            && self.settings.right_sidebar_visible
-            && self.right_sidebar_mode == RightSidebarMode::Files
+    pub(super) fn sync_files_panel(&mut self, sidebar: bool, cx: &mut Context<Self>) {
+        let root = sidebar.then(|| self.project_root());
+        if self.explorer.watch.as_ref().map(|watch| &watch.root) != root.as_ref() {
+            self.explorer.watch = None;
+            if let Some(root) = &root
+                && root.is_dir()
+            {
+                self.start_files_watcher(root.clone(), cx);
+            }
+        }
+        // Changes needs the watcher too, but only Files needs a directory walk.
+        let files_root = root.filter(|_| self.right_sidebar_mode == RightSidebarMode::Files);
+        if self.explorer.root != files_root {
+            self.explorer.root = files_root;
+            self.explorer.rows = Default::default();
+            self.explorer.error = None;
+            self.refresh_project_files(cx);
+        }
+        if self.window_is_active
+            && let Some(reload) = self
+                .explorer
+                .watch
+                .as_mut()
+                .and_then(|watch| watch.deferred.take())
+        {
+            self.files_changed(reload, cx);
+        }
     }
 
-    pub(super) fn sync_files_watcher(&mut self, cx: &mut Context<Self>) {
-        if !self.right_sidebar_allowed()
-            || !self.settings.right_sidebar_visible
-            || !self.has_project_context()
-        {
-            self.files_watch = None;
+    fn files_changed(&mut self, reload: bool, cx: &mut Context<Self>) {
+        if !self.window_is_active {
+            if let Some(watch) = &mut self.explorer.watch {
+                *watch.deferred.get_or_insert(false) |= reload;
+            }
             return;
         }
-        let root = self.project_root();
-        if !root.exists() {
-            self.files_watch = None;
-            return;
+        if self.explorer.root.is_some() {
+            self.refresh_project_files(cx);
         }
-        if self
-            .files_watch
-            .as_ref()
-            .is_some_and(|watch| watch.root == root)
-        {
-            return;
-        }
-        self.start_files_watcher(root, cx);
+        self.diff_view.update(cx, |diff_view, cx| {
+            diff_view.refresh_from_fs_event(reload, cx)
+        });
     }
 
     fn start_files_watcher(&mut self, root: PathBuf, cx: &mut Context<Self>) {
         let (stop_tx, stop_rx) = mpsc::channel();
-        let (event_tx, event_rx) = async_channel::bounded::<()>(8);
+        let (event_tx, event_rx) = async_channel::bounded(8);
         let watch_root = root.clone();
         let home = self.home_directory.as_deref() == Some(root.as_path());
-        let thread = match thread::Builder::new()
+        if thread::Builder::new()
             .name("vibra-files-watch".into())
             .spawn(move || run_files_watcher(watch_root, home, event_tx, stop_rx))
+            .is_err()
         {
-            Ok(thread) => thread,
-            Err(_) => {
-                self.files_watch = None;
-                return;
-            }
-        };
+            self.explorer.watch = None;
+            return;
+        }
+        let owner = root.clone();
         let task = cx.spawn(async move |this, cx| {
-            while let Ok(()) = event_rx.recv().await {
+            while let Ok(first) = event_rx.recv().await {
                 Timer::after(FILES_WATCH_DEBOUNCE).await;
-                while event_rx.try_recv().is_ok() {}
                 if this
                     .update(cx, |this, cx| {
-                        if !this.settings.right_sidebar_visible {
+                        if this.project_root() != owner || !this.settings.right_sidebar_visible {
                             return;
                         }
-                        if this.files_sidebar_active() {
-                            this.refresh_project_files(cx);
+                        let preview = this.diff_view.read(cx).preview_path();
+                        let mut reload = preview.is_some_and(|path| affects_preview(&first, path));
+                        while let Ok(change) = event_rx.try_recv() {
+                            reload |= preview.is_some_and(|path| affects_preview(&change, path));
                         }
-                        this.diff_view.update(cx, |diff_view, cx| {
-                            diff_view.refresh_from_fs_event(cx);
-                        });
+                        this.files_changed(reload, cx);
                     })
                     .is_err()
                 {
@@ -381,10 +402,10 @@ impl super::WorkspaceView {
                 }
             }
         });
-        self.files_watch = Some(FilesWatch {
+        self.explorer.watch = Some(FilesWatch {
             root,
-            stop: stop_tx,
-            _thread: thread,
+            deferred: None,
+            _stop: stop_tx,
             _task: task,
         });
     }
@@ -413,6 +434,65 @@ mod tests {
         );
         assert_eq!(directories.get("docs"), Some(&GitFileStatus::Added));
         assert_eq!(directories.get("srcfile"), None);
+    }
+
+    #[test]
+    fn file_events_reload_only_the_affected_preview_or_a_lost_batch() {
+        let preview = Path::new("/repo/sub/file.rs");
+        let change = |path: &str| Some(vec![PathBuf::from(path)]);
+        assert!(affects_preview(&change("/repo/sub/file.rs"), preview));
+        assert!(affects_preview(&change("/repo/sub"), preview));
+        assert!(affects_preview(&None, preview));
+        let rename = notify::Event::new(EventKind::Modify(notify::event::ModifyKind::Name(
+            notify::event::RenameMode::Any,
+        )))
+        .add_path("/repo/renamed".into());
+        assert!(affects_preview(&changed_paths(rename), preview));
+        assert!(!affects_preview(&change("/repo/sub/file.rs.bak"), preview));
+        assert!(!affects_preview(&change("/repo/another.rs"), preview));
+    }
+
+    #[gpui::test]
+    fn unchanged_roots_reuse_the_tree_and_background_events_refresh_once(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let (root, _, _, window) = super::super::tests::open_recording_workspace(cx, "files-panel");
+        cx.run_until_parked();
+        window
+            .update(cx, |view, _, cx| {
+                let first = view.explorer.request_id;
+                view.sync_files_panel(true, cx);
+                assert_eq!(view.explorer.request_id, first);
+                view.window_is_active = false;
+                for preview in [true, false, false] {
+                    view.files_changed(preview, cx);
+                }
+                assert_eq!(view.explorer.request_id, first);
+                assert_eq!(view.explorer.watch.as_ref().unwrap().deferred, Some(true));
+                view.window_is_active = true;
+                view.sync_files_panel(true, cx);
+                view.sync_files_panel(true, cx);
+                assert_eq!(view.explorer.request_id, first + 1);
+                view.sync_files_panel(false, cx);
+                assert!(view.explorer.watch.is_none());
+                assert!(view.explorer.rows.is_empty());
+                std::fs::write(root.join("new.rs"), "").unwrap();
+                view.sync_files_panel(true, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+        window
+            .update(cx, |view, window, _| {
+                assert!(
+                    view.explorer
+                        .rows
+                        .iter()
+                        .any(|row| row.entry.name == "new.rs")
+                );
+                window.remove_window();
+            })
+            .unwrap();
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

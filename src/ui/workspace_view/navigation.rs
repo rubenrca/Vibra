@@ -210,7 +210,6 @@ impl WorkspaceView {
         self.pending_focus_session = None;
         self.sync_terminal_surface_visibility(cx);
         self.sync_panel_visibility(cx);
-        self.sync_files_watcher(cx);
         self.focus_selected_terminal(window, cx);
         cx.notify();
     }
@@ -227,17 +226,14 @@ impl WorkspaceView {
         mode: RightSidebarMode,
         cx: &mut Context<Self>,
     ) {
+        let refresh = self.explorer.root.is_some() && mode == RightSidebarMode::Files;
         self.right_sidebar_mode = mode;
         self.set_right_sidebar_visible(true, true, cx);
         self.sync_terminal_surface_visibility(cx);
-        self.sync_panel_visibility(cx);
-        self.sync_files_watcher(cx);
-        match mode {
-            RightSidebarMode::Files => self.refresh_project_files(cx),
-            RightSidebarMode::Diff => {
-                self.sync_diff_root(cx);
-                self.diff_view.update(cx, |diff, cx| diff.refresh_now(cx));
-            }
+        if refresh {
+            self.refresh_project_files(cx);
+        } else if mode == RightSidebarMode::Diff {
+            self.sync_diff_root(cx);
         }
         cx.notify();
     }
