@@ -3,19 +3,21 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.58</title>
-            <pubDate>Fri, 18 Dec 2026 10:17:16 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.58</link>
-            <sparkle:version>396</sparkle:version>
-            <sparkle:shortVersionString>0.3.58</sparkle:shortVersionString>
+            <title>0.3.59</title>
+            <pubDate>Sun, 20 Dec 2026 10:39:48 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.59</link>
+            <sparkle:version>429</sparkle:version>
+            <sparkle:shortVersionString>0.3.59</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Spot the program running in each terminal by its icon. New terminals keep the classic prompt icon until you run a program.</li>
-  <li>Tell Agents and Spaces apart with refreshed icons and tiles.</li>
-  <li>Enjoy a new background in empty Spaces and updated visuals in Snake.</li>
+  <li>When you restore a workspace, hidden terminals wait until you open their tabs to start their shells. Sessions that are already running continue in the background.</li>
+  <li>Scroll through long chats without losing your place as older messages drop out of history. You can also cancel a turn while Vibra is still checking Git.</li>
+  <li>Keep draft review comments when filtering pull requests or switching commits. If you toggle Viewed several times, Vibra keeps your last choice.</li>
+  <li>See consistent Git status in Files, Changes, and the status bar. Diffs now refresh when you stage or unstage changes, even if the file on disk stays the same.</li>
+  <li>Reduce background activity by checking GitHub only when Repository or Changes is visible and pausing Activity updates when you switch away.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.58/Vibra-0.3.58.dmg" length="18113205" type="application/octet-stream" sparkle:edSignature="iTL21EhPeOSznJ2tbrA82aqPg0MmUJ8v6pjSI6YdWuc3ZUrci9q8+Hee2jzYgWdg884eBe/s6R3IqW/PeWtlCg=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.59/Vibra-0.3.59.dmg" length="18136310" type="application/octet-stream" sparkle:edSignature="WHuTlpxqBYAfZquGRIFExJExXQ/Vt3I6v0pW1FiJ0uxyYQfTS8PvC8ygiRjPS9jsV4QNTW2DozOQ06FWV4qZDA=="/>
         </item>
     </channel>
 </rss>
