@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.59 — 2026-12-20
+
+- When you restore a workspace, hidden terminals wait until you open their tabs to start their shells. Sessions that are already running continue in the background.
+- Scroll through long chats without losing your place as older messages drop out of history. You can also cancel a turn while Vibra is still checking Git.
+- Keep draft review comments when filtering pull requests or switching commits. If you toggle Viewed several times, Vibra keeps your last choice.
+- See consistent Git status in Files, Changes, and the status bar. Diffs now refresh when you stage or unstage changes, even if the file on disk stays the same.
+- Reduce background activity by checking GitHub only when Repository or Changes is visible and pausing Activity updates when you switch away.
+
 ## 0.3.58 — 2026-12-18
 
 - Spot the program running in each terminal by its icon. New terminals keep the classic prompt icon until you run a program.
