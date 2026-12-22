@@ -496,6 +496,10 @@ impl TerminalWorkspaceSnapshot {
 }
 
 impl SessionSnapshot {
+    pub fn is_terminal(&self) -> bool {
+        self.chat.is_none() && self.artifact_owner.is_none()
+    }
+
     pub fn new(working_directory: String) -> Self {
         Self {
             id: Uuid::new_v4(),
@@ -503,6 +507,7 @@ impl SessionSnapshot {
             agent_task_title: None,
             working_directory,
             chat: None,
+            artifact_owner: None,
         }
     }
 }

@@ -651,29 +651,45 @@ impl TurnRow<'_> {
                 Part::Text(markdown) => body.child(markdown_chat(&key, markdown)),
                 Part::Visual(visual) if live.is_none() && turn.error.is_none() => {
                     let workspace = cx.weak_entity();
-                    body.child(Visualization::chat(
-                        format!("visual-{key}"),
-                        visual,
-                        thread,
-                        pane.visualization_memory.clone(),
-                        pane.scroll.clone(),
-                        move |text, window, cx| {
-                            workspace
-                                .update(cx, |view, cx| {
-                                    if !view
-                                        .snapshot
-                                        .chat(id)
-                                        .is_some_and(|chat| chat.agent == ChatAgent::Codex)
-                                        || !view.append_chat_draft(id, text, cx)
-                                    {
-                                        return false;
-                                    }
-                                    view.focus_terminal(id, window, cx);
-                                    true
-                                })
-                                .unwrap_or(false)
-                        },
-                    ))
+                    let target = visual.clone();
+                    let open = move |_: &mut Window, cx: &mut gpui::App| {
+                        let _ = workspace.update(cx, |view, cx| {
+                            view.show_chat_artifact(id, target.clone(), thread, true, cx);
+                        });
+                    };
+                    if visualize::uses_canvas(&turn.prompt, pane.artifacts.open()) {
+                        body.child(
+                            soft_button(format!("open-artifact-{key}"))
+                                .debug_selector(move || format!("open-artifact-{key}"))
+                                .border_1()
+                                .border_color(colors().border_subtle)
+                                .child(
+                                    svg()
+                                        .path("chrome-icons/artifact.svg")
+                                        .size(px(14.))
+                                        .text_color(colors().accent),
+                                )
+                                .child(div().min_w(px(0.)).truncate().child(
+                                    if visual.title == "Visualization" {
+                                        "Open artifact".to_owned()
+                                    } else {
+                                        visual.title
+                                    },
+                                ))
+                                .child(svg().path("chrome-icons/chevron-right.svg").size(px(12.)))
+                                .on_click(move |_, window, cx| open(window, cx)),
+                        )
+                    } else {
+                        body.child(Visualization::chat(
+                            format!("visual-{key}"),
+                            visual,
+                            thread,
+                            pane.visualization_memory.clone(),
+                            pane.scroll.clone(),
+                            WorkspaceView::chat_insert(id, cx),
+                            open,
+                        ))
+                    }
                 }
                 _ => body.child(div().text_size(px(12.)).text_color(colors().muted).child(
                     if live.is_some() {

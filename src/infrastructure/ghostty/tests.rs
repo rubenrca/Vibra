@@ -936,7 +936,7 @@ fn shutdown_reaps_child() {
 
 #[test]
 fn real_pty_preserves_a_codex_viewer_hyperlink_and_picture_in_one_frame() {
-    use crate::infrastructure::chat::visualize::{TerminalTarget, home};
+    use crate::infrastructure::chat::visualize::{ArtifactTarget, home};
     let id = "019b5750-7c72-7777-8050-07645fda4e5b";
     let uri = format!(
         "file://{}/visualization-viewers/{id}/{id}/.codex-viewers/demo.html",
@@ -959,9 +959,13 @@ fn real_pty_preserves_a_codex_viewer_hyperlink_and_picture_in_one_frame() {
     let frame = t.snapshot();
     let link = t.hyperlink_at(TerminalPoint::default()).unwrap();
     assert_eq!(link, uri);
-    let target = TerminalTarget::link(&link).expect("Codex link survived VT decoding");
+    let target = ArtifactTarget::link(&link).expect("Codex link survived VT decoding");
     assert_eq!(target.thread.unwrap().to_string(), id);
-    assert_eq!(target.visual.title, "demo");
+    assert_eq!(target.visual.title, "Demo");
+    assert_eq!(
+        target.visual.source,
+        crate::domain::chat::visualize::Source::File("demo.html".into())
+    );
     assert_eq!(frame.images.len(), 1);
     assert_eq!(frame.images[0].bitmap.pixels, [0, 0, 255, 255]);
     t.shutdown();

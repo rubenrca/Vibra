@@ -4,6 +4,7 @@
 
 mod actions;
 mod activity;
+mod artifacts;
 mod automation;
 mod bootstrap;
 mod chat;
@@ -107,6 +108,8 @@ pub struct WorkspaceView {
     _diff_subscription: Subscription,
     pending_focus_session: Option<Uuid>,
     chats: HashMap<Uuid, chat::ChatPane>,
+    artifact_panes: HashMap<Uuid, artifacts::ArtifactPane>,
+    pending_artifact_tabs: HashSet<Uuid>,
     chat_catalog: chat::ChatCatalog,
     terminals: HashMap<Uuid, Entity<TerminalView>>,
     terminal_subscriptions: HashMap<Uuid, Subscription>,
@@ -762,6 +765,7 @@ impl Render for WorkspaceView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.viewport_width = window.viewport_size().width.into();
         self.ensure_activation_subscription(window, cx);
+        self.mount_pending_artifacts(window, cx);
         self.settle_space_front(window, cx);
         self.sync_terminal_surface_visibility(cx);
         self.sync_redraw_clock(cx);
@@ -784,6 +788,7 @@ impl Render for WorkspaceView {
             .bind_workspace_actions(div().id("vibra-root").track_focus(&self.focus_handle), cx)
             .capture_key_down(cx.listener(Self::on_workspace_key_down))
             .capture_any_mouse_up(cx.listener(Self::forget_unstarted_reorder))
+            .on_mouse_up_out(MouseButton::Left, cx.listener(Self::drop_outside_workspace))
             .on_mouse_up(MouseButton::Left, cx.listener(Self::finish_pane_resize))
             .size_full()
             .relative()
@@ -927,3 +932,5 @@ impl WorkspaceView {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+pub(in crate::ui) use tests::artifact_workspace;

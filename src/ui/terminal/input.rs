@@ -310,7 +310,6 @@ impl TerminalView {
     }
 
     pub(crate) fn start_search(&mut self, cx: &mut Context<Self>) {
-        self.viewer.close();
         self.previews.close_expanded(cx);
         self.search_active = true;
         self.marked_text.clear();
@@ -429,7 +428,6 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !self.search_active {
-            self.viewer.close();
             self.previews.close_expanded(cx);
             self.search_active = true;
         }
@@ -444,7 +442,6 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         if !self.search_active {
-            self.viewer.close();
             self.previews.close_expanded(cx);
             self.search_active = true;
         }
@@ -535,7 +532,6 @@ impl TerminalView {
             }
             match key.as_str() {
                 "escape" | "esc" => {
-                    self.viewer.close();
                     self.previews.close_expanded(cx);
                 }
                 "left" | "right" => self.previews.step(key == "right"),
@@ -637,8 +633,10 @@ impl TerminalView {
                 && self.has_active_cli_agent())
             .then(|| cx.read_image_from_clipboard(crate::infrastructure::images::MAX_FILE_BYTES))
             .flatten();
+            let submit =
+                matches!(key.as_str(), "enter" | "return") && !modifiers.shift && !modifiers.alt;
             let end_input = matches!(key.as_str(), "escape" | "esc")
-                || matches!(key.as_str(), "enter" | "return") && !modifiers.shift && !modifiers.alt
+                || submit
                 || modifiers.control && matches!(key.as_str(), "c" | "u" | "d");
             if event_type == TerminalKeyEventType::Press {
                 self.pressed_key_foregrounds.insert(
@@ -649,6 +647,9 @@ impl TerminalView {
                 );
             }
             if self.send_key(keystroke, event_type, cx) {
+                if submit && self.codex_foreground() {
+                    self.viewer.submitted();
+                }
                 if let Some(item) = preview {
                     self.preview_clipboard(item, cx);
                 } else if end_input && !self.previews.is_empty() {

@@ -68,6 +68,9 @@ fn context(reply: &str, expected: &str) -> String {
     );
     assert!(hint.contains("TERM_PROGRAM=Vibra"));
     assert!(hint.contains("Codex Visualize"));
+    assert!(hint.contains("@Artifact"));
+    assert!(hint.contains("artifact-<slug>.html"));
+    assert!(hint.contains("::codex-inline-vis"));
     assert!(hint.contains("unless the user explicitly asks for Rex"));
     assert!(hint.contains(&format!("/.vibra/agent-work/{THREAD}/work")));
     assert!(!hint.contains("PRIVATE"));

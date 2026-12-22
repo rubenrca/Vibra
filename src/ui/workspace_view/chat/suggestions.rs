@@ -34,7 +34,7 @@ enum Command {
 #[derive(Clone, Debug)]
 enum Action {
     Path(FileEntryKind),
-    Visualize,
+    VisualTool,
     Skill,
     Command(Command),
 }
@@ -118,7 +118,7 @@ impl Entry {
                 .unwrap_or(&self.label)
                 .to_owned(),
             Action::Skill => format!("${}", self.label),
-            Action::Visualize => "@Visualize".into(),
+            Action::VisualTool => format!("@{}", self.label),
             Action::Command(_) => format!("/{}", self.label),
         }
     }
@@ -126,13 +126,13 @@ impl Entry {
     fn insertion(&self) -> String {
         match self.action {
             Action::Path(_) => format!("@{:?}", self.label),
-            Action::Skill | Action::Visualize => self.title(),
+            Action::Skill | Action::VisualTool => self.title(),
             Action::Command(_) => String::new(),
         }
     }
 
     fn score(&self, query: &str) -> Option<(usize, usize)> {
-        if matches!(self.action, Action::Visualize) {
+        if matches!(self.action, Action::VisualTool) {
             return self.search.starts_with(query).then_some((0, 0));
         }
         let base = self.search.rsplit('/').next().unwrap_or(&self.search);
@@ -275,9 +275,14 @@ impl WorkspaceView {
             let agent = chat.agent;
             if kind == TriggerKind::Path && agent == crate::domain::chat::ChatAgent::Codex {
                 menu.source.push(Entry::new(
+                    "Artifact",
+                    "Interactive canvas in a new tab",
+                    Action::VisualTool,
+                ));
+                menu.source.push(Entry::new(
                     "Visualize",
                     "Interactive visual in this chat",
-                    Action::Visualize,
+                    Action::VisualTool,
                 ));
                 menu.filter();
             }
@@ -376,7 +381,7 @@ impl WorkspaceView {
             "tab" | "enter" | "return" => {
                 if menu.loading.is_none()
                     || menu.rows.get(menu.index).is_some_and(|i| {
-                        matches!(menu.source[*i].action, Action::Visualize)
+                        matches!(menu.source[*i].action, Action::VisualTool)
                             && !menu.trigger.query.is_empty()
                     })
                 {
@@ -435,7 +440,7 @@ impl WorkspaceView {
                 if menu
                     .rows
                     .iter()
-                    .any(|i| matches!(menu.source[*i].action, Action::Visualize)) =>
+                    .any(|i| matches!(menu.source[*i].action, Action::VisualTool)) =>
             {
                 "Tools, files and folders"
             }
@@ -466,7 +471,7 @@ impl WorkspaceView {
                     Action::Path(kind) => {
                         file_tree_icon(kind, false, &title, file_tree_icon_color(kind, &title))
                     }
-                    Action::Visualize | Action::Skill | Action::Command(_) => {
+                    Action::VisualTool | Action::Skill | Action::Command(_) => {
                         let path = match entry.action {
                             Action::Command(Command::Side) => "chrome-icons/split-view.svg",
                             Action::Command(Command::Clear) => "chrome-icons/refresh.svg",

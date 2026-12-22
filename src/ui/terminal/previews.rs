@@ -90,7 +90,7 @@ impl Previews {
 
 impl TerminalView {
     pub(super) fn previewing(&self) -> bool {
-        self.viewer.open() || self.previews.expanded.is_some() || self.previews.native.is_some()
+        self.previews.expanded.is_some() || self.previews.native.is_some()
     }
 
     pub(super) fn zoom_terminal_image(

@@ -88,6 +88,29 @@ independiente del workspace.
   altura variable de GPUI. Cada turno conserva su identidad al recortar el
   inicio de la conversación. Las respuestas ocultas siguen acumulando datos
   y se guardan al terminar sin invalidar la ventana por cada fragmento.
+- Cada panel de Codex puede tener una `ArtifactSession`. El chat nativo y la
+  terminal comparten el lienzo de `src/ui/visualization`. `WorkspaceView`
+  procesa las entregas pendientes incluso si el panel de origen está oculto.
+  Al terminar el fotograma, crea una pestaña junto a la del agente y la
+  selecciona solo si el agente sigue activo y el espacio de trabajo está
+  disponible. Las siguientes entregas reutilizan el lienzo. `artifact_owner`
+  vincula el panel del árbol de divisiones con el agente. El panel usa el
+  arrastre, el zoom y la navegación habituales sin iniciar un PTY. El guardado
+  excluye estos paneles temporales y conserva las ramas de terminales y chats.
+  Solo una acción explícita crea una ventana independiente. Tanto esta
+  ventana como el panel usan referencias débiles al mismo lienzo. WebKit
+  conserva la versión interactiva abierta al cambiar de pestaña y oculta su
+  superficie cuando queda fuera de la vista. El historial en memoria guarda
+  hasta 12 versiones y 6 MiB de HTML. La vista de código y la exportación
+  usan la versión seleccionada. El historial es independiente del modo de
+  lectura y se adapta al ancho del panel. El menú de acciones usa AppKit
+  para poder superponerse a WebKit. Se abre al terminar el evento de GPUI
+  y devuelve el índice elegido entre comandos definidos por la aplicación.
+  Mientras el lienzo está visible, `visualize/watch.rs` observa la carpeta
+  inmediata del archivo del hilo. Filtra los eventos por ruta exacta y vuelve
+  a validar el archivo en cada lectura, incluso tras un reemplazo atómico.
+  Las sugerencias de WebKit se revisan en GPUI antes de copiarlas al
+  portapapeles o añadirlas al borrador.
 - `navigation.rs`, `projects.rs` y `tabs.rs`: secciones globales, proyectos y navegación
   entre terminales y revisión. `prepare_terminal_tab` aplica la transición compartida;
   `show_terminal_tab` añade el guardado y el foco inmediato. Los atajos y sus etiquetas

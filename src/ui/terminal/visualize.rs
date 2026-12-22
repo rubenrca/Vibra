@@ -1,21 +1,17 @@
-//! A terminal is not a trusted HTML transport. A Codex link can offer a
-//! preview, but opening it is always an explicit action. Recover a missing
-//! link from the matching Codex conversation before offering a file picker.
+//! The shell owns the document displayed by its artifact tab. Only a verified Codex hook
+//! can publish directly. Text and links printed by a TUI always require a click.
 use super::*;
 use crate::{
-    infrastructure::chat::visualize::{TerminalTarget, recover_terminal_result},
+    infrastructure::chat::visualize::{ArtifactTarget, recover_terminal_result},
     ports::terminal::TerminalAgentKindSource,
     ui::{
         theme::{CONTROL_RADIUS, frame_hover},
-        visualization::{Memory, Visualization},
+        visualization::ArtifactSession,
         workspace_view::{icon_button, sidebar_tooltip},
     },
 };
 use gpui::{AnyElement, PathPromptOptions, div, svg};
-use std::{
-    hash::{DefaultHasher, Hash, Hasher},
-    sync::Weak,
-};
+use std::sync::Weak;
 
 #[derive(Default)]
 pub(super) struct Viewer {
@@ -24,10 +20,10 @@ pub(super) struct Viewer {
     session: Option<Uuid>,
     recovery: Option<Task<()>>,
     missing: bool,
-    completed: Option<TerminalTarget>,
-    active: Option<TerminalTarget>,
+    completed: Option<ArtifactTarget>,
+    pub(super) artifacts: ArtifactSession,
     dismissed: Option<Offer>,
-    pub(super) memory: Memory,
+    consumed: Option<Offer>,
 }
 
 impl Viewer {
@@ -37,11 +33,27 @@ impl Viewer {
     }
 
     pub(super) fn open(&self) -> bool {
-        self.active.is_some()
+        self.artifacts.open()
     }
 
-    pub(super) fn close(&mut self) {
-        self.active = None;
+    pub(super) fn close(&mut self, cx: &mut gpui::App) {
+        self.dismissed = None;
+        self.artifacts.collapse(cx);
+    }
+
+    // Without hooks a withheld result has the same text on every turn.
+    // Avoid carrying a failed lookup, dismissal or in-flight lookup across
+    // submissions. Keep the current canvas and its history intact.
+    pub(super) fn submitted(&mut self) {
+        self.recovery = None;
+        self.missing = false;
+        if self.session.is_none() {
+            self.candidate = None;
+            if matches!(self.dismissed, Some(Offer::Unavailable | Offer::ChooseFile)) {
+                self.dismissed = None;
+            }
+            self.consumed = None;
+        }
     }
 
     fn detect(&mut self, snapshot: &Arc<TerminalSnapshot>) {
@@ -52,26 +64,31 @@ impl Viewer {
         // The CLI may replace a valid reference with generic text before
         // drawing it. At the prompt, prefer the current turn's original
         // reference. Scrolling back should still offer older visible links.
-        self.candidate = if snapshot.display_offset == 0
+        let detected = if snapshot.display_offset == 0
             && let Some(target) = &self.completed
         {
             Some(Offer::Preview(target.clone()))
         } else {
             candidate(snapshot)
         };
+        // A shelf changes the row count. Do not immediately withdraw a
+        // visible offer if that reflow pushed the link out of the viewport.
+        if detected.is_some() || snapshot.display_offset != 0 || self.artifacts.open() {
+            self.candidate = detected;
+        }
         if self.candidate != Some(Offer::Unavailable) {
             self.recovery = None;
             self.missing = false;
         }
-        if self.candidate != self.dismissed {
-            self.dismissed = None;
+        if self.candidate != self.consumed {
+            self.consumed = None;
         }
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Offer {
-    Preview(TerminalTarget),
+    Preview(ArtifactTarget),
     Unavailable,
     ChooseFile,
 }
@@ -90,7 +107,7 @@ fn candidate(snapshot: &TerminalSnapshot) -> Option<Offer> {
                 && previous != Some(uri)
             {
                 previous = Some(uri);
-                if let Some(target) = TerminalTarget::link(uri) {
+                if let Some(target) = ArtifactTarget::link(uri) {
                     return Some(Offer::Preview(target));
                 }
             }
@@ -153,7 +170,7 @@ fn text_offer(
             if text.ends_with('\u{e201}') || line.starts_with(':') && text.ends_with('}') {
                 let visual = crate::domain::chat::visualize::reference(&line)?;
                 return Some(
-                    TerminalTarget::from_reference(visual)
+                    ArtifactTarget::from_reference(visual)
                         .map_or(Offer::ChooseFile, Offer::Preview),
                 );
             }
@@ -168,7 +185,7 @@ fn text_offer(
                     {
                         return None;
                     }
-                    return TerminalTarget::link(&line).map(Offer::Preview);
+                    return ArtifactTarget::link(&line).map(Offer::Preview);
                 }
             }
         }
@@ -192,15 +209,37 @@ fn text_offer(
 }
 
 impl TerminalView {
+    pub(in crate::ui) fn mount_artifact(&self, window: &Window, cx: &mut Context<Self>) {
+        if self.codex_foreground() {
+            self.viewer.artifacts.mount(self.session_id, window, cx);
+        }
+    }
+
+    pub(super) fn toggle_artifact(
+        &mut self,
+        _: &crate::ToggleArtifact,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.viewer.dismissed = None;
+        self.viewer.artifacts.reveal(cx);
+        cx.emit(TerminalViewEvent::ArtifactReady {
+            session_id: self.session_id,
+        });
+        self.focus_handle.focus(window);
+        cx.notify();
+    }
+
     pub(crate) fn set_codex_result(
         &mut self,
         session: Option<Uuid>,
-        result: Option<TerminalTarget>,
+        result: Option<ArtifactTarget>,
         cx: &mut Context<Self>,
     ) {
         if result.is_none()
             && self.viewer.completed.is_none()
             && self.viewer.session == session
+            && session.is_some()
             && self.viewer.recovery.is_none()
             && !self.viewer.missing
         {
@@ -212,12 +251,33 @@ impl TerminalView {
                 return;
             }
         }
+        if session.is_none() {
+            self.viewer = Viewer::default();
+            cx.notify();
+            return;
+        }
+        let owner = self
+            .viewer
+            .session
+            .or_else(|| self.viewer.artifacts.target(cx).and_then(|t| t.thread));
+        if owner.is_some() && owner != session {
+            self.viewer = Viewer::default();
+        }
         self.viewer.session = session;
         self.viewer.recovery = None;
         self.viewer.missing = false;
+        if let Some(target) = &result
+            && target.thread == session
+            && target.thread_file()
+        {
+            self.present_artifact(target.clone(), false, cx);
+        }
+        if result.is_some() {
+            self.viewer.dismissed = None;
+        }
         self.viewer.completed = result;
+        self.viewer.candidate = None;
         self.viewer.last = Weak::new();
-        self.viewer.dismissed = None;
         cx.notify();
     }
 
@@ -235,7 +295,7 @@ impl TerminalView {
 
     pub(super) fn open_visual_link(&mut self, uri: &str, cx: &mut Context<Self>) -> bool {
         if self.codex_foreground()
-            && let Some(target) = TerminalTarget::link(uri)
+            && let Some(target) = ArtifactTarget::link(uri)
         {
             self.open_visual(target, cx);
             true
@@ -244,10 +304,17 @@ impl TerminalView {
         }
     }
 
-    fn open_visual(&mut self, target: TerminalTarget, cx: &mut Context<Self>) {
-        self.viewer.active = Some(target);
+    pub(super) fn open_visual(&mut self, target: ArtifactTarget, cx: &mut Context<Self>) {
+        self.present_artifact(target, true, cx);
+    }
+
+    fn present_artifact(&mut self, target: ArtifactTarget, manual: bool, cx: &mut Context<Self>) {
+        self.viewer.consumed.clone_from(&self.viewer.candidate);
+        self.viewer.artifacts.present(target, manual, None, cx);
+        cx.emit(TerminalViewEvent::ArtifactReady {
+            session_id: self.session_id,
+        });
         self.hovered_hyperlink = None;
-        self.marked_text.clear();
         cx.notify();
     }
 
@@ -278,15 +345,15 @@ impl TerminalView {
                     || view.title != owner
                     || view.current_working_directory() != dir
                     || view.viewer.candidate != Some(Offer::Unavailable)
-                    || view.viewer.dismissed.is_some()
+                    || view.viewer.dismissed == Some(Offer::Unavailable)
                     || view.search_active
                     || view.previewing()
                 {
                     return;
                 }
                 if let Some(target) = target {
-                    view.viewer.completed = Some(target.clone());
-                    view.viewer.last = Weak::new();
+                    // A manual lookup is not a hook. The session keeps this
+                    // result while the next visible link remains discoverable.
                     view.open_visual(target, cx);
                 } else {
                     view.viewer.missing = true;
@@ -298,6 +365,7 @@ impl TerminalView {
 
     fn choose_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let owner = self.agent_presence_process_id;
+        let session = self.viewer.session;
         let choice = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
@@ -311,109 +379,135 @@ impl TerminalView {
             let Some(path) = paths.pop() else { return };
             let _ = this.update_in(cx, |view, _, cx| {
                 if view.agent_presence_process_id == owner
+                    && view.viewer.session == session
                     && view.codex_foreground()
                     && !view.previewing()
                     && !view.search_active
                 {
-                    view.open_visual(TerminalTarget::selected(path), cx);
+                    view.open_visual(ArtifactTarget::selected(path), cx);
                 }
             });
         })
         .detach();
     }
 
-    pub(super) fn visual_overlay(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(super) fn artifact_layout(
+        &mut self,
+        terminal: impl IntoElement,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if !self.codex_foreground() {
-            return None;
+            return terminal.into_any_element();
         }
-        if let Some(target) = &self.viewer.active {
-            let terminal = cx.weak_entity();
-            let mut key = DefaultHasher::new();
-            (target.thread, &target.visual.source).hash(&mut key);
-            let id = format!("terminal-visual-{}-{:x}", self.session_id, key.finish());
-            return Some(
-                previews::surface()
-                    .inset_0()
-                    .bg(colors().terminal)
-                    .p(px(8.))
-                    .child(Visualization::terminal(
-                        id,
-                        target.visual.clone(),
-                        target.thread,
-                        self.viewer.memory.clone(),
-                        move |window, cx| {
-                            let _ = terminal.update(cx, |terminal, cx| {
-                                terminal.viewer.close();
-                                terminal.focus_handle.focus(window);
-                                cx.notify();
-                            });
-                        },
-                    ))
-                    .into_any_element(),
-            );
-        }
+        // Keep mouse and keyboard handlers on the actual terminal bounds.
+        // No absolute positioning: even a manual offer has its own row.
+        let Some(shelf) = self.artifact_shelf(cx) else {
+            return terminal.into_any_element();
+        };
+        div()
+            .size_full()
+            .min_w(px(0.))
+            .min_h(px(0.))
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .child(div().flex_1().min_h(px(0.)).min_w(px(0.)).child(terminal))
+            .child(shelf)
+            .into_any_element()
+    }
+
+    fn artifact_shelf(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.viewer.detect(&self.snapshot());
-        let target = self.viewer.candidate.as_ref()?.clone();
-        if self.viewer.dismissed.as_ref() == Some(&target) || !self.previews.is_empty() {
+        let current = self.viewer.artifacts.target(cx);
+        let next = self.viewer.candidate.as_ref().filter(|offer| {
+            if self.viewer.consumed.as_ref() == Some(*offer) {
+                return false;
+            }
+            match offer {
+                Offer::Preview(target) => !current.is_some_and(|c| c.same_file(target)),
+                // A withheld URL following a hook delivery represents the
+                // same item, not a second artifact waiting to be opened.
+                _ => current.is_none() || self.viewer.session.is_none(),
+            }
+        });
+        let reopen = next.is_none() && !self.viewer.open();
+        let offer = if reopen {
+            Offer::Preview(current?.clone())
+        } else {
+            next?.clone()
+        };
+        if self.viewer.dismissed.as_ref() == Some(&offer) {
             return None;
         }
-        let target = if target == Offer::Unavailable && self.viewer.missing {
+        let target = if offer == Offer::Unavailable && self.viewer.missing {
             Offer::ChooseFile
         } else {
-            target
+            offer.clone()
         };
-        let (action, hint) = match &target {
-            Offer::Preview(target) => (
-                "View visualization",
-                format!("Preview {} in this terminal", target.visual.title),
-            ),
+        let (action, title) = match &target {
+            Offer::Preview(target) => ("Open artifact", target.visual.title.clone()),
             Offer::Unavailable => (
-                if self.viewer.recovery.is_some() { "Finding visualization…" } else { "View visualization" },
-                "Find this conversation’s latest visualization and open it here".into(),
+                if self.viewer.recovery.is_some() {
+                    "Finding artifact…"
+                } else {
+                    "Open artifact"
+                },
+                "From this conversation".into(),
             ),
-            Offer::ChooseFile => (
-                "Choose HTML file…",
-                "Could not verify the Codex file. Choose the original HTML fragment to preview it here.".into(),
-            ),
+            Offer::ChooseFile => ("Choose HTML file…", "Artifact unavailable".into()),
         };
         let id = self.session_id;
         Some(
-            previews::surface()
-                .top(px(10.))
-                .right(px(10.))
-                .rounded(px(CONTROL_RADIUS))
-                .border_1()
+            div()
+                .flex_none()
+                .w_full()
+                .flex()
+                .items_center()
+                .h(px(34.))
+                .border_t_1()
                 .border_color(colors().border_subtle)
-                .bg(colors().elevated)
-                .shadow_sm()
-                .p(px(3.))
-                .max_w(gpui::relative(0.93))
+                .bg(colors().panel)
+                .gap(px(5.))
+                .px(px(6.))
+                .text_size(px(12.))
+                .text_color(colors().muted)
+                .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
+                    window.prevent_default()
+                })
                 .child(
                     div()
                         .id("open-terminal-visual")
                         .debug_selector(move || format!("open-terminal-visual-{id}"))
+                        .flex_1()
                         .min_w(px(0.))
-                        .h(px(25.))
-                        .px(px(6.))
-                        .rounded(px(5.))
+                        .h(px(26.))
+                        .px(px(7.))
+                        .rounded(px(CONTROL_RADIUS))
                         .cursor_pointer()
                         .flex()
                         .items_center()
-                        .gap(px(6.))
-                        .text_size(px(12.))
-                        .text_color(colors().foreground)
+                        .gap(px(7.))
                         .hover(|s| s.bg(frame_hover()))
-                        .tooltip(move |_, cx| sidebar_tooltip(hint.clone(), cx))
                         .child(
                             svg()
-                                .path("chrome-icons/sparkles.svg")
+                                .path("chrome-icons/artifact.svg")
                                 .size(px(14.))
-                                .flex_none(),
+                                .flex_none()
+                                .text_color(colors().accent),
                         )
-                        .child(div().min_w(px(0.)).truncate().child(action))
+                        .child(div().flex_1().min_w(px(0.)).truncate().child(title))
+                        .child(
+                            div()
+                                .truncate()
+                                .text_color(colors().foreground)
+                                .child(action),
+                        )
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.focus_handle.focus(window);
                             match &target {
+                                Offer::Preview(_) if reopen => {
+                                    this.toggle_artifact(&crate::ToggleArtifact, window, cx);
+                                }
                                 Offer::Preview(target) => this.open_visual(target.clone(), cx),
                                 Offer::Unavailable => this.recover_visual(cx),
                                 Offer::ChooseFile => this.choose_visual(window, cx),
@@ -430,10 +524,10 @@ impl TerminalView {
                     )
                     .cursor_pointer()
                     .hover(|s| s.bg(frame_hover()))
-                    .tooltip(|_, cx| sidebar_tooltip("Dismiss preview", cx))
-                    .on_click(cx.listener(|this, _, _, cx| {
+                    .tooltip(|_, cx| sidebar_tooltip("Dismiss artifact", cx))
+                    .on_click(cx.listener(move |this, _, _, cx| {
                         this.viewer.recovery = None;
-                        this.viewer.dismissed.clone_from(&this.viewer.candidate);
+                        this.viewer.dismissed = Some(offer.clone());
                         cx.stop_propagation();
                         cx.notify();
                     })),
@@ -485,7 +579,7 @@ mod tests {
             home().unwrap().display()
         );
         let link = format!("file://{path}").replace(' ', "%20");
-        let target = Offer::Preview(TerminalTarget::link(&link).unwrap());
+        let target = Offer::Preview(ArtifactTarget::link(&link).unwrap());
         for width in [18, 35, 63, 80, 182] {
             for text in [
                 format!("Open this link {link}"),
@@ -524,6 +618,22 @@ mod tests {
     }
 
     #[test]
+    fn repeated_withheld_results_without_hooks_get_an_independent_lookup() {
+        const MESSAGE: &str = "Visualization unavailable on this device.";
+        let mut viewer = Viewer::default();
+        viewer.detect(&Arc::new(screen(MESSAGE, 80)));
+        viewer.missing = true;
+        viewer.dismissed = viewer.candidate.clone();
+        viewer.consumed = viewer.candidate.clone();
+        viewer.submitted();
+        assert!(!viewer.lookup_failed());
+        assert!(viewer.candidate.is_none());
+        viewer.detect(&Arc::new(screen(MESSAGE, 80)));
+        assert_eq!(viewer.candidate, Some(Offer::Unavailable));
+        assert!(viewer.dismissed.is_none() && viewer.consumed.is_none());
+    }
+
+    #[test]
     fn a_withheld_link_offers_session_recovery_for_the_newest_visible_result() {
         const ABSENT: &str = "Visualization unavailable on this device.";
         for width in 10..61 {
@@ -544,7 +654,7 @@ mod tests {
         Arc::make_mut(&mut frame.lines[1])[0].hidden = true;
         assert_eq!(
             candidate(&frame),
-            Some(Offer::Preview(TerminalTarget::link(&link).unwrap()))
+            Some(Offer::Preview(ArtifactTarget::link(&link).unwrap()))
         );
     }
 }

@@ -839,6 +839,21 @@ type RecordingWorkspace = (
     gpui::WindowHandle<WorkspaceView>,
 );
 
+/// Terminal artifacts need a real tab owner, not a standalone TerminalView.
+pub(in crate::ui) fn artifact_workspace(
+    cx: &mut gpui::TestAppContext,
+) -> (PathBuf, Entity<TerminalView>, gpui::VisualTestContext) {
+    let (root, snapshot, _, window) = open_recording_workspace(cx, "artifact-terminal");
+    let owner = snapshot.selected_session().unwrap().id;
+    let terminal = window
+        .update(cx, |view, _, _| view.terminals[&owner].clone())
+        .unwrap();
+    let cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(gpui::size(px(1480.), px(820.)));
+    cx.run_until_parked();
+    (root, terminal, cx)
+}
+
 pub(super) fn open_recording_workspace(
     cx: &mut gpui::TestAppContext,
     name: &str,

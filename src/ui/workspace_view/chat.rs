@@ -74,6 +74,7 @@ pub(super) struct ChatPane {
     scroll: ChatScroll,
     first_turn: usize,
     visualization_memory: crate::ui::visualization::Memory,
+    pub(super) artifacts: crate::ui::visualization::ArtifactSession,
     copied: Option<(u64, usize, bool)>,
     _copy_feedback: Option<Task<()>>,
     error: Option<String>,
@@ -237,6 +238,7 @@ impl WorkspaceView {
                     scroll: ChatScroll::new(),
                     first_turn: 0,
                     visualization_memory: Default::default(),
+                    artifacts: Default::default(),
                     copied: None,
                     _copy_feedback: None,
                     error: None,
@@ -431,6 +433,7 @@ impl WorkspaceView {
         }
         if pane.reset_context {
             chat.thread_id = None;
+            pane.artifacts = Default::default();
         }
         chat.turns.push_back(Arc::new(ChatTurn {
             context_reset: std::mem::take(&mut pane.reset_context),
@@ -593,6 +596,7 @@ impl WorkspaceView {
         let Some(turn) = pane.turn.take() else {
             return;
         };
+        let mut artifact = None;
         if let Some(chat) = self.snapshot.chat_mut(id)
             && let Some(last) = chat.turns.back_mut()
         {
@@ -610,11 +614,77 @@ impl WorkspaceView {
                 },
                 ..turn.work
             });
+            use crate::domain::chat::visualize::{self, Part};
+            if chat.agent == ChatAgent::Codex
+                && last.error.is_none()
+                && visualize::uses_canvas(&last.prompt, pane.artifacts.open())
+                && let Some(visual) = visualize::parts(&last.reply, false)
+                    .into_iter()
+                    .rev()
+                    .find_map(|part| match part {
+                        Part::Visual(visual) => Some(visual),
+                        _ => None,
+                    })
+            {
+                artifact = Some((visual, chat.thread_id));
+            }
         }
         pane.scroll.follow_latest();
+        if let Some((visual, thread)) = artifact {
+            self.show_chat_artifact(id, visual, thread, false, cx);
+        }
         self.trim_chat_history();
         self.publish_agent_activity(id, cx);
         self.persist(cx);
+    }
+
+    fn chat_insert(id: Uuid, cx: &Context<Self>) -> crate::ui::visualization::InsertDraft {
+        let workspace = cx.weak_entity();
+        std::rc::Rc::new(move |text, window, cx| {
+            workspace
+                .update(cx, |view, cx| {
+                    if !view
+                        .snapshot
+                        .chat(id)
+                        .is_some_and(|chat| chat.agent == ChatAgent::Codex)
+                        || !view.append_chat_draft(id, text, cx)
+                    {
+                        return false;
+                    }
+                    view.open_pane(id, window, cx);
+                    true
+                })
+                .unwrap_or(false)
+        })
+    }
+
+    fn show_chat_artifact(
+        &mut self,
+        id: Uuid,
+        mut visual: crate::domain::chat::visualize::Visual,
+        thread: Option<Uuid>,
+        manual: bool,
+        cx: &mut Context<Self>,
+    ) {
+        if !self
+            .snapshot
+            .chat(id)
+            .is_some_and(|c| c.agent == ChatAgent::Codex)
+        {
+            return;
+        }
+        let Some(pane) = self.chats.get_mut(&id) else {
+            return;
+        };
+        if visual.title == "Visualization" {
+            visual.title = "Artifact".into();
+        }
+        let target = crate::infrastructure::chat::visualize::ArtifactTarget { thread, visual };
+        pane.artifacts
+            .present(target, manual, Some(Self::chat_insert(id, cx)), cx);
+        self.pending_artifact_tabs.insert(id);
+        pane.scroll.follow_latest();
+        cx.notify();
     }
 
     fn cancel_chat(&mut self, id: Uuid, cx: &mut Context<Self>) {

@@ -1,5 +1,26 @@
-//! One Visualize host for Codex replies and explicit terminal previews.
-//! Native surfaces only exist for visible cards, and yield to GPUI overlays.
+//! Shared WebKit host for chat cards and the artifact canvas.
+//! Native surfaces yield to GPUI overlays. A live artifact keeps its current
+//! preview while switching tabs. Inline cards release WebKit when hidden.
+mod artifacts;
+pub(in crate::ui) use artifacts::ArtifactCanvas;
+mod detached;
+mod session;
+pub(crate) use session::ArtifactSession;
+
+#[cfg(test)]
+pub(crate) fn artifact_window(cx: &gpui::TestAppContext) -> gpui::VisualTestContext {
+    let mut windows = cx
+        .windows()
+        .into_iter()
+        .filter(|h| h.downcast::<detached::ArtifactWindow>().is_some());
+    let window = windows.next().expect("expected a standalone artifact");
+    assert!(
+        windows.next().is_none(),
+        "unexpected duplicate artifact window"
+    );
+    gpui::VisualTestContext::from_window(window, cx)
+}
+
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, sync::Arc};
 
 use gpui::{
@@ -28,19 +49,41 @@ pub(crate) struct Memory {
 
 impl Memory {
     #[cfg(test)]
+    pub(crate) fn player_id(&self) -> gpui::EntityId {
+        self.player
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .upgrade()
+            .unwrap()
+            .entity_id()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn simulate_pointer_down(&self, cx: &mut App) {
+        let player = self.player.borrow().as_ref().unwrap().upgrade().unwrap();
+        player.update(cx, |player, cx| {
+            player.signal(
+                Signal {
+                    pointer_down: true,
+                    ..Default::default()
+                },
+                cx,
+            );
+        });
+    }
+
+    #[cfg(test)]
     pub(crate) fn simulate_follow_up(&self, prompt: &str, cx: &mut App) -> String {
         let player = self.player.borrow().as_ref().unwrap().upgrade().unwrap();
         player.update(cx, |player, cx| {
             player.signal(
                 Signal {
-                    state: None,
-                    content_error: false,
-                    terminated: false,
-                    height: 0.,
                     follow_up: Some(FollowUp {
                         prompt: prompt.into(),
                         title: None,
                     }),
+                    ..Default::default()
                 },
                 cx,
             );
@@ -74,8 +117,8 @@ impl Memory {
     }
 }
 
-type Close = Rc<dyn Fn(&mut Window, &mut App)>;
-type InsertDraft = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
+type WindowAction = Rc<dyn Fn(&mut Window, &mut App)>;
+pub(super) type InsertDraft = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
 #[derive(IntoElement)]
 pub(crate) struct Visualization {
@@ -84,8 +127,11 @@ pub(crate) struct Visualization {
     thread: Option<Uuid>,
     memory: Memory,
     scroll: Option<ChatScroll>,
-    close: Option<Close>,
+    snapshot: Option<Arc<Document>>,
+    corner_radius: f32,
+    presentation: Option<Rc<detached::Presentation>>,
     insert: Option<InsertDraft>,
+    open: Option<WindowAction>,
 }
 
 impl Visualization {
@@ -95,7 +141,8 @@ impl Visualization {
         thread: Option<Uuid>,
         memory: Memory,
         scroll: ChatScroll,
-        insert: impl Fn(&str, &mut Window, &mut App) -> bool + 'static,
+        insert: InsertDraft,
+        open: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
             id,
@@ -103,26 +150,11 @@ impl Visualization {
             thread,
             memory,
             scroll: Some(scroll),
-            close: None,
-            insert: Some(Rc::new(insert)),
-        }
-    }
-
-    pub(crate) fn terminal(
-        id: String,
-        visual: Visual,
-        thread: Option<Uuid>,
-        memory: Memory,
-        close: impl Fn(&mut Window, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            id,
-            visual,
-            thread,
-            memory,
-            scroll: None,
-            close: Some(Rc::new(close)),
-            insert: None,
+            snapshot: None,
+            corner_radius: 0.,
+            presentation: None,
+            insert: Some(insert),
+            open: Some(Rc::new(open)),
         }
     }
 }
@@ -138,6 +170,8 @@ enum Status {
 
 struct Player {
     id: String,
+    presentation: Option<std::rc::Weak<detached::Presentation>>,
+    lease: Option<gpui::EntityId>,
     source: Source,
     thread: Option<Uuid>,
     scroll: Option<ChatScroll>,
@@ -168,6 +202,8 @@ impl Player {
     fn new(view: &Visualization) -> Self {
         Self {
             id: view.id.clone(),
+            presentation: view.presentation.as_ref().map(Rc::downgrade),
+            lease: None,
             source: view.visual.source.clone(),
             thread: view.thread,
             memory: view.memory.clone(),
@@ -179,7 +215,7 @@ impl Player {
             content_error: false,
             follow_up: None,
             theme: palette(),
-            document: None,
+            document: view.snapshot.clone(),
             surface: None,
             task: None,
         }
@@ -201,6 +237,12 @@ impl Player {
     }
 
     fn signal(&mut self, signal: Signal, cx: &mut Context<Self>) {
+        if signal.pointer_down
+            && self.lease.is_some()
+            && let Some(presentation) = self.presentation.as_ref().and_then(std::rc::Weak::upgrade)
+        {
+            presentation.select_pane(cx);
+        }
         if let Some(request) = signal.follow_up
             && self.follow_up.is_none()
         {
@@ -231,6 +273,7 @@ impl Player {
         self.status = Status::Loading;
         let theme = self.theme;
         let allow = self.allow_libraries;
+        let canvas = self.scroll.is_none();
         let thread = self.thread;
         let saved = self.memory.get(&self.id);
         let previous = self.document.clone();
@@ -239,7 +282,11 @@ impl Player {
             let loaded = cx
                 .background_spawn(async move {
                     let document = previous.or_else(|| visualize::load(source, thread))?;
-                    let html = document.html(theme, allow, &saved);
+                    let html = if canvas {
+                        document.canvas_html(theme, allow, &saved)
+                    } else {
+                        document.html(theme, allow, &saved)
+                    };
                     Some((document, html))
                 })
                 .await;
@@ -276,7 +323,13 @@ impl Player {
         }));
     }
 
-    fn place(&mut self, full: Bounds<Pixels>, window: &Window, cx: &mut Context<Self>) {
+    fn place(
+        &mut self,
+        full: Bounds<Pixels>,
+        radius: f32,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) {
         let clip = full.intersect(&window.content_mask().bounds);
         if clip.size.width <= px(0.) || clip.size.height <= px(0.) {
             if matches!(self.status, Status::Ready | Status::Loading) {
@@ -304,12 +357,12 @@ impl Player {
             self.start(cx);
         }
         if let Some(surface) = &self.surface {
-            surface.place(window, full, clip);
+            surface.place(window, full, clip, radius);
         }
     }
 }
 
-fn action(id: String, label: &'static str) -> Stateful<Div> {
+fn action(id: String, label: impl Into<SharedString>) -> Stateful<Div> {
     div()
         .id(SharedString::from(id.clone()))
         .debug_selector(move || id)
@@ -323,7 +376,7 @@ fn action(id: String, label: &'static str) -> Stateful<Div> {
         .line_height(px(16.))
         .rounded(px(CONTROL_RADIUS))
         .hover(|button| button.bg(frame_hover()).text_color(colors().foreground))
-        .child(label)
+        .child(label.into())
 }
 
 fn tool(id: String, label: &'static str, path: &'static str) -> Stateful<Div> {
@@ -374,7 +427,7 @@ fn toolbar(view: &Visualization, player: &Entity<Player>, cx: &App) -> Div {
                     move |_, _, cx| {
                         cx.stop_propagation();
                         cx.write_to_clipboard(gpui::ClipboardItem::new_string(
-                            doc.fragment.clone(),
+                            doc.fragment.to_string(),
                         ));
                     },
                 ),
@@ -435,16 +488,16 @@ fn toolbar(view: &Visualization, player: &Entity<Player>, cx: &App) -> Div {
             );
         }
     }
-    if let Some(close) = view.close.clone() {
+    if let Some(open) = view.open.clone() {
         bar = bar.child(
             tool(
-                format!("{id}-close"),
-                "Close preview",
-                "chrome-icons/close.svg",
+                format!("{id}-canvas"),
+                "Open in canvas",
+                "chrome-icons/artifact.svg",
             )
             .on_click(move |_, window, cx| {
                 cx.stop_propagation();
-                close(window, cx);
+                open(window, cx);
             }),
         );
     }
@@ -530,9 +583,35 @@ fn review(view: &Visualization, player: &Entity<Player>, request: &FollowUp) -> 
 
 impl RenderOnce for Visualization {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let player = window.use_keyed_state(SharedString::from(self.id.clone()), cx, |_, _| {
-            Player::new(&self)
-        });
+        let key = SharedString::from(self.id.clone());
+        let player = if let Some(presentation) = &self.presentation {
+            // The session owns the active document. Each visible location
+            // leases its native surface until it leaves the GPUI element tree.
+            window
+                .use_keyed_state(key, cx, |_, cx| {
+                    let player = presentation.player(&self, cx);
+                    let lease = cx.entity_id();
+                    player.update(cx, |p, _| p.lease = Some(lease));
+                    cx.on_release(move |player: &mut Entity<Player>, cx| {
+                        player.update(cx, |p, _| {
+                            // An old location can be released after a move.
+                            if p.lease == Some(lease) {
+                                p.lease = None;
+                                if let Some(surface) = &p.surface {
+                                    surface.hide();
+                                }
+                            }
+                        });
+                    })
+                    .detach();
+                    cx.observe(&player, |_, _, cx| cx.notify()).detach();
+                    player
+                })
+                .read(cx)
+                .clone()
+        } else {
+            window.use_keyed_state(key, cx, |_, _| Player::new(&self))
+        };
         #[cfg(test)]
         self.memory.player.replace(Some(player.downgrade()));
         if player.read(cx).thread != self.thread || player.read(cx).source != self.visual.source {
@@ -549,18 +628,24 @@ impl RenderOnce for Visualization {
             .flex_none()
             .flex()
             .flex_col()
-            .when(self.close.is_some(), |d| d.h_full())
+            .when(self.snapshot.is_some(), |d| {
+                d.h_full().rounded(px(self.corner_radius))
+            })
             .overflow_hidden()
-            .border_1()
-            .border_color(colors().border_subtle)
-            .rounded(px(PANEL_RADIUS))
+            .when(self.snapshot.is_none(), |d| {
+                d.border_1()
+                    .border_color(colors().border_subtle)
+                    .rounded(px(PANEL_RADIUS))
+            })
             .bg(colors().terminal)
             .font_family(".SystemUIFont")
             .font_weight(gpui::FontWeight::NORMAL)
             .text_color(colors().muted)
             .text_size(px(12.))
             .line_height(px(18.))
-            .child(toolbar(&self, &player, cx))
+            .when(self.snapshot.is_none(), |d| {
+                d.child(toolbar(&self, &player, cx))
+            })
             .when_some(current.follow_up.as_ref(), |card, request| {
                 card.child(review(&self, &player, request))
             });
@@ -569,8 +654,8 @@ impl RenderOnce for Visualization {
             .min_h(px(0.))
             .min_w(px(0.))
             .w_full()
-            .when(self.close.is_some(), |d| d.flex_1())
-            .when(self.close.is_none(), |d| {
+            .when(self.snapshot.is_some(), |d| d.flex_1())
+            .when(self.snapshot.is_none(), |d| {
                 d.h(px(
                     if matches!(current.status, Status::Missing | Status::Failed)
                         && !current.show_source
@@ -594,7 +679,7 @@ impl RenderOnce for Visualization {
                     .text_size(px(11.5))
                     .line_height(px(18.))
                     .text_color(colors().foreground)
-                    .child(doc.fragment.clone()),
+                    .child(doc.fragment.to_string()),
             );
         }
         if let Some(doc) = &current.document
@@ -658,11 +743,16 @@ impl RenderOnce for Visualization {
                     .px(px(12.))
                     .py(px(5.))
                     .text_color(colors().warning)
-                    .child("Part of this visualization could not load."),
+                    .child(if self.snapshot.is_some() {
+                        "Part of this artifact could not load."
+                    } else {
+                        "Part of this visualization could not load."
+                    }),
             );
         }
         let message = match current.status {
             Status::Ready => None,
+            Status::Idle | Status::Loading if self.snapshot.is_some() => Some("Loading preview…"),
             Status::Idle | Status::Loading => Some("Loading visualization…"),
             Status::Missing if matches!(current.source, Source::Selected(_)) => {
                 Some("Could not read this file. Choose an original .html fragment under 1 MB.")
@@ -679,7 +769,9 @@ impl RenderOnce for Visualization {
                     canvas(
                         |_, _, _| (),
                         move |bounds, _, window, cx| {
-                            player.update(cx, |player, cx| player.place(bounds, window, cx));
+                            player.update(cx, |player, cx| {
+                                player.place(bounds, self.corner_radius, window, cx)
+                            });
                         },
                     )
                     .absolute()

@@ -205,21 +205,21 @@ impl WorkspaceView {
                 visualization,
             } => {
                 if kind == AgentKind::Codex
+                    && state != AgentRuntimeState::Waiting
+                    && let Some(thread) = session_id
+                        .as_deref()
+                        .and_then(|id| Uuid::parse_str(id).ok())
                     && let Some(terminal) = self.terminals.get(&pane_id)
                 {
                     // Even a prompt containing only an attachment starts a
                     // new turn, so clearing a previous offer cannot rely on a title.
-                    let thread = session_id
-                        .as_deref()
-                        .and_then(|id| Uuid::parse_str(id).ok());
                     let result = visualization
-                        .filter(|_| state == AgentRuntimeState::Idle)
                         .and_then(|artifact| {
-                            artifact
-                                .in_pane(thread?, &terminal.read(cx).current_working_directory())
-                        });
+                            artifact.in_pane(thread, &terminal.read(cx).current_working_directory())
+                        })
+                        .filter(|target| state == AgentRuntimeState::Idle || target.live_edit());
                     terminal.update(cx, |terminal, cx| {
-                        terminal.set_codex_result(thread, result, cx)
+                        terminal.set_codex_result(Some(thread), result, cx)
                     });
                 }
                 self.set_hook_agent_presence(

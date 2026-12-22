@@ -17,14 +17,14 @@ struct SourceLine {
     spans: Vec<SyntaxSpan>,
 }
 
-struct Document {
+pub(super) struct Document {
     text: String,
     lines: Vec<SourceLine>,
     columns: usize,
 }
 
 impl Document {
-    fn new(path: &str, text: String) -> Self {
+    pub(super) fn new(path: &str, text: String) -> Self {
         let mut highlighter = Highlighter::for_path(path);
         let mut columns = 0;
         let lines = text
@@ -45,6 +45,78 @@ impl Document {
             lines,
             columns,
         }
+    }
+    /// Virtualize both workspace files and in-memory artifact revisions.
+    pub(super) fn source<T: 'static>(
+        self: &Arc<Self>,
+        font_size: f32,
+        scroll: &UniformListScrollHandle,
+        horizontal_scroll: &ScrollHandle,
+        cx: &mut Context<T>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let document = self.clone();
+        let row_height = font_size + 8.0;
+        let count = document.lines.len();
+        // Numbers get the room their largest value needs, like the diff gutter.
+        let digits = count.max(1).to_string().len().max(3) as f32;
+        let gutter = (digits * font_size * 0.62 + 24.0).ceil();
+        let width = (document.columns as f32 * font_size * 0.65 + gutter + 48.0).max(320.0);
+        div()
+            .id("file-horizontal-scroll")
+            .flex_1()
+            .min_h(px(0.0))
+            .overflow_x_scroll()
+            .track_scroll(horizontal_scroll)
+            .child(
+                uniform_list(
+                    "file-source-lines",
+                    count,
+                    cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
+                        range
+                            .map(|index| {
+                                let line = &document.lines[index];
+                                div()
+                                    .h(px(row_height))
+                                    .flex()
+                                    .items_center()
+                                    .font_family(MONO_FONT)
+                                    .text_size(px(font_size))
+                                    .child(
+                                        div()
+                                            .w(px(gutter))
+                                            .flex_none()
+                                            .pr(px(14.0))
+                                            .text_right()
+                                            .text_size(px(font_size - 1.0))
+                                            .text_color(colors().subtle)
+                                            .child((index + 1).to_string()),
+                                    )
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .pl(px(6.0))
+                                            .whitespace_nowrap()
+                                            .text_color(colors().foreground)
+                                            .child(
+                                                StyledText::new(line.text.clone()).with_highlights(
+                                                    line.spans.iter().map(|span| {
+                                                        (
+                                                            span.range.clone(),
+                                                            span.kind.highlight_style(),
+                                                        )
+                                                    }),
+                                                ),
+                                            ),
+                                    )
+                            })
+                            .collect()
+                    }),
+                )
+                .track_scroll(scroll.clone())
+                .w(px(width))
+                .min_w_full()
+                .h_full(),
+            )
     }
 }
 
@@ -147,7 +219,6 @@ impl Render for FileView {
             .into_owned();
         let document = self.document.clone();
         let font_size = self.font_size;
-        let row_height = font_size + 8.0;
         let action = |id: &'static str, label: &'static str| {
             div()
                 .id(id)
@@ -214,71 +285,7 @@ impl Render for FileView {
                     ),
             )
             .when_some(document, |view, document| {
-                let count = document.lines.len();
-                // Numbers get the room their largest value needs, like the diff gutter.
-                let digits = count.max(1).to_string().len().max(3) as f32;
-                let gutter = (digits * font_size * 0.62 + 24.0).ceil();
-                let width = (document.columns as f32 * font_size * 0.65 + gutter + 48.0).max(320.0);
-                view.child(
-                    div()
-                        .id("file-horizontal-scroll")
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .overflow_x_scroll()
-                        .track_scroll(&self.horizontal_scroll)
-                        .child(
-                            uniform_list(
-                                "file-source-lines",
-                                count,
-                                cx.processor(move |_, range: std::ops::Range<usize>, _, _| {
-                                    range
-                                        .map(|index| {
-                                            let line = &document.lines[index];
-                                            div()
-                                                .h(px(row_height))
-                                                .flex()
-                                                .items_center()
-                                                .font_family(MONO_FONT)
-                                                .text_size(px(font_size))
-                                                .child(
-                                                    div()
-                                                        .w(px(gutter))
-                                                        .flex_none()
-                                                        .pr(px(14.0))
-                                                        .text_right()
-                                                        .text_size(px(font_size - 1.0))
-                                                        .text_color(colors().subtle)
-                                                        .child((index + 1).to_string()),
-                                                )
-                                                .child(
-                                                    div()
-                                                        .flex_1()
-                                                        .pl(px(6.0))
-                                                        .whitespace_nowrap()
-                                                        .text_color(colors().foreground)
-                                                        .child(
-                                                            StyledText::new(line.text.clone())
-                                                                .with_highlights(
-                                                                    line.spans.iter().map(|span| {
-                                                                        (
-                                                                            span.range.clone(),
-                                                                            span.kind
-                                                                                .highlight_style(),
-                                                                        )
-                                                                    }),
-                                                                ),
-                                                        ),
-                                                )
-                                        })
-                                        .collect()
-                                }),
-                            )
-                            .track_scroll(self.scroll.clone())
-                            .w(px(width))
-                            .min_w_full()
-                            .h_full(),
-                        ),
-                )
+                view.child(document.source(font_size, &self.scroll, &self.horizontal_scroll, cx))
             })
             .when_some(self.error.clone(), |view, error| {
                 view.child(

@@ -237,7 +237,7 @@ impl Composer {
         let command = m.platform;
         let selection = self.draft.selection();
         match k.key.as_str() {
-            "a" if command => {
+            "a" if command && !m.shift => {
                 self.draft.anchor = 0;
                 self.draft.cursor = self.draft.text.len();
                 cx.emit(ComposerEvent::CursorMoved);

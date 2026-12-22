@@ -152,7 +152,7 @@ impl WorkspaceSnapshot {
         true
     }
 
-    /// The only runtime path for creating tabs. The serialized workspace is
+    /// Create a terminal or chat tab. The serialized workspace is
     /// just their container; it is created once and reused until its last tab
     /// closes. Background opens preserve the user's selected project and tab.
     pub fn open_tab_in_project(&mut self, project_id: Uuid, focus: bool) -> Option<(Uuid, Uuid)> {

@@ -491,6 +491,11 @@ fn completions_are_keyboard_and_pointer_accessible_and_undoable(cx: &mut gpui::T
             })
             .unwrap()
     };
+    cx.simulate_input("@Arti");
+    cx.run_until_parked();
+    cx.simulate_keystrokes("tab");
+    assert_eq!(draft(&mut cx), "@Artifact ");
+    cx.simulate_keystrokes("cmd-a backspace");
     cx.simulate_input("@Vis");
     cx.run_until_parked();
     cx.simulate_keystrokes("tab");
@@ -818,10 +823,270 @@ fn composer_popups_follow_their_anchor_through_window_and_sidebar_resizes(
 }
 
 #[gpui::test]
+fn completed_artifacts_follow_edits_and_keep_inline_requests_separate(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::domain::chat::visualize::Source;
+    use crate::domain::workspace::{PaneLayoutSnapshot, WorkspaceSplitAxis};
+    cx.update(|cx| cx.bind_keys([crate::artifact_binding()]));
+    let (root, _, inputs, window) = open_recording_workspace(cx, "chat-canvas");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let id = window
+        .update(&mut cx, |view, window, cx| {
+            view.new_chat(window, cx);
+            let id = view.snapshot.selected_session().unwrap().id;
+            view.focus_terminal(id, window, cx);
+            view.append_chat_draft(id, "Unsent idea", cx);
+            id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let finish = |cx: &mut VisualTestContext, prompt: &str, html: &str, failed: bool| {
+        window
+            .update(cx, |view, _, cx| {
+                let chat = view.snapshot.chat_mut(id).unwrap();
+                let timestamp = chat.turns.len() as u64;
+                chat.turns.push_back(Arc::new(ChatTurn {
+                    timestamp,
+                    context_reset: false,
+                    prompt: prompt.into(),
+                    reply: String::new(),
+                    error: None,
+                    work: None,
+                    model: None,
+                    effort: None,
+                }));
+                let pane = view.chats.get_mut(&id).unwrap();
+                pane.scroll.sync_count(chat.turns.len());
+                pane.turn = Some(LiveTurn {
+                    job: ChatJob::without_worker(),
+                    _reader: Task::ready(()),
+                    started: Instant::now(),
+                    work: ChatWork::default(),
+                    activity: "Responding".into(),
+                    reply: format!("```visualize-wide\n<p>{html}</p>\n```"),
+                });
+                view.finish_chat(id, failed.then(|| "Cancelled".into()), None, cx);
+            })
+            .unwrap();
+        cx.run_until_parked();
+    };
+    let check = |cx: &mut VisualTestContext, open: bool, current: Option<&str>| {
+        window
+            .update(cx, |view, _, cx| {
+                let pane = &view.chats[&id];
+                assert_eq!(pane.artifacts.open(), open);
+                assert_eq!(
+                    pane.artifacts.target(cx).map(|t| &t.visual.source),
+                    current
+                        .map(|text| Source::Inline(format!("<p>{text}</p>\n").into()))
+                        .as_ref()
+                );
+                assert_eq!(pane.access, ChatAccess::ReadOnly);
+                assert_eq!(pane.composer.read(cx).text(), "Unsent idea");
+            })
+            .unwrap();
+    };
+    finish(&mut cx, "@Artifact first draft", "Interrupted", true);
+    check(&mut cx, false, None);
+    finish(&mut cx, "@Artifact first draft", "One", false);
+    check(&mut cx, true, Some("One"));
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    let first_tab = window
+        .update(&mut cx, |view, _, _| {
+            let session = view.snapshot.selected_session().unwrap();
+            assert_eq!(session.artifact_owner, Some(id));
+            assert_eq!(view.artifact_panes.len(), 1);
+            session.id
+        })
+        .unwrap();
+    click(&mut cx, "artifact-phone");
+    click(&mut cx, "artifact-agent");
+    finish(&mut cx, "Make this bigger", "Two", false);
+    finish(&mut cx, "@Visualize a separate chart", "Three", false);
+    check(&mut cx, true, Some("Two"));
+    window
+        .update(&mut cx, |view, _, _| {
+            assert_eq!(
+                view.snapshot.selected_session().unwrap().id,
+                id,
+                "edits must leave focus with the agent"
+            );
+            assert_eq!(view.artifact_panes.len(), 1);
+        })
+        .unwrap();
+    cx.simulate_keystrokes("shift-cmd-a");
+    assert_eq!(cx.windows().len(), 1);
+    click(&mut cx, "artifact-code");
+    click(&mut cx, "artifact-history");
+    cx.simulate_keystrokes("escape");
+    assert!(cx.debug_bounds("artifact-versions").is_none());
+    click(&mut cx, "artifact-history");
+    click(&mut cx, "artifact-version-1");
+    cx.simulate_keystrokes("cmd-s");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    cx.simulate_keystrokes("cmd-r");
+    // Browsing revisions preserves the user's preview/source choice.
+    click(&mut cx, "artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "<p>One</p>\n"
+    );
+    click(&mut cx, "artifact-preview");
+    click(&mut cx, "artifact-phone");
+    click(&mut cx, "artifact-code");
+    for axis in [WorkspaceSplitAxis::Horizontal, WorkspaceSplitAxis::Vertical] {
+        let split = cx.debug_bounds("artifact-split").unwrap();
+        cx.simulate_click(
+            split.center(),
+            Modifiers {
+                shift: axis == WorkspaceSplitAxis::Vertical,
+                ..Modifiers::none()
+            },
+        );
+        cx.run_until_parked();
+        window.update(&mut cx, |view, _, _| {
+            let tab = view.snapshot.selected_tab().unwrap();
+            assert!(matches!(&tab.layout, PaneLayoutSnapshot::Split { axis: split, .. } if *split == axis));
+            assert_eq!(tab.layout.terminal_ids(), [id, first_tab]);
+            assert_eq!(tab.selected_session_id, Some(first_tab));
+            assert_eq!(view.artifact_panes.len(), 1);
+        }).unwrap();
+        click(&mut cx, "artifact-to-tab");
+        assert_eq!(cx.windows().len(), 1);
+    }
+    let tab_pane = window
+        .update(&mut cx, |view, window, _| {
+            let session = view.snapshot.selected_session().unwrap();
+            assert_eq!(session.artifact_owner, Some(id));
+            assert!(!view.terminals.contains_key(&session.id));
+            assert!(!view.chats.contains_key(&session.id));
+            assert!(view.artifact_panes[&session.id].focus.is_focused(window));
+            assert_eq!(view.snapshot.selected_tab().unwrap().sessions.len(), 1);
+            session.id
+        })
+        .unwrap();
+    assert_eq!(tab_pane, first_tab, "splitting must preserve the canvas");
+    // Separating a pane keeps the pinned source open in the new tab.
+    cx.simulate_keystrokes("cmd-s");
+    assert!(cx.did_prompt_for_new_path());
+    cx.simulate_new_path_selection(|_| None);
+    click(&mut cx, "artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "<p>One</p>\n"
+    );
+    for expected in [id, tab_pane] {
+        cx.simulate_keystrokes("shift-cmd-a");
+        cx.run_until_parked();
+        window
+            .update(&mut cx, |view, _, _| {
+                assert_eq!(view.snapshot.selected_session().unwrap().id, expected);
+            })
+            .unwrap();
+    }
+    check(&mut cx, true, Some("Two"));
+    finish(&mut cx, "Add a filter", "Four", false);
+    check(&mut cx, true, Some("Four"));
+    assert_eq!(cx.windows().len(), 1);
+    click(&mut cx, "artifact-latest");
+    click(&mut cx, "artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "<p>Four</p>\n"
+    );
+    window
+        .update(&mut cx, |view, window, cx| {
+            let tab = view.snapshot.selected_tab().unwrap().id;
+            view.dock_tab_at_pane(
+                crate::domain::workspace::WorkspaceTabId::Terminal(tab),
+                id,
+                PaneSplitDirection::Right,
+                window,
+                cx,
+            );
+            let split = view.snapshot.selected_tab().unwrap();
+            assert_eq!(split.layout.terminal_ids(), [id, tab_pane]);
+            assert_eq!(split.selected_session_id, Some(tab_pane));
+            view.toggle_pane_zoom_for(tab_pane, window, cx);
+            assert_eq!(
+                view.snapshot.selected_tab().unwrap().zoomed_session_id,
+                Some(tab_pane)
+            );
+            view.detach_pane(tab_pane, None, window, cx);
+            assert_eq!(view.snapshot.selected_session().unwrap().id, tab_pane);
+            assert_eq!(view.snapshot.selected_tab().unwrap().sessions.len(), 1);
+            view.split_pane(PaneSplitDirection::Down, window, cx);
+            assert_eq!(view.snapshot.selected_tab().unwrap().sessions.len(), 2);
+            assert!(!view.terminals.contains_key(&tab_pane));
+            let shell = view.snapshot.selected_session().unwrap().id;
+            assert!(view.terminals.contains_key(&shell));
+            view.close_pane(shell, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.detach_artifact(tab_pane, false, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let mut artifact = crate::ui::visualization::artifact_window(&cx);
+    artifact.simulate_keystrokes("cmd-s");
+    assert!(artifact.did_prompt_for_new_path());
+    artifact.simulate_new_path_selection(|_| None);
+    window
+        .update(&mut cx, |view, _, _| {
+            assert!(view.artifact_panes.is_empty());
+            assert_eq!(view.snapshot.selected_session().unwrap().id, id);
+        })
+        .unwrap();
+    click(&mut artifact, "artifact-dock");
+    cx.dispatch_action(crate::CloseTerminal);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    check(&mut cx, false, Some("Four"));
+    window
+        .update(&mut cx, |view, window, cx| {
+            assert!(view.artifact_panes.is_empty());
+            view.open_pane(id, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    cx.simulate_keystrokes("shift-cmd-a");
+    cx.run_until_parked();
+    check(&mut cx, true, Some("Four"));
+    assert_eq!(cx.windows().len(), 1, "reopening always starts in a tab");
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    window
+        .update(&mut cx, |view, _, cx| {
+            let session = view.snapshot.selected_session().unwrap();
+            assert_eq!(session.artifact_owner, Some(id));
+            view.detach_artifact(session.id, false, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 2);
+    window
+        .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(
+        cx.windows().is_empty(),
+        "closing the workspace must also close its artifact"
+    );
+    assert!(inputs.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
     cx: &mut gpui::TestAppContext,
 ) {
     use gpui::{px, size};
+    cx.update(|cx| cx.bind_keys([crate::artifact_binding()]));
     let (root, _, inputs, window) = open_recording_workspace(cx, "chat-codex-visualize");
     let mut cx = VisualTestContext::from_window(window.into(), cx);
     cx.simulate_resize(size(px(1340.), px(840.)));
@@ -894,6 +1159,54 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
         })
         .unwrap();
     cx.simulate_keystrokes("cmd-z");
+    // An old chat card can move to the canvas without rerunning the turn,
+    // losing the composer, or granting the provider permission to write.
+    click(&mut cx, selector("-canvas"));
+    window
+        .update(&mut cx, |view, _, cx| {
+            let pane = &view.chats[&id];
+            assert!(pane.artifacts.open());
+            assert_eq!(pane.access, ChatAccess::ReadOnly);
+            assert_eq!(pane.composer.read(cx).text(), "A different question");
+        })
+        .unwrap();
+    assert_eq!(cx.windows().len(), 1);
+    click(&mut cx, "artifact-code");
+    click(&mut cx, "artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap())
+            .trim(),
+        "<div>Example</div>"
+    );
+    click(&mut cx, "artifact-preview");
+    let question_id = window
+        .update(&mut cx, |view, _, cx| {
+            view.chats[&id]
+                .artifacts
+                .memory
+                .simulate_follow_up(question, cx)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click(
+        &mut cx,
+        Box::leak(format!("{question_id}-use").into_boxed_str()),
+    );
+    window
+        .update(&mut cx, |view, _, cx| {
+            let pane = &view.chats[&id];
+            assert_eq!(
+                pane.composer.read(cx).text(),
+                format!("A different question\n\n{question}")
+            );
+        })
+        .unwrap();
+    cx.simulate_keystrokes("cmd-z");
+    cx.simulate_keystrokes("shift-cmd-a");
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    cx.dispatch_action(crate::CloseTerminal);
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
     for agent in [ChatAgent::Claude, ChatAgent::Gemini, ChatAgent::Codex] {
         window
             .update(&mut cx, |view, _, cx| {
@@ -966,5 +1279,194 @@ fn trimming_preserves_the_reading_anchor_and_turn_actions_even_with_tied_timesta
             window.remove_window();
         })
         .unwrap();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn background_artifact_opens_after_its_agent_without_intercepting_another_chat(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::domain::chat::visualize::{Source, Visual};
+    let (root, _, inputs, window) = open_recording_workspace(cx, "background-artifact");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let (owner, current) = window
+        .update(&mut cx, |view, window, cx| {
+            view.new_chat(window, cx);
+            let owner = view.snapshot.selected_session().unwrap().id;
+            view.new_chat(window, cx);
+            let current = view.snapshot.selected_session().unwrap().id;
+            assert_ne!(owner, current);
+            view.append_chat_draft(current, "Still typing", cx);
+            (owner, current)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let mut first = None;
+    for title in ["Lake", "Lake at night"] {
+        window
+            .update(&mut cx, |view, _, cx| {
+                view.show_chat_artifact(
+                    owner,
+                    Visual {
+                        title: title.into(),
+                        wide: true,
+                        source: Source::Inline(format!("<p>{title}</p>").into()),
+                    },
+                    None,
+                    false,
+                    cx,
+                );
+            })
+            .unwrap();
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        assert!(cx.debug_bounds("artifact-canvas").is_none());
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert_eq!(view.snapshot.selected_session().unwrap().id, current);
+                let composer = view.chats[&current].composer.read(cx);
+                assert_eq!(composer.text(), "Still typing");
+                assert!(composer.focus_handle(cx).is_focused(window));
+                let tabs = &view.snapshot.selected_workspace().unwrap().tabs;
+                let origin = tabs
+                    .iter()
+                    .position(|tab| tab.layout.contains_terminal(owner))
+                    .unwrap();
+                let pane = &tabs[origin + 1].sessions[0];
+                assert_eq!(pane.artifact_owner, Some(owner));
+                assert_eq!(pane.title, title);
+                assert_eq!(*first.get_or_insert(pane.id), pane.id);
+                assert_eq!(view.artifact_panes.len(), 1);
+            })
+            .unwrap();
+    }
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.open_pane(first.unwrap(), window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    click(&mut cx, "artifact-code");
+    click(&mut cx, "artifact-copy");
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "<p>Lake at night</p>"
+    );
+    window
+        .update(&mut cx, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert!(inputs.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn detached_artifact_can_split_with_its_own_agent_even_after_navigating_away(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::domain::chat::visualize::{Source, Visual};
+    use crate::domain::workspace::{PaneLayoutSnapshot, WorkspaceSplitAxis};
+    use gpui::KeyBinding;
+    cx.update(|cx| {
+        cx.bind_keys([
+            crate::artifact_binding(),
+            KeyBinding::new("shift-cmd-d", crate::SplitPaneDown, None),
+        ])
+    });
+    let (root, _, inputs, window) = open_recording_workspace(cx, "split-artifact");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let owner = window
+        .update(&mut cx, |view, window, cx| {
+            view.new_chat(window, cx);
+            let id = view.snapshot.selected_session().unwrap().id;
+            view.show_chat_artifact(
+                id,
+                Visual {
+                    title: "Cash flow".into(),
+                    wide: true,
+                    source: Source::Inline("<p>Quarter</p>".into()),
+                },
+                None,
+                false,
+                cx,
+            );
+            id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "initial open stays in Vibra");
+    window
+        .update(&mut cx, |view, _, cx| {
+            let session = view.snapshot.selected_session().unwrap();
+            assert_eq!(session.artifact_owner, Some(owner));
+            view.detach_artifact(session.id, false, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let unrelated = window
+        .update(&mut cx, |view, window, cx| {
+            view.new_chat(window, cx);
+            view.snapshot.selected_session().unwrap().id
+        })
+        .unwrap();
+    cx.run_until_parked();
+    for axis in [WorkspaceSplitAxis::Horizontal, WorkspaceSplitAxis::Vertical] {
+        assert_eq!(cx.windows().len(), 2, "before split {axis:?}");
+        let mut artifact = crate::ui::visualization::artifact_window(&cx);
+        match axis {
+            WorkspaceSplitAxis::Horizontal => click(&mut artifact, "artifact-split"),
+            WorkspaceSplitAxis::Vertical => artifact.simulate_keystrokes("shift-cmd-d"),
+        }
+        cx.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
+        window.update(&mut cx, |view, _, _| {
+            let tab = view.snapshot.selected_tab().unwrap();
+            assert!(matches!(&tab.layout, PaneLayoutSnapshot::Split { axis: split, .. } if *split == axis));
+            assert_eq!(tab.layout.terminal_ids(), [owner, tab.selected_session_id.unwrap()]);
+            assert_eq!(view.snapshot.selected_session().unwrap().artifact_owner, Some(owner));
+            assert_eq!(view.terminals.len(), 2);
+        }).unwrap();
+        click(&mut cx, "artifact-agent");
+        window
+            .update(&mut cx, |view, window, cx| {
+                assert_eq!(view.snapshot.selected_session().unwrap().id, owner);
+                assert!(
+                    view.chats[&owner]
+                        .composer
+                        .read(cx)
+                        .focus_handle(cx)
+                        .is_focused(window)
+                );
+            })
+            .unwrap();
+        if axis == WorkspaceSplitAxis::Horizontal {
+            assert!(cx.debug_bounds("artifact-to-tab").is_some());
+            window
+                .update(&mut cx, |view, _, cx| {
+                    let id = *view.artifact_panes.keys().next().unwrap();
+                    view.detach_artifact(id, false, cx);
+                })
+                .unwrap();
+            cx.run_until_parked();
+            assert_eq!(cx.windows().len(), 2, "remaining split did not detach");
+        }
+    }
+    window
+        .update(&mut cx, |view, window, cx| {
+            view.close_pane(owner, window, cx);
+            assert!(view.artifact_panes.is_empty());
+            assert!(view.snapshot.chat(unrelated).is_some());
+            assert_eq!(view.terminals.len(), 2);
+            assert!(
+                view.snapshot
+                    .terminal_sessions()
+                    .all(|s| s.artifact_owner.is_none())
+            );
+            window.remove_window();
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+    assert!(inputs.lock().unwrap().is_empty());
     std::fs::remove_dir_all(root).unwrap();
 }

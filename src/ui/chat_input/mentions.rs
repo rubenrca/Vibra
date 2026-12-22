@@ -83,7 +83,7 @@ pub fn reference_ranges(text: &str) -> Vec<Range<usize>> {
         }
         let token = tail.split_whitespace().next().unwrap_or_default();
         offset = start + token.len();
-        if token.eq_ignore_ascii_case("@Visualize") {
+        if token.eq_ignore_ascii_case("@Visualize") || token.eq_ignore_ascii_case("@Artifact") {
             ranges.push(start..offset);
             continue;
         }

@@ -1,0 +1,67 @@
+//! One document per agent session, shared by its window and workspace pane.
+use super::{
+    InsertDraft, Memory, artifacts::ArtifactCanvas, detached::Presentation,
+    visualize::ArtifactTarget,
+};
+use gpui::{App, Context, Entity, Window, prelude::*};
+use std::rc::Rc;
+use uuid::Uuid;
+
+#[derive(Default)]
+pub(crate) struct ArtifactSession {
+    canvas: Option<Entity<ArtifactCanvas>>,
+    presentation: Rc<Presentation>,
+    pub(crate) memory: Memory,
+}
+
+impl ArtifactSession {
+    pub(crate) fn open(&self) -> bool {
+        self.canvas.is_some() && self.presentation.visible()
+    }
+
+    pub(crate) fn mount<T: 'static>(&self, owner: Uuid, window: &Window, cx: &mut Context<T>) {
+        if let Some(canvas) = &self.canvas {
+            self.presentation.mount(owner, canvas, window, cx);
+        }
+    }
+
+    pub(crate) fn collapse(&self, cx: &mut App) {
+        self.presentation.hide(cx);
+    }
+
+    pub(crate) fn reveal(&self, cx: &mut App) {
+        self.presentation.show(true, cx);
+    }
+
+    pub(crate) fn target<'a>(&self, cx: &'a App) -> Option<&'a ArtifactTarget> {
+        self.canvas.as_ref().map(|canvas| canvas.read(cx).target())
+    }
+
+    pub(crate) fn present(
+        &mut self,
+        target: ArtifactTarget,
+        manual: bool,
+        insert: Option<InsertDraft>,
+        cx: &mut App,
+    ) {
+        if let Some(canvas) = &self.canvas {
+            let last = canvas.read(cx).target();
+            if manual || !last.same_file(&target) {
+                self.presentation.show(manual, cx);
+            }
+            canvas.update(cx, |canvas, cx| canvas.publish(target, manual, cx));
+        } else {
+            let presentation = self.presentation.clone();
+            let memory = self.memory.clone();
+            let insert = insert.map(|add| {
+                let host = presentation.clone();
+                Rc::new(move |text: &str, window: &mut Window, cx: &mut App| {
+                    host.with_host(window, cx, |owner, cx| add(text, owner, cx))
+                }) as InsertDraft
+            });
+            self.canvas =
+                Some(cx.new(|cx| ArtifactCanvas::new(target, memory, insert, presentation, cx)));
+            self.presentation.show(manual, cx);
+        }
+    }
+}

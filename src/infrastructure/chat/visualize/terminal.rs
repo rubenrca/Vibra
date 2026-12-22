@@ -40,6 +40,42 @@ fn project_output(cwd: &Path, directory: &Path) -> bool {
 }
 
 impl CodexArtifact {
+    /// A reserved file gives Codex a way to publish an intermediate
+    /// canvas. Only a write to this thread's exact path qualifies. Never
+    /// infer a file by scanning a directory, a shell command or tool output.
+    pub(crate) fn from_edit(thread: Uuid, tool: &str, input: &serde_json::Value) -> Option<Self> {
+        if tool != "apply_patch" || thread.get_version_num() != 7 {
+            return None;
+        }
+        let edit = |path: &str| {
+            let name = path.rsplit('/').next()?;
+            if !canvas_name(name) || !Path::new(path).is_absolute() {
+                return None;
+            }
+            let work = work_directory(thread).is_some_and(|dir| dir.join(name).as_os_str() == path);
+            if !work {
+                // Only a thread's original fragment can be a live draft.
+                // Viewer wrappers and project outputs stay click-only.
+                let root = home()?;
+                if thread_root(&root, thread)?.join(name).as_os_str() != path {
+                    super::native_path(&root, thread, path)?;
+                }
+            }
+            Some(Self {
+                name: name.to_owned(),
+                work,
+                project_output: None,
+                wide: true,
+            })
+        };
+        input["command"].as_str()?.lines().rev().find_map(|line| {
+            let path = line
+                .strip_prefix("*** Add File: ")
+                .or_else(|| line.strip_prefix("*** Update File: "))?;
+            edit(path)
+        })
+    }
+
     pub fn from_reply(thread: Uuid, reply: &str, cwd: Option<&Path>) -> Option<Self> {
         if thread.get_version_num() != 7 || !visualize::possible(reply) {
             return None;
@@ -67,7 +103,7 @@ impl CodexArtifact {
                 if !work
                     && output.is_none()
                     && path != name
-                    && TerminalTarget::local(&path)?.thread != Some(thread)
+                    && ArtifactTarget::local(&path)?.thread != Some(thread)
                 {
                     return None;
                 }
@@ -80,11 +116,11 @@ impl CodexArtifact {
             })
     }
 
-    pub fn in_pane(self, thread: Uuid, cwd: &Path) -> Option<TerminalTarget> {
+    pub fn in_pane(self, thread: Uuid, cwd: &Path) -> Option<ArtifactTarget> {
         if thread.get_version_num() != 7 {
             return None;
         }
-        let title = valid_stem(&self.name)?.replace(['-', '_'], " ");
+        let title = generated_title(valid_stem(&self.name)?);
         let source = if let Some(directory) = self.project_output {
             if self.work || !project_output(cwd, &directory) {
                 return None;
@@ -95,7 +131,7 @@ impl CodexArtifact {
         } else {
             Source::File(self.name)
         };
-        Some(TerminalTarget {
+        Some(ArtifactTarget {
             thread: Some(thread),
             visual: Visual {
                 source,
@@ -106,13 +142,60 @@ impl CodexArtifact {
     }
 }
 
+/// Hooks and viewer links can both name the same fragment. Give their
+/// filename fallback the same label without changing explicit titles.
+fn generated_title(stem: &str) -> String {
+    let mut title = stem
+        .strip_prefix("artifact-")
+        .unwrap_or(stem)
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.is_empty() {
+        return "Artifact".into();
+    }
+    if !title.bytes().any(|c| c.is_ascii_uppercase())
+        && let Some(first) = title.get_mut(..1)
+    {
+        first.make_ascii_uppercase();
+    }
+    title
+}
+
+fn canvas_name(name: &str) -> bool {
+    valid_stem(name).is_some_and(|stem| {
+        stem == "artifact"
+            || stem
+                .strip_prefix("artifact-")
+                .is_some_and(|s| !s.is_empty())
+    })
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TerminalTarget {
+pub struct ArtifactTarget {
     pub thread: Option<Uuid>,
     pub visual: Visual,
 }
 
-impl TerminalTarget {
+impl ArtifactTarget {
+    pub(crate) fn same_file(&self, other: &Self) -> bool {
+        self.thread == other.thread && self.visual.source == other.visual.source
+    }
+
+    /// Only meaningful for a capability-checked hook event. Terminal pixels
+    /// and OSC 8 links can offer a preview, never publish one automatically.
+    pub(crate) fn live_edit(&self) -> bool {
+        matches!(&self.visual.source, Source::TerminalWork(name) | Source::File(name) if canvas_name(name))
+    }
+
+    pub(crate) fn thread_file(&self) -> bool {
+        matches!(
+            self.visual.source,
+            Source::File(_) | Source::TerminalWork(_)
+        )
+    }
+
     /// A TUI with full disk access may withhold the generated link entirely.
     /// Let the user choose the exact fragment, with no search of their project.
     pub fn selected(path: PathBuf) -> Self {
@@ -204,7 +287,7 @@ impl TerminalTarget {
         Some(Self {
             thread: Some(thread),
             visual: Visual {
-                title: stem.replace(['-', '_'], " "),
+                title: generated_title(stem),
                 source: Source::File(leaf.into()),
                 wide: false,
             },
@@ -228,6 +311,55 @@ mod tests {
             "\u{e200}visualize\u{e202}{}\u{e201}",
             serde_json::json!({"path": path.as_ref(), "mode":"wide"})
         )
+    }
+
+    #[test]
+    fn generated_artifact_tab_titles_are_readable_and_preserve_casing() {
+        for (stem, title) in [
+            ("artifact-lake", "Lake"),
+            ("cash_flow", "Cash flow"),
+            ("artifact---lake__at-night", "Lake at night"),
+            ("artifact-iOS-API", "iOS API"),
+            ("artifact-", "Artifact"),
+            ("--", "Artifact"),
+        ] {
+            assert_eq!(generated_title(stem), title);
+        }
+    }
+
+    #[test]
+    fn native_live_edits_require_the_original_fragment_and_exact_thread() {
+        let thread = timestamped(THREAD).unwrap();
+        let root = home().unwrap();
+        let original = thread_root(&root, thread)
+            .unwrap()
+            .join("artifact-moon.html");
+        let publish = |path: &Path| {
+            let input =
+                serde_json::json!({"command": format!("*** Update File: {}", path.display())});
+            CodexArtifact::from_edit(thread, "apply_patch", &input)
+                .and_then(|a| a.in_pane(thread, Path::new("/project")))
+        };
+        let target = publish(&original).unwrap();
+        assert!(target.live_edit());
+        assert_eq!(target.visual.title, "Moon");
+        assert_eq!(
+            target.visual.source,
+            Source::File("artifact-moon.html".into())
+        );
+        for invalid in [
+            thread_root(&root, timestamped(SESSION).unwrap())
+                .unwrap()
+                .join("artifact-moon.html"),
+            root.join(format!(
+                "visualization-viewers/{SESSION}/{THREAD}/.codex-viewers/artifact-moon.html"
+            )),
+            PathBuf::from("/project/output/artifact-moon.html"),
+            PathBuf::from("artifact-moon.html"),
+            original.with_file_name("demo.html"),
+        ] {
+            assert!(publish(&invalid).is_none());
+        }
     }
 
     #[test]
@@ -334,14 +466,14 @@ mod tests {
             "{}/visualization-viewers/{SESSION}/{THREAD}/.codex-viewers/work-plan.html",
             home.display()
         );
-        let target = TerminalTarget::path(home, &viewer).unwrap();
+        let target = ArtifactTarget::path(home, &viewer).unwrap();
         assert_eq!(target.thread.unwrap().to_string(), THREAD);
         assert_eq!(target.visual.source, Source::File("work-plan.html".into()));
         let file = thread_root(home, target.thread.unwrap())
             .unwrap()
             .join("work-plan.html");
         assert_eq!(
-            TerminalTarget::path(home, file.to_str().unwrap()),
+            ArtifactTarget::path(home, file.to_str().unwrap()),
             Some(target)
         );
         for invalid in [
@@ -358,7 +490,7 @@ mod tests {
                 home.display()
             ),
         ] {
-            assert!(TerminalTarget::path(home, &invalid).is_none(), "{invalid}");
+            assert!(ArtifactTarget::path(home, &invalid).is_none(), "{invalid}");
         }
     }
 
@@ -368,7 +500,7 @@ mod tests {
         let id = timestamped(THREAD).unwrap();
         let file = thread_root(&home, id).unwrap().join("demo.html");
         let link = format!("file://{}", file.display()).replace(' ', "%20");
-        let target = TerminalTarget::link(&link).unwrap();
+        let target = ArtifactTarget::link(&link).unwrap();
         let line = format!(
             "\u{e200}visualize\u{e202}{}\u{e201}",
             serde_json::json!({
@@ -376,7 +508,7 @@ mod tests {
             })
         );
         let reference = crate::domain::chat::visualize::reference(&line).unwrap();
-        let raw = TerminalTarget::from_reference(reference).unwrap();
+        let raw = ArtifactTarget::from_reference(reference).unwrap();
         assert_eq!(target.thread, raw.thread);
         assert_eq!(target.visual.source, raw.visual.source);
         assert!(raw.visual.wide);
@@ -388,7 +520,7 @@ mod tests {
             &format!("{link}#a"),
             &link.replace("demo.html", "%2E%2E%2Fdemo.html"),
         ] {
-            assert!(TerminalTarget::link(invalid).is_none());
+            assert!(ArtifactTarget::link(invalid).is_none());
         }
     }
 }

@@ -94,6 +94,9 @@ pub enum TerminalViewEvent {
         code: Option<i32>,
     },
     ProgramTileChanged,
+    ArtifactReady {
+        session_id: Uuid,
+    },
     AgentPresenceChanged {
         session_id: Uuid,
         presence: Option<TerminalAgentPresence>,
@@ -550,7 +553,7 @@ impl TerminalView {
         if presence != self.agent_presence {
             self.agent_presence.clone_from(&presence);
             if !self.codex_foreground() && self.viewer.open() {
-                self.viewer.close();
+                self.viewer.close(cx);
                 cx.notify();
             }
             cx.emit(TerminalViewEvent::AgentPresenceChanged {

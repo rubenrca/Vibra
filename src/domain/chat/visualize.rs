@@ -1,6 +1,6 @@
 //! Visualize content references are meaningful only on their own lines in a
 //! Codex answer. Preserve ordinary Markdown, especially examples in code.
-use std::ops::Range;
+use std::{ops::Range, sync::Arc};
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
 use serde::Deserialize;
@@ -14,12 +14,13 @@ pub const MAX_BYTES: usize = 1_000_000;
 pub enum Source {
     File(String),
     /// File name relative to the host-supplied work directory of a Codex
-    /// terminal thread. Only an authenticated completion event can set this.
+    /// terminal thread. Only an authenticated hook event can set this.
     TerminalWork(String),
     /// A Codex completion identified this file in the active pane's
     /// project output directory. Terminal output alone cannot request it.
     TerminalProject(std::path::PathBuf),
-    Inline(String),
+    /// The canvas, player and history share one immutable source per draft.
+    Inline(Arc<str>),
     /// Only a local file explicitly picked in the native open panel. This
     /// variant is never constructed by parsing a reply or a terminal URL.
     Selected(std::path::PathBuf),
@@ -40,11 +41,34 @@ pub enum Part<'a> {
     Visual(Visual),
 }
 
-pub fn requested(prompt: &str) -> bool {
-    prompt.split_whitespace().any(|word| {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Request {
+    Inline,
+    Artifact,
+}
+
+pub fn request(prompt: &str) -> Option<Request> {
+    let mut request = None;
+    for word in prompt.split_whitespace() {
         let word = word.trim_end_matches([':', ',', '.', '!', '?']);
-        word.eq_ignore_ascii_case("@visualize") || word.eq_ignore_ascii_case("$visualize")
-    })
+        if word.eq_ignore_ascii_case("@artifact") {
+            return Some(Request::Artifact);
+        }
+        if word.eq_ignore_ascii_case("@visualize") || word.eq_ignore_ascii_case("$visualize") {
+            request = Some(Request::Inline);
+        }
+    }
+    request
+}
+
+/// An untagged follow-up continues an open artifact. An explicit Visualize
+/// request stays inline even when the same conversation has a canvas.
+pub fn uses_canvas(prompt: &str, canvas_open: bool) -> bool {
+    match request(prompt) {
+        Some(Request::Artifact) => true,
+        Some(Request::Inline) => false,
+        None => canvas_open,
+    }
 }
 
 pub fn possible(text: &str) -> bool {
@@ -181,7 +205,7 @@ pub fn parts(source: &str, streaming: bool) -> Vec<Part<'_>> {
                         Part::Unavailable
                     } else {
                         Part::Visual(Visual {
-                            source: Source::Inline(text),
+                            source: Source::Inline(text.into()),
                             title: "Visualization".into(),
                             wide,
                         })
@@ -271,22 +295,37 @@ mod tests {
         ));
         let parsed = parts(text, false);
         assert!(
-            matches!(parsed.as_slice(),[Part::Text(_),Part::Visual(Visual{wide:true,source:Source::Inline(s),..}),Part::Text(_)] if s=="<input type=\"range\"><script>1</script>\n"),
+            matches!(parsed.as_slice(),[Part::Text(_),Part::Visual(Visual{wide:true,source:Source::Inline(s),..}),Part::Text(_)] if s.as_ref()=="<input type=\"range\"><script>1</script>\n"),
             "{parsed:?}"
         );
     }
 
     #[test]
     fn detection_does_not_treat_addresses_or_quoted_files_as_tags() {
-        assert!(requested("Show @Visualize: a diagram"));
-        assert!(requested("$visualize test"));
+        assert_eq!(request("Show @Visualize: a diagram"), Some(Request::Inline));
+        assert_eq!(request("$visualize test"), Some(Request::Inline));
+        assert_eq!(request("@Artifact: Lake"), Some(Request::Artifact));
         for prompt in [
             "foo@visualize",
             "@\"visualize\"",
             "@visualizer",
             "$visualize.md",
+            "foo@artifact",
+            "@\"artifact\"",
+            "@artifacts",
         ] {
-            assert!(!requested(prompt));
+            assert_eq!(request(prompt), None);
+        }
+    }
+
+    #[test]
+    fn explicit_visual_requests_override_the_current_canvas_state() {
+        for open in [false, true] {
+            assert_eq!(uses_canvas("Add a sailboat", open), open);
+            assert!(!uses_canvas("@Visualize this", open));
+            assert!(!uses_canvas("$visualize this", open));
+            assert!(uses_canvas("@artifact this", open));
+            assert!(uses_canvas("Use $visualize for this @Artifact", open));
         }
     }
 }

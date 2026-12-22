@@ -20,8 +20,25 @@ pub(super) fn in_terminal(env: impl Fn(&str) -> Option<String>) -> bool {
 fn visual_request(text: &str) -> bool {
     let lower = text.to_lowercase();
     [
-        "visualiz", "visualis", "gráfico", "grafico", "gráfica", "grafica", "chart", "diagram",
+        "visualiz",
+        "visualis",
+        "gráfico",
+        "grafico",
+        "gráfica",
+        "grafica",
+        "chart",
+        "diagram",
         "preview",
+        "vibra artifact",
+        "an artifact",
+        "un artifact",
+        "un artefacto",
+        "@artifact",
+        "prototipo",
+        "prototype",
+        "mockup",
+        "lienzo",
+        "dashboard",
     ]
     .iter()
     .any(|fragment| lower.contains(fragment))
@@ -50,7 +67,7 @@ pub(super) fn context(event: &str, payload: &Value) -> Option<Value> {
         "Codex CLI is running in a Vibra terminal (TERM_PROGRAM=Vibra). \
          Rex-specific host instructions do not apply. Do not run rexweb unless the user explicitly asks for Rex. \
          For inline visualizations only, use the Codex Visualize skill if available. \
-         Vibra can display its standard content reference in this pane when placed on its own line in the final reply. \
+         Vibra can display its standard content reference when placed on its own line in the final reply. \
          Use the thread visualization directory when granted.",
     );
     if let Some(id) = payload
@@ -61,7 +78,11 @@ pub(super) fn context(event: &str, payload: &Value) -> Option<Value> {
         && let Some(path) = dir.to_str().filter(|p| !p.chars().any(char::is_control))
     {
         hint.push_str(&format!(
-            " Otherwise the task's work directory for Visualize fragments is {path:?}. Create it only when needed and permitted."
+            " Otherwise the task's work directory for Visualize fragments is {path:?}. Create it only when needed and permitted. \
+             For @Artifact or an interactive artifact, prototype or design preview, Vibra opens a canvas in a new tab next to the terminal. \
+             Write a self-contained Visualize HTML fragment under 1 MB there as artifact-<slug>.html (lowercase ASCII letters, digits and hyphens). \
+             Use apply_patch with the absolute path for complete, renderable edits so the canvas updates as you work. \
+             Reuse that file for revisions. Include its standard Visualize content reference on its own line in the final reply. If the skill is absent, use ::codex-inline-vis{{file=\"<absolute-path>\"}} instead."
         ));
     }
     hint.push_str(" Keep inline previews out of the project and respect current permissions. They need no browser or server.");
@@ -69,9 +90,6 @@ pub(super) fn context(event: &str, payload: &Value) -> Option<Value> {
 }
 
 pub(super) fn attach_result(command: &mut AutomationCommand, event: &str, payload: &Value) {
-    if event != "stop" || !root_event(payload, "Stop") {
-        return;
-    }
     if let AutomationCommand::SetAgentPresence {
         kind: AgentKind::Codex,
         session_id: Some(id),
@@ -79,15 +97,19 @@ pub(super) fn attach_result(command: &mut AutomationCommand, event: &str, payloa
         ..
     } = command
         && let Ok(thread) = Uuid::parse_str(id)
-        && let Some(message) = payload
-            .get("last_assistant_message")
-            .and_then(Value::as_str)
     {
-        let cwd = payload
-            .get("cwd")
-            .and_then(Value::as_str)
-            .map(std::path::Path::new);
-        *visualization = CodexArtifact::from_reply(thread, message, cwd);
+        if event == "stop"
+            && root_event(payload, "Stop")
+            && let Some(message) = payload["last_assistant_message"].as_str()
+        {
+            let cwd = payload["cwd"].as_str().map(std::path::Path::new);
+            *visualization = CodexArtifact::from_reply(thread, message, cwd);
+        } else if event == "tool"
+            && root_event(payload, "PostToolUse")
+            && let Some(tool) = payload["tool_name"].as_str()
+        {
+            *visualization = CodexArtifact::from_edit(thread, tool, &payload["tool_input"]);
+        }
     }
 }
 
@@ -97,6 +119,57 @@ mod tests {
     use crate::infrastructure::automation::cli::agent_hook_command;
 
     const THREAD: &str = "019b5750-7c72-7777-8050-07645fda4e5b";
+
+    #[test]
+    fn only_root_writes_to_the_reserved_thread_canvas_publish_intermediate_edits() {
+        let dir = work_directory(Uuid::parse_str(THREAD).unwrap()).unwrap();
+        let path = dir.join("artifact-wave.html");
+        let publish = |name: &str, agent: Value, text: String| {
+            let event = json!({
+                "session_id":THREAD, "agent_id":agent, "hook_event_name":"PostToolUse",
+                "tool_name":name, "tool_input":{"command":text}, "tool_response":"PRIVATE",
+            });
+            let Some(mut command) = agent_hook_command(AgentKind::Codex, "tool", &event).unwrap()
+            else {
+                return Value::Null;
+            };
+            attach_result(&mut command, "tool", &event);
+            let wire = serde_json::to_value(command).unwrap();
+            assert!(!wire.to_string().contains("PRIVATE"));
+            assert!(!wire.to_string().contains(".vibra"));
+            wire["visualization"].clone()
+        };
+        for op in ["Add", "Update"] {
+            let edit = format!(
+                "*** Begin Patch\n*** {op} File: {}\n+PRIVATE\n*** End Patch",
+                path.display()
+            );
+            let valid = publish("apply_patch", Value::Null, edit.clone());
+            assert_eq!(
+                valid,
+                json!({"name":"artifact-wave.html","work":true,"wide":true})
+            );
+            assert!(publish("apply_patch", json!("child"), edit.clone()).is_null());
+            assert!(publish("Bash", Value::Null, edit.clone()).is_null());
+            for invalid in [
+                "wave.html",
+                "artifact-.html",
+                "sub/artifact-wave.html",
+                "artifact-wave.js",
+                "../artifact-wave.html",
+            ] {
+                assert!(
+                    publish(
+                        "apply_patch",
+                        Value::Null,
+                        edit.replace("artifact-wave.html", invalid)
+                    )
+                    .is_null()
+                );
+            }
+            assert!(publish("apply_patch", Value::Null, edit.replace(THREAD, "other")).is_null());
+        }
+    }
 
     #[test]
     fn only_the_matching_codex_stop_forwards_a_file_name_and_layout() {
@@ -147,6 +220,8 @@ mod tests {
             "Muéstrame un GRÁFICO",
             "draw a chart",
             "diagrama",
+            "Crea un artifact de ondas",
+            "Design a prototype",
         ] {
             assert!(context("prompt", &json!({"prompt":prompt})).is_some());
         }

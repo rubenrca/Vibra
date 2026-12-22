@@ -1,3 +1,4 @@
+mod artifacts;
 pub mod layout;
 mod migrate;
 mod ops;

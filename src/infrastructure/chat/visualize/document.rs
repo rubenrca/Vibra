@@ -2,6 +2,7 @@
 //! and UI state all stay in an opaque-origin child with no native commands.
 use crate::domain::chat::visualize::MAX_BYTES;
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use std::sync::Arc;
 
 pub(super) const SLOT: &str = "<!--__INLINE_VISUALIZATION_FRAGMENT__-->";
 const LIBRARIES: &[&str] = &[
@@ -24,7 +25,7 @@ pub struct Theme {
 }
 
 pub struct Document {
-    pub fragment: String,
+    pub fragment: Arc<str>,
     kit: Option<(String, String)>,
     pub uses_libraries: bool,
 }
@@ -45,7 +46,7 @@ fn policy(frame: bool, libraries: bool) -> String {
 }
 
 impl Document {
-    pub(super) fn new(fragment: String, kit: Option<(String, String)>) -> Option<Self> {
+    pub(super) fn new(fragment: Arc<str>, kit: Option<(String, String)>) -> Option<Self> {
         if fragment.len() > MAX_BYTES || fragment.contains('\0') || fragment.trim().is_empty() {
             return None;
         }
@@ -59,6 +60,54 @@ impl Document {
     }
 
     pub fn html(&self, theme: Theme, allow_libraries: bool, state: &str) -> String {
+        self.build(theme, allow_libraries, state, include_str!("shell.js"), "")
+    }
+
+    pub fn canvas_html(&self, theme: Theme, allow_libraries: bool, state: &str) -> String {
+        self.build(
+            theme,
+            allow_libraries,
+            state,
+            include_str!("shell.js"),
+            include_str!("reference.js"),
+        )
+    }
+
+    /// Called only with the destination returned by the native save panel.
+    pub fn save_html(&self, path: &std::path::Path, theme: Theme) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            path.is_absolute()
+                && path
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("html")),
+            "Invalid HTML destination"
+        );
+        crate::infrastructure::paths::atomic_write(path, self.export_html(theme).as_bytes())
+    }
+
+    /// An export is a fresh offline copy. Never serialize widget state,
+    /// borrowed library permissions or a native message handler.
+    pub fn export_html(&self, theme: Theme) -> String {
+        self.build(
+            theme,
+            false,
+            "",
+            r#"(data) => {
+            document.getElementById("visual").srcdoc = new TextDecoder().decode(
+                Uint8Array.from(atob(data), c => c.charCodeAt(0)));
+        }"#,
+            "",
+        )
+    }
+
+    fn build(
+        &self,
+        theme: Theme,
+        allow_libraries: bool,
+        state: &str,
+        shell: &str,
+        reference: &str,
+    ) -> String {
         let online = self.uses_libraries && allow_libraries;
         let (styles, runtime) = self
             .kit
@@ -72,7 +121,6 @@ impl Document {
             ""
         };
         let bridge = include_str!("frame.js");
-        let shell = include_str!("shell.js");
         let inner = policy(true, online);
         let outer = policy(false, online);
         let scheme = if theme.dark { "dark" } else { "light" };
@@ -90,7 +138,7 @@ impl Document {
 <style>{css}{styles}
 :root{{color-scheme:{scheme};--color-background-primary:#{bg:06x};--background:#{bg:06x};--color-text-primary:#{fg:06x};--foreground:#{fg:06x};--primary:#{accent:06x}}}
 html>body{{margin:0;padding:0;min-width:0;height:auto;overflow-wrap:anywhere}}
-</style></head><body><script>({bridge})("{saved}")</script>{content}</body></html>"#
+</style></head><body><script>({bridge})("{saved}");{reference}</script>{content}</body></html>"#
         );
         let payload = STANDARD.encode(frame);
         format!(

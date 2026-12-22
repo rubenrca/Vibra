@@ -57,6 +57,11 @@ struct JobState {
 }
 
 impl ChatJob {
+    #[cfg(test)]
+    pub(crate) fn without_worker() -> Self {
+        Self::new(async_channel::bounded(1).1)
+    }
+
     fn new(baseline: Receiver<()>) -> Self {
         Self(Arc::new(JobState {
             baseline,

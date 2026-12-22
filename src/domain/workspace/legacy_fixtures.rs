@@ -1,6 +1,6 @@
 //! Constructors and operations for pre-redesign fixtures. They deliberately
 //! allow multiple workspaces per project to exercise migration and restoration;
-//! runtime code can only open tabs through `open_tab_in_project`.
+//! runtime projects use a single workspace for all their tabs.
 
 use super::*;
 use std::path::Path;

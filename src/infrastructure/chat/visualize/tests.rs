@@ -107,7 +107,7 @@ fn inner(doc: &str) -> String {
 #[test]
 fn document_keeps_model_text_and_saved_state_out_of_the_outer_page() {
     let text = "</script></iframe><script>window.inlineSample=42</script>";
-    let document = Document::new(text.to_owned(), None).unwrap();
+    let document = Document::new(text.into(), None).unwrap();
     let html = document.html(Theme::default(), true, "</script>state-attack");
     assert!(!html.contains("inlineSample") && !html.contains("state-attack"));
     assert!(html.contains("sandbox=\"allow-scripts\""));
@@ -122,10 +122,28 @@ fn document_keeps_model_text_and_saved_state_out_of_the_outer_page() {
 }
 
 #[test]
+fn exported_artifact_is_a_fresh_offline_copy_in_the_same_sandbox() {
+    let content = r#"<script src="https://cdn.jsdelivr.net/demo.js"></script><p>Demo</p>"#;
+    let doc = Document::new(content.into(), None).unwrap();
+    let preview = doc.html(Theme::default(), true, "private local state");
+    let copy = doc.export_html(Theme::default());
+    assert!(preview.contains("window.webkit"));
+    assert!(!copy.contains("window.webkit"));
+    assert!(copy.contains(r#"sandbox="allow-scripts""#));
+    assert!(!copy.contains("allow-same-origin"));
+    assert!(!copy.contains("https://cdn.jsdelivr.net"));
+    let frame = inner(&copy);
+    assert!(frame.contains(content));
+    assert!(!frame.contains(&STANDARD.encode("private local state")));
+    assert!(frame.contains("connect-src 'none'"));
+    assert_eq!(frame.matches("https://cdn.jsdelivr.net").count(), 1);
+}
+
+#[test]
 fn external_libraries_require_separate_consent_and_never_enable_fetch() {
     let library = "https://cdn.jsdelivr.net";
     let doc = Document::new(
-        format!(r#"<script src="{library}/example"></script>"#),
+        format!(r#"<script src="{library}/example"></script>"#).into(),
         None,
     )
     .unwrap();
@@ -185,18 +203,24 @@ fn actual_webkit_bridge_accepts_only_the_sandboxed_state_channel() {
     let installed = kit(home().as_deref());
     for assets in std::iter::once(None).chain(installed.map(Some)) {
         let doc = Document::new(probe.into(), assets).unwrap();
-        let html = doc.html(Theme::default(), false, r#"{"privateContent":41}"#);
-        let mut child = Command::new(&executable)
-            .stdin(Stdio::piped())
-            .spawn()
-            .unwrap();
-        child
-            .stdin
-            .take()
-            .unwrap()
-            .write_all(html.as_bytes())
-            .unwrap();
-        assert!(child.wait().unwrap().success());
+        let state = r#"{"privateContent":41}"#;
+        for (canvas, html) in [
+            (false, doc.html(Theme::default(), false, state)),
+            (true, doc.canvas_html(Theme::default(), false, state)),
+        ] {
+            let mut command = Command::new(&executable);
+            if canvas {
+                command.arg("--canvas");
+            }
+            let mut child = command.stdin(Stdio::piped()).spawn().unwrap();
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(html.as_bytes())
+                .unwrap();
+            assert!(child.wait().unwrap().success());
+        }
     }
 }
 
@@ -206,7 +230,7 @@ fn a_file_selected_by_the_user_can_be_previewed_without_trusting_a_terminal_path
     let path = root.0.join("My selected file.html");
     let content = "<div id='widget'>Selected content</div>";
     fs::write(&path, content).unwrap();
-    assert!(TerminalTarget::link(&format!("file://{}", path.display())).is_none());
+    assert!(ArtifactTarget::link(&format!("file://{}", path.display())).is_none());
     assert!(
         load(
             Source::File(path.to_string_lossy().to_string()),
@@ -214,9 +238,9 @@ fn a_file_selected_by_the_user_can_be_previewed_without_trusting_a_terminal_path
         )
         .is_none()
     );
-    let target = TerminalTarget::selected(path.clone());
+    let target = ArtifactTarget::selected(path.clone());
     let loaded = load(target.visual.source, target.thread).unwrap();
-    assert_eq!(loaded.fragment, content);
+    assert_eq!(loaded.fragment.as_ref(), content);
     assert_eq!(target.visual.title, "My selected file");
     let alias = root.0.join("symlink.html");
     symlink(&path, &alias).unwrap();
@@ -229,4 +253,18 @@ fn a_file_selected_by_the_user_can_be_previewed_without_trusting_a_terminal_path
         .set_len(MAX_BYTES as u64 + 1)
         .unwrap();
     assert!(selected_fragment(&path).is_none());
+}
+
+#[test]
+fn element_references_are_only_available_inside_the_interactive_canvas() {
+    let doc = Document::new("<input>".into(), None).unwrap();
+    let canvas = inner(&doc.canvas_html(Theme::default(), false, ""));
+    let exported = inner(&doc.export_html(Theme::default()));
+    let inline = inner(&doc.html(Theme::default(), false, ""));
+    assert!(!exported.contains("Selected element"));
+    assert!(!inline.contains("Selected element"));
+    assert!(canvas.contains("Selected element"));
+    assert!(canvas.contains("!event.isTrusted || !event.altKey"));
+    assert!(canvas.contains("navigator.userActivation?.isActive"));
+    assert!(!canvas.contains("messageHandlers."));
 }

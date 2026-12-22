@@ -138,6 +138,8 @@ impl Tile {
 
     // The four shells share a monochrome finish and a 32 × 24 drawing grid.
     pub(crate) const TERMINAL: Self = Self::new("tile-marks/prompt.svg", 0x303030, 0x090909, 0.95);
+    pub(crate) const ARTIFACT: Self =
+        Self::new("chrome-icons/artifact.svg", 0x759df6, 0x414abe, 0.8);
 
     pub(crate) fn agent(name: &str) -> Option<Self> {
         let kind = AgentKind::ALL

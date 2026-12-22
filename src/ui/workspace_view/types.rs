@@ -184,6 +184,8 @@ pub(super) enum ContextMenuAction {
     RemoveProject,
     ToggleProjectPin,
     ClosePane,
+    DetachArtifact,
+    RevealArtifactOwner,
     CloseTab,
     CloseReview,
     CloseTool(ToolTab),

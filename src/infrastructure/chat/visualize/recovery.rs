@@ -1,7 +1,7 @@
 //! Recover a withheld link on an explicit click. A resumed TUI has no
 //! SessionStart hook until its next prompt. Only the local thread identified
 //! by this pane may supply a result, never the newest HTML file in a folder.
-use super::{CodexArtifact, TerminalTarget, home, open_regular, read_regular};
+use super::{ArtifactTarget, CodexArtifact, home, open_regular, read_regular};
 use crate::infrastructure::terminal_support::codex_resume_id;
 use chrono::DateTime;
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub fn recover_terminal_result(
     pid: u32,
     title: &str,
     cwd: &Path,
-) -> Option<TerminalTarget> {
+) -> Option<ArtifactTarget> {
     let root = home()?.canonicalize().ok()?;
     let id = session
         .or_else(|| codex_resume_id(pid))
@@ -103,7 +103,7 @@ struct Fields {
     last_agent_message: Option<String>,
 }
 
-fn recover(root: &Path, id: Uuid, cwd: &Path) -> Option<TerminalTarget> {
+fn recover(root: &Path, id: Uuid, cwd: &Path) -> Option<ArtifactTarget> {
     let mut file = open_regular(&transcript(root, id)?)?;
     let mut first = Vec::new();
     BufReader::new((&mut file).take(1024 * 1024))
@@ -206,7 +206,7 @@ mod tests {
             }
         }
 
-        fn get(&self) -> Option<TerminalTarget> {
+        fn get(&self) -> Option<ArtifactTarget> {
             let id = index_match(&self.home, "Landscape")?;
             recover(&self.home, id, &self.cwd)
         }
@@ -229,7 +229,7 @@ mod tests {
             Source::TerminalProject(f.file.clone())
         );
         let loaded = super::super::load(target.visual.source, target.thread).unwrap();
-        assert_eq!(loaded.fragment, "<svg><animate/></svg>");
+        assert_eq!(loaded.fragment.as_ref(), "<svg><animate/></svg>");
         assert!(recover(&f.home, f.thread, &f.home).is_none());
         assert!(index_match(&f.home, "Landscap…").is_none());
         let entry = fs::read_to_string(&f.index).unwrap();

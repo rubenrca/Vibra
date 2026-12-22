@@ -214,7 +214,11 @@ pub struct SessionSnapshot {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_task_title: Option<String>,
     pub working_directory: String,
-    /// Absent for a Ghostty surface. Both kinds share the layout and tab IDs.
+    /// Native chat panes share the same layout and tab IDs as Ghostty.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<crate::domain::chat::ChatSession>,
+    /// A live canvas belongs to an existing agent session. The persistence
+    /// boundary removes these leaves, including the references in the layout.
+    #[serde(skip)]
+    pub artifact_owner: Option<Uuid>,
 }

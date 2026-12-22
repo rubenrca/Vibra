@@ -65,7 +65,7 @@ pub struct WorkspaceRepository {
 }
 
 fn encode_workspace(snapshot: &WorkspaceSnapshot) -> Result<Vec<u8>> {
-    serde_json::to_vec(snapshot).context("could not serialize the workspace")
+    serde_json::to_vec(snapshot.for_storage().as_ref()).context("could not serialize the workspace")
 }
 
 impl WorkspaceRepository {
@@ -350,6 +350,30 @@ mod tests {
         oversized.projects[0].name = "x".repeat(MAX_WORKSPACE_BYTES as usize);
         assert!(repository.save(&oversized).is_err());
         assert_eq!(fs::read(&path).unwrap(), original);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn saved_workspace_never_reopens_a_live_artifact_as_a_shell() {
+        let root = std::env::temp_dir().join(format!("vibra-artifact-save-{}", Uuid::new_v4()));
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join("workspace.json");
+        let repository = WorkspaceRepository::at(&path);
+        let mut live = WorkspaceSnapshot::default();
+        live.create_workspace(&root);
+        let original = live.clone();
+        let owner = live.selected_session().unwrap().id;
+        let id = live
+            .open_artifact_tab(owner, "Temporary dashboard", true)
+            .unwrap();
+        repository.save(&live).unwrap();
+        assert_eq!(live.selected_session().unwrap().id, id);
+        assert_eq!(repository.load().unwrap().unwrap(), original);
+        assert!(
+            !fs::read_to_string(path)
+                .unwrap()
+                .contains("Temporary dashboard")
+        );
         fs::remove_dir_all(root).unwrap();
     }
 

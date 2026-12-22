@@ -36,13 +36,14 @@ impl FollowUp {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Default, PartialEq)]
 pub struct Signal {
     pub height: f32,
     pub state: Option<String>,
     pub follow_up: Option<FollowUp>,
     pub content_error: bool,
     pub terminated: bool,
+    pub pointer_down: bool,
 }
 
 #[repr(C)]
@@ -74,10 +75,65 @@ unsafe extern "C" {
         report: Callback,
         inline_chat: bool,
     ) -> *mut c_void;
-    fn vibra_visual_place(view: *mut c_void, parent: *mut c_void, full: Rect, clip: Rect);
+    fn vibra_visual_place(
+        view: *mut c_void,
+        parent: *mut c_void,
+        full: Rect,
+        clip: Rect,
+        radius: f64,
+    );
+    fn vibra_artifact_menu(
+        parent: *mut c_void,
+        anchor: Rect,
+        entries: *const u8,
+        len: usize,
+        context: *mut c_void,
+        done: unsafe extern "C" fn(*mut c_void, i32),
+    );
     fn vibra_visual_hide(view: *mut c_void);
     fn vibra_visual_expand(view: *mut c_void, wide: bool);
     fn vibra_visual_destroy(view: *mut c_void);
+}
+
+#[derive(serde::Serialize)]
+pub(crate) struct MenuEntry {
+    pub title: &'static str,
+    pub symbol: &'static str,
+    /// Command shortcut, uppercase for Command-Shift. Empty for none.
+    pub key: &'static str,
+}
+
+pub(crate) fn artifact_menu(
+    window: &Window,
+    anchor: Bounds<Pixels>,
+    entries: &[MenuEntry],
+) -> Option<async_channel::Receiver<usize>> {
+    unsafe extern "C" fn finish(context: *mut c_void, index: i32) {
+        // AppKit calls once, even for cancellation or a closed window.
+        let sender = unsafe { Box::from_raw(context.cast::<Sender<usize>>()) };
+        if let Ok(index) = usize::try_from(index) {
+            let _ = sender.try_send(index);
+        }
+    }
+    let RawWindowHandle::AppKit(handle) = HasWindowHandle::window_handle(window).ok()?.as_raw()
+    else {
+        return None;
+    };
+    let json = serde_json::to_vec(entries).ok()?;
+    let (send, receive) = async_channel::bounded::<usize>(1);
+    // The bridge copies the entries synchronously and owns the sender until
+    // the native menu is dismissed. Neither side holds a GPUI context.
+    unsafe {
+        vibra_artifact_menu(
+            handle.ns_view.as_ptr(),
+            anchor.into(),
+            json.as_ptr(),
+            json.len(),
+            Box::into_raw(Box::new(send)).cast(),
+            finish,
+        );
+    }
+    Some(receive)
 }
 
 unsafe extern "C" fn report(
@@ -116,6 +172,7 @@ unsafe extern "C" fn report(
         follow_up,
         content_error: status == 1,
         terminated: status == 2,
+        pointer_down: status == 4,
     });
 }
 
@@ -143,7 +200,7 @@ impl Surface {
         })
     }
 
-    pub fn place(&self, window: &Window, full: Bounds<Pixels>, clip: Bounds<Pixels>) {
+    pub fn place(&self, window: &Window, full: Bounds<Pixels>, clip: Bounds<Pixels>, radius: f32) {
         if let Ok(handle) = HasWindowHandle::window_handle(window)
             && let RawWindowHandle::AppKit(handle) = handle.as_raw()
         {
@@ -153,6 +210,7 @@ impl Surface {
                     handle.ns_view.as_ptr(),
                     full.into(),
                     clip.into(),
+                    radius.into(),
                 )
             }
         } else {

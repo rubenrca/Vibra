@@ -123,7 +123,7 @@ impl WorkspaceView {
         let visible = snapshot.painted_session_ids();
         let deferred_terminals = snapshot
             .terminal_sessions()
-            .filter(|session| session.chat.is_none() && !visible.contains(&session.id))
+            .filter(|session| session.is_terminal() && !visible.contains(&session.id))
             .map(|session| session.id)
             .collect();
         let mut view = Self {
@@ -143,6 +143,8 @@ impl WorkspaceView {
             _diff_subscription: diff_subscription,
             pending_focus_session: None,
             chats: HashMap::new(),
+            artifact_panes: HashMap::new(),
+            pending_artifact_tabs: HashSet::new(),
             chat_catalog: Default::default(),
             terminals: HashMap::new(),
             terminal_subscriptions: HashMap::new(),

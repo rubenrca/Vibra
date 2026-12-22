@@ -114,6 +114,19 @@ impl WorkspaceView {
         let mut view = div()
             .id(SharedString::from(format!("chat-{id}")))
             .debug_selector(move || format!("chat-view-{id}"))
+            .when(pane.artifacts.target(cx).is_some(), |d| {
+                d.on_action(
+                    cx.listener(move |view, _: &crate::ToggleArtifact, window, cx| {
+                        if let Some(pane) = view.chats.get_mut(&id) {
+                            pane.artifacts.reveal(cx);
+                            view.pending_artifact_tabs.insert(id);
+                            pane.scroll.follow_latest();
+                            view.focus_terminal(id, window, cx);
+                            cx.notify();
+                        }
+                    }),
+                )
+            })
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))

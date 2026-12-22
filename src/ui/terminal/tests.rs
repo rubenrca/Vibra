@@ -1518,11 +1518,31 @@ fn dropping_images_leaves_the_bracketed_payload_unchanged_and_cli_images_take_pr
     std::fs::remove_dir_all(root).unwrap();
 }
 
-#[gpui::test]
-fn codex_viewer_links_preview_in_their_own_terminal_without_pty_or_browser_input(
+fn artifact_terminal(
     cx: &mut TestAppContext,
-) {
-    let (port, handle) = mock_port();
+    handle: &Arc<MockTerminalHandle>,
+) -> (PathBuf, gpui::Entity<TerminalView>, gpui::VisualTestContext) {
+    let (root, terminal, mut cx) = crate::ui::workspace_view::artifact_workspace(cx);
+    terminal.update(&mut cx, |view, cx| {
+        view.handle = Some(handle.clone());
+        view.refresh_agent_presence(cx);
+        cx.notify();
+    });
+    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    (root, terminal, cx)
+}
+
+fn close_artifact_workspace(root: PathBuf, cx: &mut gpui::VisualTestContext) {
+    cx.update(|window, _| window.remove_window());
+    cx.run_until_parked();
+    assert!(cx.windows().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
+fn codex_links_require_a_click_and_do_not_intercept_terminal_input(cx: &mut TestAppContext) {
+    cx.update(|cx| cx.bind_keys([crate::artifact_binding()]));
+    let (_, handle) = mock_port();
     let mut frame = handle.snapshot().as_ref().clone();
     let home = crate::infrastructure::chat::visualize::home().unwrap();
     let uuid = "019b5750-7c72-7777-8050-07645fda4e5b";
@@ -1534,8 +1554,8 @@ fn codex_viewer_links_preview_in_their_own_terminal_without_pty_or_browser_input
     *handle.frame.lock().unwrap() = Some(Arc::new(frame));
     *handle.program.lock().unwrap() = Some("claude".into());
     *handle.foreground.lock().unwrap() = Some(40);
-    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
-    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    let (root, terminal, mut workspace) = artifact_terminal(cx, &handle);
+    let cx = &mut workspace;
     let id = terminal.update(cx, |view, cx| {
         view.refresh_agent_presence(cx);
         assert!(!view.open_visual_link(&uri, cx));
@@ -1552,26 +1572,35 @@ fn codex_viewer_links_preview_in_their_own_terminal_without_pty_or_browser_input
     cx.simulate_click(trigger.center(), Modifiers::none());
     cx.run_until_parked();
     terminal.update(cx, |view, _| assert!(view.viewer.open()));
-    cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
-    let question = "Explain the January figure.";
-    let review_id = terminal.update(cx, |view, cx| {
-        view.viewer.memory.simulate_follow_up(question, cx)
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    assert!(handle.inputs.lock().unwrap().is_empty());
+    // Return to the agent tab before typing in the original terminal.
+    cx.simulate_keystrokes("shift-cmd-a");
+    cx.simulate_input("x");
+    cx.run_until_parked();
+    assert_eq!(handle.inputs.lock().unwrap().as_slice(), [b"x"]);
+    terminal.update(cx, |view, cx| {
+        assert!(view.viewer.open());
+        view.start_search(cx);
+        assert!(view.viewer.open());
+        view.close_search(true, cx);
     });
+    assert!(cx.debug_bounds("artifact-canvas").is_none());
+    cx.simulate_keystrokes("shift-cmd-a");
+    cx.dispatch_action(crate::CloseTerminal);
     cx.run_until_parked();
-    assert_eq!(
-        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
-        "unchanged"
-    );
-    let use_id = Box::leak(format!("{review_id}-use").into_boxed_str());
-    let use_button = cx.debug_bounds(use_id).unwrap().center();
-    cx.simulate_click(use_button, Modifiers::none());
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.debug_bounds(open).is_some());
+    cx.simulate_keystrokes("shift-cmd-a");
     cx.run_until_parked();
-    assert_eq!(
-        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
-        question
-    );
-    cx.simulate_input("do not send");
-    cx.simulate_keystrokes("enter escape");
+    terminal.update(cx, |view, _| assert!(view.viewer.open()));
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    cx.simulate_keystrokes("shift-cmd-a");
+    cx.simulate_keystrokes("shift-cmd-a");
+    cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1, "reveal should reuse the same tab");
+    cx.dispatch_action(crate::CloseTerminal);
     cx.run_until_parked();
     terminal.update(cx, |view, cx| {
         assert!(!view.viewer.open());
@@ -1582,21 +1611,22 @@ fn codex_viewer_links_preview_in_their_own_terminal_without_pty_or_browser_input
         view.refresh_agent_presence(cx);
         assert!(!view.viewer.open());
     });
-    assert!(handle.inputs.lock().unwrap().is_empty());
-    assert_eq!(handle.resizes.lock().unwrap().len(), 1);
+    assert_eq!(handle.inputs.lock().unwrap().as_slice(), [b"x"]);
+    assert!(handle.resizes.lock().unwrap().len() > 1);
+    close_artifact_workspace(root, cx);
 }
 
 #[gpui::test]
-fn completed_codex_artifact_needs_no_visible_url_and_expires_at_the_next_turn(
+fn authenticated_canvas_survives_prompts_and_respects_collapse_until_session_end(
     cx: &mut TestAppContext,
 ) {
     use crate::infrastructure::chat::visualize::CodexArtifact;
 
-    let (port, handle) = mock_port();
+    let (_, handle) = mock_port();
     *handle.foreground.lock().unwrap() = Some(41);
     *handle.program.lock().unwrap() = Some("codex".into());
-    let (terminal, cx) = cx.add_window_view(|_, cx| spawn_terminal(port, cx));
-    cx.update(|window, cx| terminal.read(cx).focus_handle.focus(window));
+    let (root, terminal, mut workspace) = artifact_terminal(cx, &handle);
+    let cx = &mut workspace;
     let thread = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5b").unwrap();
     let target = || {
         CodexArtifact::from_reply(thread, "::codex-inline-vis{file=\"demo.html\"}", None)
@@ -1610,14 +1640,28 @@ fn completed_codex_artifact_needs_no_visible_url_and_expires_at_the_next_turn(
     let open: &'static str = Box::leak(format!("open-terminal-visual-{id}").into_boxed_str());
     cx.run_until_parked();
     assert!(cx.debug_bounds(open).is_none());
+    let resizes = handle.resizes.lock().unwrap().len();
     terminal.update(cx, |view, cx| {
         view.set_codex_result(Some(thread), target(), cx)
     });
     cx.run_until_parked();
+    assert_eq!(cx.windows().len(), 1);
+    assert!(cx.debug_bounds("artifact-canvas").is_some());
+    assert_eq!(handle.resizes.lock().unwrap().len(), resizes);
+    assert!(cx.debug_bounds(open).is_none());
+    terminal.update(cx, |view, cx| {
+        assert!(view.viewer.open());
+        view.set_codex_result(Some(thread), None, cx);
+        assert!(view.viewer.open());
+        view.viewer.close(cx);
+        view.set_codex_result(Some(thread), target(), cx);
+        assert!(!view.viewer.open());
+    });
+    cx.run_until_parked();
     assert!(cx.debug_bounds(open).is_some());
     terminal.update(cx, |view, cx| {
+        view.set_codex_result(Some(Uuid::new_v4()), None, cx);
         assert!(!view.viewer.open());
-        view.set_codex_result(Some(thread), None, cx);
     });
     cx.run_until_parked();
     assert!(cx.debug_bounds(open).is_none());
@@ -1636,7 +1680,52 @@ fn completed_codex_artifact_needs_no_visible_url_and_expires_at_the_next_turn(
     cx.run_until_parked();
     assert!(cx.debug_bounds(open).is_none());
     assert!(handle.inputs.lock().unwrap().is_empty());
-    assert_eq!(handle.resizes.lock().unwrap().len(), 1);
+    assert!(handle.resizes.lock().unwrap().len() > 1);
+    close_artifact_workspace(root, cx);
+}
+
+#[gpui::test]
+fn artifact_follow_ups_require_explicit_copy_and_never_send_input(cx: &mut TestAppContext) {
+    let (_, handle) = mock_port();
+    *handle.foreground.lock().unwrap() = Some(41);
+    *handle.program.lock().unwrap() = Some("codex".into());
+    let (root, terminal, mut workspace) = artifact_terminal(cx, &handle);
+    let cx = &mut workspace;
+    let temp = std::env::temp_dir().join(format!("vibra-artifact-{}.html", Uuid::new_v4()));
+    std::fs::write(&temp, "<p>January</p>").unwrap();
+    terminal.update(cx, |view, cx| {
+        view.refresh_agent_presence(cx);
+        view.open_visual(
+            crate::infrastructure::chat::visualize::ArtifactTarget::selected(temp.clone()),
+            cx,
+        );
+    });
+    cx.run_until_parked();
+    std::fs::remove_file(&temp).unwrap();
+    cx.write_to_clipboard(ClipboardItem::new_string("unchanged".into()));
+    let question = "Explain the January figure.";
+    let review_id = terminal.update(cx, |view, cx| {
+        view.viewer
+            .artifacts
+            .memory
+            .simulate_follow_up(question, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        "unchanged"
+    );
+    let use_id = Box::leak(format!("{review_id}-use").into_boxed_str());
+    assert_eq!(cx.windows().len(), 1);
+    let use_button = cx.debug_bounds(use_id).unwrap().center();
+    cx.simulate_click(use_button, Modifiers::none());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.update(|_, cx| cx.read_from_clipboard().unwrap().text().unwrap()),
+        question
+    );
+    assert!(handle.inputs.lock().unwrap().is_empty());
+    close_artifact_workspace(root, cx);
 }
 
 #[gpui::test]
@@ -1756,4 +1845,25 @@ fn only_live_visible_panes_keep_a_clock_and_hidden_panes_receive_wakeups(cx: &mu
         view.set_surface_visible(true, true, cx);
         assert!(view.idle_task.is_none());
     });
+}
+
+impl TerminalView {
+    /// Exercise the workspace/tab lifecycle with the same foreground detection
+    /// and artifact entry point used by the terminal's manual file picker.
+    pub(in crate::ui) fn mock_codex_artifact(
+        &mut self,
+        path: PathBuf,
+        cx: &mut Context<Self>,
+    ) -> crate::ui::visualization::Memory {
+        let (_, handle) = mock_port();
+        *handle.foreground.lock().unwrap() = Some(41);
+        *handle.program.lock().unwrap() = Some("codex".into());
+        self.handle = Some(handle);
+        self.refresh_agent_presence(cx);
+        self.open_visual(
+            crate::infrastructure::chat::visualize::ArtifactTarget::selected(path),
+            cx,
+        );
+        self.viewer.artifacts.memory.clone()
+    }
 }

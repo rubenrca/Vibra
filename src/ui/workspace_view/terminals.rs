@@ -16,7 +16,12 @@ use super::{ContextMenuKind, PaneIdentity, WorkspaceSection, WorkspaceView};
 
 impl WorkspaceView {
     /// Shows a terminal from anywhere in the app.
-    pub(super) fn open_pane(&mut self, pane_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+    pub(in crate::ui) fn open_pane(
+        &mut self,
+        pane_id: Uuid,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         if !self.snapshot.select_terminal_global(pane_id) {
             return;
         }
@@ -46,6 +51,16 @@ impl WorkspaceView {
         let working_directory = live_cwd.as_deref().unwrap_or(&session.working_directory);
         let program_tile = terminal.map_or(Tile::TERMINAL, TerminalView::program_tile);
         let alias = self.pane_names.get(&session.id).map(String::as_str);
+        if session.artifact_owner.is_some() {
+            return PaneIdentity {
+                title: alias.unwrap_or(&session.title).to_owned(),
+                detail: Some("Artifact".into()),
+                tile: Tile::ARTIFACT,
+                agent_kind: None,
+                agent_state: None,
+                agent_attention: None,
+            };
+        }
         let presence = self.presence_for(session.id, session.chat.as_ref());
         if let Some(chat) = &session.chat {
             return PaneIdentity {
@@ -120,12 +135,13 @@ impl WorkspaceView {
     }
 
     pub(super) fn reconcile_terminal_views(&mut self, cx: &mut Context<Self>) {
+        self.reconcile_artifact_panes(cx);
         self.sync_review_docking(cx);
         self.reconcile_chats(cx);
         let live_ids: HashSet<_> = self
             .snapshot
             .terminal_sessions()
-            .filter(|session| session.chat.is_none())
+            .filter(|session| session.is_terminal())
             .map(|session| session.id)
             .collect();
 
@@ -159,7 +175,7 @@ impl WorkspaceView {
 
     fn open_pending_terminals(&mut self, cx: &mut Context<Self>) {
         for session in self.snapshot.terminal_sessions() {
-            if session.chat.is_some()
+            if !session.is_terminal()
                 || self.terminals.contains_key(&session.id)
                 || self.deferred_terminals.contains(&session.id)
             {
@@ -340,6 +356,10 @@ impl WorkspaceView {
                 cx.notify();
             }
             TerminalViewEvent::ProgramTileChanged => cx.notify(),
+            TerminalViewEvent::ArtifactReady { session_id } => {
+                self.pending_artifact_tabs.insert(*session_id);
+                cx.notify();
+            }
             TerminalViewEvent::AgentPresenceChanged {
                 session_id,
                 presence,
@@ -408,16 +428,8 @@ impl WorkspaceView {
             self.diff_view.read(cx).focus_review(window);
             return;
         }
-        if let Some(session) = self.snapshot.selected_session()
-            && let Some(chat) = self.chats.get(&session.id)
-        {
-            chat.composer.read(cx).focus_handle(cx).focus(window);
-        } else if let Some(terminal) = self
-            .snapshot
-            .selected_session()
-            .and_then(|session| self.terminals.get(&session.id))
-        {
-            terminal.read(cx).focus_handle(cx).focus(window);
+        if let Some(session) = self.snapshot.selected_session() {
+            self.focus_pane_content(session.id, window, cx);
         } else {
             self.focus_handle.focus(window);
         }
@@ -523,10 +535,18 @@ impl WorkspaceView {
         {
             return;
         }
-        if let Some(chat) = self.chats.get(&session_id) {
+        self.focus_pane_content(session_id, window, cx);
+    }
+
+    fn focus_pane_content(&self, session_id: Uuid, window: &mut Window, cx: &Context<Self>) {
+        if let Some(pane) = self.artifact_panes.get(&session_id) {
+            pane.focus.focus(window);
+        } else if let Some(chat) = self.chats.get(&session_id) {
             chat.composer.read(cx).focus_handle(cx).focus(window);
         } else if let Some(terminal) = self.terminals.get(&session_id) {
             terminal.read(cx).focus_handle(cx).focus(window);
+        } else {
+            self.focus_handle.focus(window);
         }
     }
 

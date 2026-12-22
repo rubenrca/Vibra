@@ -61,6 +61,7 @@ actions!(
         ResizePaneDown,
         EqualizePanes,
         TogglePaneZoom,
+        ToggleArtifact,
         ToggleCommandPalette,
         QuickOpen,
         OpenIde,
@@ -83,6 +84,14 @@ pub struct GoToTab {
 #[action(namespace = vibra, no_json)]
 pub struct GoToProject {
     pub index: usize,
+}
+
+fn artifact_binding() -> KeyBinding {
+    KeyBinding::new(
+        "shift-cmd-a",
+        ToggleArtifact,
+        Some("Terminal || ChatComposer || ArtifactWindow || ArtifactPane"),
+    )
 }
 
 fn launch_directory() -> PathBuf {
@@ -183,6 +192,7 @@ fn run() -> Result<()> {
                 KeyBinding::new("ctrl-alt-down", ResizePaneDown, None),
                 KeyBinding::new("ctrl-alt-e", EqualizePanes, None),
                 KeyBinding::new("shift-cmd-enter", TogglePaneZoom, None),
+                artifact_binding(),
                 KeyBinding::new("shift-cmd-p", ToggleCommandPalette, None),
                 KeyBinding::new("cmd-p", QuickOpen, None),
                 KeyBinding::new("shift-cmd-e", OpenIde, None),
@@ -239,6 +249,7 @@ fn run() -> Result<()> {
                     items: vec![
                         MenuItem::action("Toggle Navigation Sidebar", ToggleLeftSidebar),
                         MenuItem::action("Toggle Workspace Sidebar", ToggleRightSidebar),
+                        MenuItem::action("Switch Between Agent and Artifact", ToggleArtifact),
                         MenuItem::separator(),
                         MenuItem::action("Command Palette", ToggleCommandPalette),
                         MenuItem::action("Quick Open", QuickOpen),

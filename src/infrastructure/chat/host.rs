@@ -1,6 +1,6 @@
 //! Scope the host identity to this headless provider invocation. A user can
 //! start Vibra from another terminal and share an AGENTS.md across both.
-use crate::domain::chat::{ChatAccess, ChatAgent, visualize::requested};
+use crate::domain::chat::{ChatAccess, ChatAgent, visualize};
 use std::process::Command;
 
 const PANE_VARS: &[&str] = &[
@@ -33,15 +33,17 @@ pub(super) fn launch_script(args: &[&str]) -> String {
 // The headless client has different output options. Terminal sessions
 // identify their own host through the optional Codex activity hook instead.
 const CONTEXT: &str = r#"<vibra_chat>
-This is Vibra's native chat, outside Rex. When asked for an in-conversation visual, use Codex Visualize. Prefer self-contained HTML fragments with local controls. Do not run rexweb, start a server or write display files to the project for inline visuals."#;
+This is Vibra's native chat, outside Rex. @Artifact requests an interactive HTML canvas in a new tab next to this chat. Use the Visualize format for artifacts, including each complete revised version. When asked for an in-conversation visual, use Codex Visualize. Prefer self-contained HTML fragments with local controls. Do not run rexweb, start a server or write display files to the project for inline visuals."#;
 
 pub(super) fn message(agent: ChatAgent, access: ChatAccess, prompt: &str) -> String {
     if agent != ChatAgent::Codex {
         return prompt.to_owned();
     }
     let mut context = CONTEXT.to_owned();
-    if requested(prompt) {
-        context.push_str("\n@Visualize or $visualize explicitly requests the Visualize skill. ");
+    if visualize::request(prompt).is_some() {
+        context.push_str(
+            "\n@Artifact, @Visualize or $visualize explicitly requests the Visualize skill. ",
+        );
         if let Some(path) = super::visualize::skill_path()
             && let Some(path) = path.to_str().filter(|p| !p.chars().any(char::is_control))
         {

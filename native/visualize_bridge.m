@@ -55,10 +55,11 @@
         ? self.superview : nil;
 }
 
-- (void)returnFocus {
+- (BOOL)returnFocus {
     NSResponder *responder = self.window.firstResponder;
     if ([responder isKindOfClass:NSView.class] && [(NSView *)responder isDescendantOf:self])
-        [self.window makeFirstResponder:self.superview];
+        return [self.window makeFirstResponder:self.superview];
+    return NO;
 }
 
 - (void)hide {
@@ -210,18 +211,36 @@ void *vibra_visual_create(const uint8_t *bytes, size_t size, void *context, Vibr
                 handler:^NSEvent *(NSEvent *event) {
                 VibraVisual *v = weakView;
                 if (event.type == NSEventTypeKeyDown) {
-                    if (event.keyCode == 53 && v && !v.hidden) {
+                    if (!v || v.hidden) return event;
+                    if (event.keyCode == 53) {
                         if (v.panel && event.window == v.panel) {
                             [v.panel close];
                             return nil;
                         }
-                        if (event.window == v.window && !v.inlineChat) [v returnFocus];
+                        // Escape leaves web content without cancelling a turn.
+                        if (event.window == v.window && !v.inlineChat && [v returnFocus]) return nil;
+                    }
+                    // Let Vibra handle pane and tab shortcuts after a click
+                    // in WebKit. Keep editing shortcuts in the web document.
+                    if (!v.inlineChat && event.window == v.window &&
+                        (event.modifierFlags & NSEventModifierFlagCommand)) {
+                        NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+                        BOOL plainCommand = !(event.modifierFlags & (NSEventModifierFlagOption |
+                            NSEventModifierFlagShift | NSEventModifierFlagControl));
+                        if ([key isEqualToString:@"w"] || [key isEqualToString:@"d"] ||
+                            (plainCommand && ([key isEqualToString:@"s"] || [key isEqualToString:@"r"])) ||
+                            ([key isEqualToString:@"a"] && (event.modifierFlags & NSEventModifierFlagShift)))
+                            [v returnFocus];
                     }
                     return event;
                 }
-                if (v && !v.hidden && event.window == v.window && !v.panel &&
-                    !NSPointInRect([v convertPoint:event.locationInWindow fromView:nil], v.bounds))
-                    [v returnFocus];
+                if (v && !v.hidden && event.window == v.window && !v.panel) {
+                    if (!NSPointInRect([v convertPoint:event.locationInWindow fromView:nil], v.bounds))
+                        [v returnFocus];
+                    else if (!v.inlineChat && v.report)
+                        // WebKit receives this click instead of the GPUI pane.
+                        v.report(v.context, 0, NULL, 0, 4);
+                }
                 return event;
             }];
             if (![view.web loadHTMLString:html baseURL:nil]) {
@@ -236,7 +255,8 @@ void *vibra_visual_create(const uint8_t *bytes, size_t size, void *context, Vibr
     }
 }
 
-void vibra_visual_place(void *handle, void *parent, VibraVisualRect full, VibraVisualRect clip) {
+void vibra_visual_place(void *handle, void *parent, VibraVisualRect full, VibraVisualRect clip,
+                        double radius) {
     VibraVisual *view = (__bridge VibraVisual *)handle;
     NSView *host = (__bridge NSView *)parent;
     if (!host || clip.width <= 0 || clip.height <= 0) {
@@ -249,9 +269,69 @@ void vibra_visual_place(void *handle, void *parent, VibraVisualRect full, VibraV
     }
     CGFloat y = host.isFlipped ? clip.y : NSHeight(host.bounds) - clip.y - clip.height;
     view.frame = NSMakeRect(clip.x, y, clip.width, clip.height);
+    // WebKit draws above the Metal canvas. Match the frame's inside edge
+    // on the native clipping layer, including after moving into a split.
+    if (view.layer.cornerRadius != radius) view.layer.cornerRadius = radius;
     view.documentFrame = NSMakeRect(full.x - clip.x, full.y - clip.y, full.width, full.height);
     [view updateDocument];
     view.hidden = NO;
+}
+
+@interface VibraArtifactMenuTarget : NSObject
+@property(nonatomic) NSInteger choice;
+@end
+
+@implementation VibraArtifactMenuTarget
+- (void)choose:(NSMenuItem *)sender {
+    self.choice = sender.tag;
+}
+@end
+
+void vibra_artifact_menu(void *parent, VibraVisualRect anchor, const uint8_t *bytes,
+                         size_t length, void *context, VibraMenuChoice done) {
+    __weak NSView *weakHost = (__bridge NSView *)parent;
+    NSData *data = [NSData dataWithBytes:bytes length:length];
+    // The popup uses a nested event loop. Start after the GPUI click has
+    // returned, keeping only a weak reference to the originating window.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        VibraArtifactMenuTarget *target = [VibraArtifactMenuTarget new];
+        target.choice = -1;
+        @try {
+            NSView *host = weakHost;
+            if (!host.window.isVisible) return;
+            NSArray *entries = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            NSMenu *menu = [NSMenu new];
+            menu.autoenablesItems = NO;
+            for (NSUInteger i = 0; i < entries.count; i++) {
+                NSDictionary *entry = entries[i];
+                NSString *title = entry[@"title"];
+                if (!title.length) {
+                    [menu addItem:NSMenuItem.separatorItem];
+                    continue;
+                }
+                NSString *key = entry[@"key"];
+                NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title
+                    action:@selector(choose:) keyEquivalent:key.lowercaseString];
+                if (key.length) {
+                    item.keyEquivalentModifierMask = NSEventModifierFlagCommand |
+                        ([key isEqual:key.lowercaseString] ? 0 : NSEventModifierFlagShift);
+                }
+                if (@available(macOS 11.0, *)) {
+                    item.image = [NSImage imageWithSystemSymbolName:entry[@"symbol"]
+                                           accessibilityDescription:nil];
+                }
+                item.target = target;
+                item.tag = i;
+                [menu addItem:item];
+            }
+            CGFloat x = MAX(4, anchor.x + anchor.width - menu.size.width);
+            CGFloat y = anchor.y + anchor.height + 5;
+            NSPoint point = NSMakePoint(x, host.isFlipped ? y : NSHeight(host.bounds) - y);
+            [menu popUpMenuPositioningItem:nil atLocation:point inView:host];
+        } @finally {
+            done(context, (int)target.choice);
+        }
+    });
 }
 
 void vibra_visual_expand(void *handle, bool wide) {
@@ -267,7 +347,7 @@ void vibra_visual_expand(void *handle, bool wide) {
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
     panel.releasedWhenClosed = NO;
-    panel.title = @"Visualization";
+    panel.title = view.inlineChat ? @"Visualization" : @"Artifact";
     panel.minSize = NSMakeSize(300, 220);
     panel.delegate = view;
     panel.collectionBehavior = NSWindowCollectionBehaviorFullScreenAuxiliary;

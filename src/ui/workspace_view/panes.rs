@@ -227,27 +227,6 @@ fn pane_outline(corners: Corners<bool>) -> Div {
         .when(corners.bottom_left, |outline| outline.rounded_bl(radius))
 }
 
-/// Shared focus transition for the content and the outline of a split pane.
-/// The style receives how strongly the pane is focused, from zero to one.
-fn fade_pane<E: IntoElement + 'static>(
-    element: E,
-    session_id: Uuid,
-    layer: &'static str,
-    fading: Option<(u64, bool)>,
-    style: impl Fn(E, f32) -> E + 'static,
-) -> AnyElement {
-    let Some((generation, gained)) = fading else {
-        return element.into_any_element();
-    };
-    element
-        .with_animation(
-            SharedString::from(format!("pane-{layer}-{session_id}-{generation}")),
-            Animation::new(PANE_FOCUS_FADE).with_easing(gpui::ease_out_quint()),
-            move |element, progress| style(element, if gained { progress } else { 1.0 - progress }),
-        )
-        .into_any_element()
-}
-
 /// The area that drags a compact split's hairline: centered on the line,
 /// which sits `fraction` of the way along the split, and wider than it. It is
 /// laid over both panes, so it must be the split's last child.
@@ -285,8 +264,6 @@ pub(super) struct PaneFocus {
     tab_id: Option<Uuid>,
     active: Option<Uuid>,
     previous: Option<Uuid>,
-    /// Counts moves within a tab, so each fade is an animation of its own.
-    generation: u64,
     moved_at: Option<Instant>,
 }
 
@@ -299,7 +276,6 @@ impl PaneFocus {
         }
         if self.tab_id == tab_id && self.active.is_some() && active.is_some() {
             self.previous = self.active;
-            self.generation += 1;
             self.moved_at = Some(Instant::now());
         } else {
             self.previous = None;
@@ -309,15 +285,20 @@ impl PaneFocus {
         self.active = active;
     }
 
-    /// How focus last changed for `session_id`, while that change still
-    /// fades: its generation, and whether the pane gained focus or lost it.
-    fn fading(&self, session_id: Uuid) -> Option<(u64, bool)> {
-        self.moved_at
-            .filter(|moved_at| moved_at.elapsed() < PANE_FOCUS_FADE)?;
+    /// Interpolate styles directly. Wrapping the pane in a new animation
+    /// element on mouse-down would change every child's GPUI element ID
+    /// before mouse-up and lose the first click on an inactive pane.
+    fn fading(&self, session_id: Uuid, now: Instant) -> Option<f32> {
+        let elapsed = now.saturating_duration_since(self.moved_at?);
+        if elapsed >= PANE_FOCUS_FADE {
+            return None;
+        }
+        let progress =
+            gpui::ease_out_quint()(elapsed.as_secs_f32() / PANE_FOCUS_FADE.as_secs_f32());
         if self.active == Some(session_id) {
-            Some((self.generation, true))
+            Some(progress)
         } else if self.previous == Some(session_id) {
-            Some((self.generation, false))
+            Some(1.0 - progress)
         } else {
             None
         }
@@ -937,7 +918,16 @@ impl super::WorkspaceView {
         let active = self.pane_focus.active == Some(session_id);
         let highlight = split && self.settings.highlight_active_pane;
         let dim = split && self.settings.dim_inactive_panes;
-        let fading = self.pane_focus.fading(session_id).filter(|_| split);
+        let focus = if (dim || highlight)
+            && let Some(level) = self.pane_focus.fading(session_id, Instant::now())
+        {
+            window.request_animation_frame();
+            level
+        } else if active {
+            1.
+        } else {
+            0.
+        };
         let lit_edge = gpui::Rgba {
             a: ACTIVE_PANE_EDGE_ALPHA,
             ..colors().accent
@@ -954,7 +944,7 @@ impl super::WorkspaceView {
             gpui::Rgba { a: 0.0, ..lit_edge }
         };
         let edge = if highlight {
-            if active { lit_edge } else { quiet_edge }
+            mix(quiet_edge, lit_edge, focus)
         } else if split && highlighted && outlined {
             // Without the highlight, the focused outline only brightens.
             mix(quiet_edge, colors().muted, 0.28)
@@ -963,7 +953,10 @@ impl super::WorkspaceView {
         };
         // A single terminal under the horizontal strip already
         // has a title. Continue its program surface to the top edge.
-        let grip = if !can_drag {
+        let grip = if !can_drag && self.artifact_panes.contains_key(&session_id) {
+            // The artifact toolbar provides the top inset of a standalone tab.
+            div().h(px(0.)).into_any_element()
+        } else if !can_drag {
             let surface = terminal
                 .as_ref()
                 .and_then(|terminal| terminal.read(cx).program_surface());
@@ -988,6 +981,9 @@ impl super::WorkspaceView {
             .when(self.chats.contains_key(&session_id), |body| {
                 body.child(self.chat_view(session_id, available_width, window, cx))
             })
+            .when_some(self.artifact_panes.get(&session_id), |body, pane| {
+                body.child(pane.content(available_width, pane_count > 1, cx))
+            })
             .when_some(terminal, |body, terminal| {
                 body.child(
                     div()
@@ -998,15 +994,9 @@ impl super::WorkspaceView {
                         .child(terminal),
                 )
             });
-        let body = fade_pane(
-            body.when(dim && !active, |body| body.opacity(INACTIVE_PANE_OPACITY)),
-            session_id,
-            "content",
-            fading.filter(|_| dim),
-            |body, focus| {
-                body.opacity(INACTIVE_PANE_OPACITY + (1.0 - INACTIVE_PANE_OPACITY) * focus)
-            },
-        );
+        let body = body.when(dim && focus < 1., |body| {
+            body.opacity(INACTIVE_PANE_OPACITY + (1.0 - INACTIVE_PANE_OPACITY) * focus)
+        });
         let pane = if flat {
             div().relative().overflow_hidden()
         } else {
@@ -1043,24 +1033,11 @@ impl super::WorkspaceView {
             .child(body)
             .child(self.pane_drop_target(session_id, cx))
             .child(self.pane_tab_drop_targets(session_id, cx));
-        let transition = fading.filter(|_| highlight);
-        let border = move |focus| mix(quiet_edge, lit_edge, focus);
-        if flat {
-            // A flat pane draws its outline over the content of a shared card.
-            let outline = pane_outline(corners).border_color(edge);
-            let outline = fade_pane(
-                outline,
-                session_id,
-                "edge",
-                transition,
-                move |outline, focus| outline.border_color(border(focus)),
-            );
-            pane.child(outline).into_any_element()
-        } else {
-            fade_pane(pane, session_id, "edge", transition, move |pane, focus| {
-                pane.border_color(border(focus))
-            })
-        }
+        // Flat panes draw their outline over the shared card.
+        pane.when(flat, |pane| {
+            pane.child(pane_outline(corners).border_color(edge))
+        })
+        .into_any_element()
     }
 
     // GPUI registers drop listeners during layout, before the drag starts.
@@ -1247,6 +1224,10 @@ impl super::WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if self.artifact_panes.contains_key(&session_id) {
+            self.remove_artifact_pane(session_id, window, cx);
+            return;
+        }
         if self.snapshot.close_terminal(session_id) {
             self.follow_selected_space();
             self.reconcile_terminal_views(cx);
@@ -1270,6 +1251,10 @@ impl super::WorkspaceView {
     }
 
     pub(super) fn close_tab(&mut self, tab_id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.single_artifact(tab_id) {
+            self.remove_artifact_pane(id, window, cx);
+            return;
+        }
         let review_in_front = self.review_covers_terminal(cx);
         let closing_selected = self
             .snapshot
@@ -1514,27 +1499,29 @@ mod pane_focus_tests {
         let (left, right, elsewhere) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
         let mut focus = PaneFocus::default();
 
-        // The first pane seen has nothing to fade from.
         focus.observe(Some(tab), Some(left));
-        assert_eq!(focus.fading(left), None);
+        assert_eq!(focus.fading(left, Instant::now()), None);
 
-        // Moving within the tab fades the new pane in and the old one out.
         focus.observe(Some(tab), Some(right));
-        assert_eq!(focus.fading(right), Some((1, true)));
-        assert_eq!(focus.fading(left), Some((1, false)));
-        assert_eq!(focus.fading(elsewhere), None);
+        let start = focus.moved_at.unwrap();
+        assert_eq!(focus.fading(right, start), Some(0.));
+        assert_eq!(focus.fading(left, start), Some(1.));
+        assert_eq!(focus.fading(elsewhere, start), None);
 
-        // Seeing the same pane again changes nothing.
+        // Seeing the same pane again continues the existing transition.
         focus.observe(Some(tab), Some(right));
-        assert_eq!(focus.fading(right), Some((1, true)));
+        assert_eq!(focus.moved_at, Some(start));
+        let middle = start + PANE_FOCUS_FADE / 2;
+        let gained = focus.fading(right, middle).unwrap();
+        assert!(gained > 0. && gained < 1.);
+        assert_eq!(focus.fading(left, middle), Some(1. - gained));
+        assert_eq!(focus.fading(right, start + PANE_FOCUS_FADE), None);
 
-        // Another tab shows its panes as they are.
+        // Changing tabs cancels the previous transition.
         focus.observe(Some(other_tab), Some(elsewhere));
-        assert_eq!(focus.fading(elsewhere), None);
-        assert_eq!(focus.fading(right), None);
-
-        // Each move gets an animation of its own.
+        assert_eq!(focus.fading(elsewhere, middle), None);
+        assert_eq!(focus.fading(right, middle), None);
         focus.observe(Some(other_tab), Some(left));
-        assert_eq!(focus.fading(left), Some((2, true)));
+        assert_eq!(focus.fading(left, focus.moved_at.unwrap()), Some(0.));
     }
 }

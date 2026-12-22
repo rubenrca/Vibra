@@ -188,6 +188,9 @@ impl WorkspaceView {
                     self.rename_prompt = None;
                     return;
                 }
+                if let Some(pane) = self.artifact_panes.get(&session_id) {
+                    pane.rename(&name, cx);
+                }
                 self.pane_names.insert(session_id, name);
                 self.rename_prompt = None;
                 self.persistence_error = None;
@@ -267,6 +270,12 @@ impl WorkspaceView {
             }
             (ContextMenuKind::Pane { session_id }, ContextMenuAction::ClosePane) => {
                 self.close_pane(session_id, window, cx);
+            }
+            (ContextMenuKind::Pane { session_id }, ContextMenuAction::DetachArtifact) => {
+                self.detach_artifact(session_id, false, cx);
+            }
+            (ContextMenuKind::Pane { session_id }, ContextMenuAction::RevealArtifactOwner) => {
+                self.reveal_artifact_owner(session_id, cx);
             }
             (ContextMenuKind::Pane { session_id }, ContextMenuAction::CloseTab) => {
                 if let Some(tab_id) = self.tab_of_session(session_id).map(|tab| tab.id) {
@@ -385,7 +394,24 @@ impl WorkspaceView {
                 ),
             ],
             ContextMenuKind::Pane { session_id } => {
-                let mut entries = vec![
+                let mut entries = Vec::new();
+                if self.artifact_panes.contains_key(session_id) {
+                    entries.extend([
+                        item(
+                            "Move to separate window",
+                            "chrome-icons/open-external.svg",
+                            DetachArtifact,
+                        ),
+                        key(
+                            "Go to agent",
+                            "chrome-icons/prompt.svg",
+                            "⇧⌘A",
+                            RevealArtifactOwner,
+                        ),
+                        None,
+                    ]);
+                }
+                entries.extend([
                     item("Rename", "chrome-icons/pencil.svg", Rename),
                     None,
                     key(
@@ -404,7 +430,7 @@ impl WorkspaceView {
                     ),
                     None,
                     danger("Close pane", "chrome-icons/close.svg", ClosePane),
-                ];
+                ]);
                 if self
                     .tab_of_session(*session_id)
                     .is_some_and(|tab| tab.sessions.len() > 1)

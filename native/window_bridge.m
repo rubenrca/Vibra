@@ -2,6 +2,29 @@
 
 #include "window_bridge.h"
 
+// A torn-off tab follows the drop, including drops on a different screen.
+// AppKit's global point space avoids mixing screen-local origins or scales.
+void vibra_position_torn_window(void *view) {
+    @autoreleasepool {
+        NSWindow *window = ((__bridge NSView *)view).window;
+        if (!window) return;
+        NSPoint cursor = NSEvent.mouseLocation;
+        for (NSScreen *screen in NSScreen.screens) {
+            if (!NSPointInRect(cursor, screen.frame)) continue;
+            NSRect visible = screen.visibleFrame;
+            NSRect frame = window.frame;
+            frame.size.width = MIN(NSWidth(frame), NSWidth(visible));
+            frame.size.height = MIN(NSHeight(frame), NSHeight(visible));
+            frame.origin.x = MAX(NSMinX(visible),
+                MIN(cursor.x - 140, NSMaxX(visible) - NSWidth(frame)));
+            frame.origin.y = MAX(NSMinY(visible),
+                MIN(cursor.y + 27 - NSHeight(frame), NSMaxY(visible) - NSHeight(frame)));
+            [window setFrame:frame display:NO];
+            break;
+        }
+    }
+}
+
 void vibra_restore_window_frame(void *view) {
     @autoreleasepool {
         NSWindow *window = ((__bridge NSView *)view).window;

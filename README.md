@@ -31,6 +31,9 @@ updates).
   Chat or Terminal without changing the default. The shortcuts stay fixed.
   Drag a file from Files or Finder into a chat to add a reference, or into
   a terminal to paste its quoted path. Neither action sends the input.
+- **[Vibra Artifacts](#vibra-artifacts).** Build an interactive HTML preview
+  in a tab next to Codex or split it beside the agent. Point to an
+  element for a follow-up, compare drafts and save the version you want.
 - **Files and Changes.** Browse project files or review changes in a unified or
   split diff. **Last turn** compares the most recent recorded agent turn in
   this repository during this run. **Local** shows all uncommitted changes.
@@ -72,6 +75,7 @@ providers in an existing conversation opens a separate chat.
 | In the composer | Action |
 | --- | --- |
 | `@` | Find a file or folder in the current project |
+| `@Artifact` | Ask Codex to build an interactive HTML artifact in a new tab |
 | `@Visualize` or `$visualize` | Request an interactive visualization in a Codex chat |
 | `$` | Find a local skill for the selected agent |
 | `/model` | Open the model and reasoning picker |
@@ -96,6 +100,60 @@ Terminal programs can also draw images directly with Kitty graphics.
 ⌘-click a rendered image to enlarge it. Only direct transmissions are
 enabled. Terminal output cannot ask Vibra to read images from disk.
 
+### Vibra Artifacts
+
+Try `@Artifact Build an interactive spending dashboard with sample data`
+in a **Codex chat**. Ask for a change in the same conversation to keep
+working on the canvas. You can also open an existing visualization with
+**Open in canvas**. The first preview opens in a new tab next to the agent.
+If you've switched to another conversation, the tab opens in the background.
+Updates reuse the canvas and leave your current tab selected.
+
+- Click **Split with agent** to place the canvas beside the agent or
+  Shift-click to put it below. Both directions are in **More actions**
+  (•••). Choose **Move to tab** to give the canvas its own tab again.
+- Drag the tab over another tab or to the edge of a pane to combine
+  them. You can resize, rearrange, rename or zoom the pane as usual.
+- To use a separate window, drag the tab or pane header outside Vibra,
+  or choose **More actions → Move to separate window**. In that window,
+  **Move to tab** returns the canvas to Vibra. **⌘D** and **⇧⌘D** split
+  it beside or below the agent.
+- Press **⇧⌘A** to switch between the artifact and its agent. **⌘W**
+  closes the focused artifact without ending the conversation. To reopen
+  it, press **⇧⌘A** in the agent, choose **Open artifact** below the
+  terminal or use the corresponding chat reply.
+
+In a **Codex terminal**, ask for an interactive artifact with the
+[Codex hooks](#optional-hooks) enabled. Vibra opens the canvas when a
+verified hook delivers the thread's HTML. Codex can show a first draft
+before finishing its reply by using `apply_patch` to create
+`artifact-<slug>.html` in its granted visualization directory or
+`~/.vibra/agent-work/<thread>/work/`. While the
+canvas is visible, Vibra follows changes to that thread file. Project
+outputs and links detected on screen require an explicit click.
+
+- Switch between **Preview** and read-only **Code** in the toolbar.
+  The phone icon limits the preview to 390 px. Click the display icon
+  to fit the canvas again. Hold Option and click an element in the
+  preview to prepare a follow-up. Review it and
+  choose **Add to draft** in chat or **Copy prompt** in the terminal.
+  Vibra never sends these suggestions automatically.
+- Click the version number to open **Version history** alongside the
+  preview or code. In a narrow pane the list fills the canvas until you
+  choose a version. Press **Esc** to dismiss the list. The selected
+  version stays in view as new edits arrive. **Go to latest** resumes
+  following updates. The canvas keeps up to 12 versions and 6 MiB of
+  HTML in memory per session. Live artifact tabs and their version history
+  last for the agent session. Save a copy before ending the session.
+- Open **More actions** to copy the selected version's HTML or reload the
+  latest draft (**⌘R**). In **Code**, you can also copy directly from the
+  toolbar. In small splits, **More actions** includes controls that no
+  longer fit on the toolbar.
+- Choose **Save offline HTML…** (**⌘S**) to keep a standalone copy of the
+  selected version. It excludes temporary interaction state, native
+  controls and permission to load remote libraries.
+- Press Esc inside the web content to return keyboard control to Vibra.
+
 ### Codex Visualize
 
 In a **Codex chat**, try `@Visualize a weekly expenses chart with sample data`.
@@ -107,7 +165,7 @@ fragment stays in the conversation history. Only Codex chats receive
 these instructions. Use `/clear` if a resumed conversation remembers
 an older chart format.
 
-In a **Codex terminal**, click **View visualization** even if the CLI
+In a **Codex terminal**, click **Open artifact** even if the CLI
 prints “Visualization unavailable on this device.” You can also ⌘-click
 a Codex viewer link. Visible OSC 8 links and native Visualize references
 work without hooks.
@@ -128,11 +186,10 @@ and working directory before using the reference. If it cannot identify
 the result, **Choose HTML file…** lets you select an original fragment
 up to 1 MB. The viewer never picks a file by modification time.
 
-The viewer runs the fragment in an isolated WebKit frame. Remote libraries
-are blocked by default. **Allow libraries** enables supported hosts for
-that view. When a control suggests a follow-up, review the text and choose
-**Add to draft** in chat or **Copy prompt** in a terminal. A visual cannot
-submit a message or type into a terminal.
+Vibra runs HTML fragments up to 1 MB in an isolated WebKit frame.
+Remote libraries are blocked by default. **Allow libraries** enables
+supported hosts for that view. A visual cannot submit a message or type
+into a terminal.
 
 ### Chat history and diffs
 
@@ -179,6 +236,7 @@ pane. After installing the Codex hook, open Codex once and approve it in `/hooks
 | `⌘D` / `⇧⌘D` | Split right / down |
 | `⌥⌘` + arrows | Focus the neighboring pane |
 | `⇧⌘↵` | Zoom or restore the pane |
+| `⇧⌘A` | Switch between the agent and its artifact, or reopen the canvas |
 | `⇧⌘P` / `⌘P` | Command palette / quick open |
 | `⌘,` | Settings |
 | `⌘B` / `⌥⌘B` | Toggle Spaces and Agents / toggle Files and Changes |

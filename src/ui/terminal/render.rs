@@ -485,7 +485,7 @@ impl Render for TerminalView {
             self.copy_shine = None;
         }
 
-        div()
+        let terminal = div()
             .id(SharedString::from(format!("terminal-{}", self.session_id)))
             .size_full()
             .min_h(px(0.0))
@@ -503,6 +503,10 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::decrease_font_size_action))
             .on_action(cx.listener(Self::reset_font_size_action))
             .on_action(cx.listener(Self::clear_scrollback_action))
+            .when(
+                self.codex_foreground() && self.viewer.artifacts.target(cx).is_some(),
+                |d| d.on_action(cx.listener(Self::toggle_artifact)),
+            )
             .on_key_down(cx.listener(Self::on_key_down))
             .on_key_up(cx.listener(Self::on_key_up))
             .on_scroll_wheel(cx.listener(Self::on_scroll))
@@ -685,9 +689,7 @@ impl Render for TerminalView {
             )
             .when(
                 !search_active && pending_confirmation.is_none(),
-                |terminal| {
-                    terminal.children(self.visual_overlay(cx).or_else(|| self.preview_overlay(cx)))
-                },
+                |terminal| terminal.children(self.preview_overlay(cx)),
             )
             .when(search_active, |terminal| {
                 terminal.child(search_overlay(
@@ -744,7 +746,8 @@ impl Render for TerminalView {
                         .text_color(colors().muted)
                         .child("process exited"),
                 )
-            })
+            });
+        self.artifact_layout(terminal, cx)
     }
 }
 

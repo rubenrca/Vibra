@@ -744,3 +744,147 @@ fn a_tall_empty_agents_panel_leaves_space_for_folders_and_recovers_on_expand(
     cx.run_until_parked();
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[gpui::test]
+fn artifact_tab_tear_off_merge_and_session_end_preserve_real_terminals(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, snapshot, inputs, window) = open_recording_workspace(cx, "artifact-tab");
+    let owner = snapshot.selected_session().unwrap().id;
+    let original = snapshot.selected_tab().unwrap().id;
+    let path = root.join("chart.html");
+    std::fs::write(&path, "<p>Q4</p>").unwrap();
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    cx.simulate_resize(size(px(1480.), px(820.)));
+    let (term, memory) = window
+        .update(&mut cx, |view, _, cx| {
+            let term = view.terminals[&owner].clone();
+            let memory = term.update(cx, |term, cx| term.mock_codex_artifact(path, cx));
+            (term, memory)
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let current_tab = |cx: &mut VisualTestContext| {
+        assert_eq!(cx.windows().len(), 1);
+        window
+            .update(cx, |view, _, _| {
+                let tab = view.snapshot.selected_tab().unwrap();
+                assert_eq!(tab.sessions.len(), 1);
+                assert_eq!(tab.sessions[0].artifact_owner, Some(owner));
+                assert_eq!(view.terminals.len(), 2);
+                assert_eq!(view.terminals[&owner], term);
+                (tab.id, tab.sessions[0].id)
+            })
+            .unwrap()
+    };
+    let attach = |cx: &mut VisualTestContext| {
+        let mut other = crate::ui::visualization::artifact_window(cx);
+        let button = bounds(&mut other, "artifact-dock");
+        other.simulate_click(button.center(), Modifiers::none());
+        cx.run_until_parked();
+        current_tab(cx)
+    };
+    let before = memory.player_id();
+    let (tab, first) = current_tab(&mut cx);
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.begin_rename_prompt(RenamePromptKind::Pane { session_id: first }, cx);
+            view.rename_prompt.as_mut().unwrap().value = "Quarterly results".into();
+            view.confirm_rename_prompt(cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        memory.player_id(),
+        before,
+        "renaming the new tab must preserve the live player"
+    );
+    // Return to Codex and back, then switch to source and back. Generic
+    // interactive documents have no obligation to serialize their JS state.
+    for selector in [
+        item("top-tab", original),
+        item("top-tab", tab),
+        "artifact-code",
+        "artifact-preview",
+    ] {
+        let position = bounds(&mut cx, selector).center();
+        cx.simulate_click(position, Modifiers::none());
+        cx.run_until_parked();
+        assert_eq!(
+            memory.player_id(),
+            before,
+            "lost live document at {selector}"
+        );
+    }
+    let outside = point(px(1520.), px(230.));
+    let from = bounds(&mut cx, item("top-tab", tab)).center();
+    start_drag(&mut cx, from, outside);
+    drop_at(&mut cx, outside);
+    assert_eq!(cx.windows().len(), 2);
+    assert_eq!(memory.player_id(), before);
+    let (tab, artifact) = attach(&mut cx);
+    window
+        .update(&mut cx, |view, _, cx| {
+            assert_eq!(
+                view.pane_identity_by_id(artifact, cx).unwrap().title,
+                "Quarterly results"
+            );
+        })
+        .unwrap();
+    let from = bounds(&mut cx, item("top-tab", tab)).center();
+    let to = bounds(&mut cx, item("top-tab", original)).center();
+    start_drag(&mut cx, from, to);
+    drop_at(&mut cx, to);
+    window
+        .update(&mut cx, |view, window, cx| {
+            assert_eq!(view.snapshot.selected_tab().unwrap().sessions.len(), 3);
+            assert_eq!(view.snapshot.for_storage().as_ref(), &snapshot);
+            view.select_terminal(owner, window, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(
+        memory.player_id(),
+        before,
+        "preserve the preview across a merge"
+    );
+    cx.update(|_, cx| memory.simulate_pointer_down(cx));
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, window, _| {
+            assert_eq!(view.snapshot.selected_session().unwrap().id, artifact);
+            assert!(view.artifact_panes[&artifact].focus.is_focused(window));
+        })
+        .unwrap();
+    // Dragging the entire group outside cannot split it by accident.
+    let from = bounds(&mut cx, item("top-tab", original)).center();
+    start_drag(&mut cx, from, outside);
+    drop_at(&mut cx, outside);
+    assert_eq!(cx.windows().len(), 1);
+    let grip = bounds(&mut cx, item("pane-grip", artifact)).center();
+    start_drag(&mut cx, grip, outside);
+    drop_at(&mut cx, outside);
+    assert_eq!(cx.windows().len(), 2);
+    window
+        .update(&mut cx, |view, _, _| {
+            assert_eq!(view.snapshot.selected_tab().unwrap().sessions.len(), 2);
+            assert!(view.artifact_panes.is_empty());
+        })
+        .unwrap();
+    attach(&mut cx);
+    term.update(&mut cx, |terminal, cx| {
+        terminal.set_codex_result(None, None, cx)
+    });
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, window, _| {
+            assert_eq!(view.snapshot.selected_session().unwrap().id, owner);
+            assert_eq!(view.terminals[&owner], term);
+            assert_eq!(view.terminals.len(), 2);
+            assert!(view.artifact_panes.is_empty());
+            window.remove_window();
+        })
+        .unwrap();
+    assert!(inputs.lock().unwrap().is_empty());
+    std::fs::remove_dir_all(root).unwrap();
+}

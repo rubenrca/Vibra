@@ -20,10 +20,13 @@ mod document;
 mod native;
 mod recovery;
 mod terminal;
+mod watch;
 pub use document::{Document, Theme};
 pub use native::{FollowUp, Signal, Surface};
+pub(crate) use native::{MenuEntry, artifact_menu};
 pub use recovery::recover_terminal_result;
-pub use terminal::{CodexArtifact, TerminalTarget};
+pub use terminal::{ArtifactTarget, CodexArtifact};
+pub(crate) use watch::watch_thread_file;
 
 pub fn home() -> Option<PathBuf> {
     let dirs = directories::BaseDirs::new();
@@ -96,7 +99,7 @@ fn valid_stem(leaf: &str) -> Option<&str> {
     Some(stem)
 }
 
-fn fragment(home: &Path, thread: Uuid, name: &str) -> Option<String> {
+fn native_path(home: &Path, thread: Uuid, name: &str) -> Option<PathBuf> {
     let leaf = name.rsplit('/').next()?;
     valid_stem(leaf)?;
     let real_home = home.canonicalize().ok()?;
@@ -107,7 +110,11 @@ fn fragment(home: &Path, thread: Uuid, name: &str) -> Option<String> {
     {
         return None;
     }
-    read_regular(&file, MAX_BYTES)
+    Some(file)
+}
+
+fn fragment(home: &Path, thread: Uuid, name: &str) -> Option<String> {
+    read_regular(&native_path(home, thread, name)?, MAX_BYTES)
 }
 
 fn selected_fragment(path: &Path) -> Option<String> {
@@ -182,16 +189,16 @@ pub fn load(source: Source, thread: Option<Uuid>) -> Option<Arc<Document>> {
     let home = home();
     let text = match source {
         Source::Inline(html) => html,
-        Source::File(name) => fragment(home.as_deref()?, thread?, &name)?,
+        Source::File(name) => fragment(home.as_deref()?, thread?, &name)?.into(),
         Source::TerminalWork(name) => {
             valid_stem(&name)?;
-            read_regular(&work_directory(thread?)?.join(name), MAX_BYTES)?
+            read_regular(&work_directory(thread?)?.join(name), MAX_BYTES)?.into()
         }
         Source::TerminalProject(path) => {
             valid_stem(path.file_name()?.to_str()?)?;
-            read_regular(&path, MAX_BYTES)?
+            read_regular(&path, MAX_BYTES)?.into()
         }
-        Source::Selected(path) => selected_fragment(&path)?,
+        Source::Selected(path) => selected_fragment(&path)?.into(),
     };
     Document::new(text, kit(home.as_deref())).map(Arc::new)
 }

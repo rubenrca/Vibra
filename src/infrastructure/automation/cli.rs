@@ -267,6 +267,14 @@ pub(super) fn agent_hook_command(
     let field = |name| payload.get(name).and_then(Value::as_str);
     // Subagents report through the same hooks; their turn is not the lead's.
     let lead = field("agent_id").is_none();
+    // A nested tool may carry a child thread ID. It must not replace or
+    // clear the owning terminal's thread, activity label, or artifact history.
+    if kind == AgentKind::Codex
+        && !lead
+        && matches!(event, "prompt" | "tool" | "tool-failure" | "session-end")
+    {
+        return Ok(None);
+    }
     let attention = match field("tool_name") {
         Some("AskUserQuestion") => AgentAttention::Question,
         Some("ExitPlanMode") => AgentAttention::Plan,
