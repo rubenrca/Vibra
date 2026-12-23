@@ -3,21 +3,19 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.59</title>
-            <pubDate>Sun, 20 Dec 2026 10:39:48 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.59</link>
-            <sparkle:version>429</sparkle:version>
-            <sparkle:shortVersionString>0.3.59</sparkle:shortVersionString>
+            <title>0.3.60</title>
+            <pubDate>Wed, 23 Dec 2026 20:51:56 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.60</link>
+            <sparkle:version>433</sparkle:version>
+            <sparkle:shortVersionString>0.3.60</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>When you restore a workspace, hidden terminals wait until you open their tabs to start their shells. Sessions that are already running continue in the background.</li>
-  <li>Scroll through long chats without losing your place as older messages drop out of history. You can also cancel a turn while Vibra is still checking Git.</li>
-  <li>Keep draft review comments when filtering pull requests or switching commits. If you toggle Viewed several times, Vibra keeps your last choice.</li>
-  <li>See consistent Git status in Files, Changes, and the status bar. Diffs now refresh when you stage or unstage changes, even if the file on disk stays the same.</li>
-  <li>Reduce background activity by checking GitHub only when Repository or Changes is visible and pausing Activity updates when you switch away.</li>
+  <li>Type @Artifact in a Codex chat to build an interactive HTML preview in a new tab. Split it beside the agent, move it to a separate window, or press ⇧⌘A to switch between the two.</li>
+  <li>Preview your artifact at phone width, inspect the code, and revisit earlier versions. Option-click an element to draft a follow-up or press ⌘S to save the selected version as an offline HTML file.</li>
+  <li>Start a chat or terminal from the simplified shortcuts in an empty Space. Hover over the dots to reveal Snake and click to play.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.59/Vibra-0.3.59.dmg" length="18136310" type="application/octet-stream" sparkle:edSignature="WHuTlpxqBYAfZquGRIFExJExXQ/Vt3I6v0pW1FiJ0uxyYQfTS8PvC8ygiRjPS9jsV4QNTW2DozOQ06FWV4qZDA=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.60/Vibra-0.3.60.dmg" length="18504883" type="application/octet-stream" sparkle:edSignature="sCJZvnYS8Nvs3YkTrMV/A+nN4AsFRF+OaChAiocQ1dFghGYS0Xv8ki6SDnFW+U9TzOL526zH+NFHyHmIrLdmDQ=="/>
         </item>
     </channel>
 </rss>
