@@ -1,5 +1,5 @@
 //! An empty space offers a chat or a terminal over a quiet field of
-//! twinkling dots where a faint snake plays by itself. Clicking the field
+//! twinkling dots where a faint snake plays by itself. Clicking the dots
 //! opens it over the whole card and the faint snake becomes the player's;
 //! leaving closes it again and hands the snake back. The resting field runs
 //! on a slow tick and a game asks for a frame only on each step, both only
@@ -16,7 +16,7 @@ use gpui::{
 
 use crate::ui::retro::snake::{Heading, SnakePhase};
 use crate::ui::retro::{
-    Scene, board_grid, board_offset, field_clock, field_grid, field_seed, paint_field,
+    FADE_REACH, Scene, board_grid, board_offset, field_clock, field_grid, field_seed, paint_field,
 };
 use crate::ui::theme::colors;
 
@@ -60,8 +60,6 @@ impl ArcadeState {
 const REST_FRAME: Duration = Duration::from_millis(100);
 /// The resting snake moves every other frame: five cells a second.
 const ATTRACT_EVERY: u32 = 2;
-/// The session picker sits just below the middle, where the field has faded.
-const BUTTON_DROP: f32 = 56.0;
 /// How long the field takes to open into a game, or close back.
 const STAGE_DURATION: Duration = Duration::from_millis(420);
 const STAGE_FRAME: Duration = Duration::from_millis(16);
@@ -261,17 +259,9 @@ impl WorkspaceView {
         let accent = colors().accent;
         let stage = self.arcade.stage;
         let phase = self.arcade.snake.phase();
-        let idle = matches!(phase, SnakePhase::Title | SnakePhase::Over);
         div()
-            .id("snake-field")
             .size_full()
             .relative()
-            .when(idle, |field| field.cursor_pointer())
-            .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
-                this.arcade.hovered = *hovered;
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Left, cx.listener(Self::on_field_click))
             .child(
                 canvas(
                     move |bounds, _, _| measured.set(bounds),
@@ -290,22 +280,31 @@ impl WorkspaceView {
                 .absolute()
                 .inset_0(),
             )
-            .when(hovered && phase == SnakePhase::Title, |field| {
-                field.child(
-                    div()
-                        .absolute()
-                        .top(gpui::relative(0.26))
-                        .w_full()
-                        .flex()
-                        .justify_center()
-                        .text_size(px(12.0))
-                        .text_color(ink)
-                        .opacity(0.55 * (1.0 - stage))
-                        .child("Click to play Snake"),
-                )
-            })
-            // A game takes the whole card. At rest the session picker
-            // sits where the field fades out, and it fades with the field.
+            // Only the dotted area invites a game. Once open, the entire
+            // board accepts clicks to resume or play again.
+            .child(
+                div()
+                    .id("snake-field")
+                    .absolute()
+                    .top_0()
+                    .left_0()
+                    .w_full()
+                    .h(gpui::relative(if phase == SnakePhase::Title {
+                        FADE_REACH
+                    } else {
+                        1.0
+                    }))
+                    .when(phase != SnakePhase::Playing, |area| area.cursor_pointer())
+                    .when(phase == SnakePhase::Title, |area| {
+                        // Track the pointer between the field's slow ticks.
+                        area.on_mouse_move(cx.listener(|_, _, _, cx| cx.notify()))
+                    })
+                    .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
+                        this.arcade.hovered = *hovered;
+                        cx.notify();
+                    }))
+                    .on_mouse_down(MouseButton::Left, cx.listener(Self::on_field_click)),
+            )
             .when(stage < 0.999, |field| {
                 field.child(self.new_session_buttons(cx).opacity(1.0 - stage))
             })
@@ -313,7 +312,7 @@ impl WorkspaceView {
     }
 
     fn new_session_buttons(&self, cx: &mut Context<Self>) -> Div {
-        use super::navigation::{keycap, sidebar_action};
+        use super::navigation::sidebar_action;
         use crate::domain::chat::NewSessionMode;
 
         let choices = self
@@ -337,10 +336,16 @@ impl WorkspaceView {
                 };
                 sidebar_action(id, icon, label, "")
                     .debug_selector(move || id.into())
-                    .h(px(36.0))
                     .text_size(px(13.0))
-                    .text_color(colors().foreground)
-                    .child(keycap(shortcut))
+                    .child(
+                        div()
+                            .flex_none()
+                            .font_family(".SystemUIFont")
+                            .text_size(px(12.0))
+                            .text_color(colors().subtle)
+                            .group_hover(id, |hint| hint.text_color(colors().muted))
+                            .child(shortcut),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| match mode {
                         NewSessionMode::Chat => this.new_chat(window, cx),
                         NewSessionMode::Terminal => this.open_terminal_tab_in_project(window, cx),
@@ -348,24 +353,17 @@ impl WorkspaceView {
             });
         div()
             .absolute()
-            .inset_0()
-            .px(px(8.0))
+            .left(px(14.0))
+            .right(px(14.0))
+            .bottom(px(14.0))
             .flex()
-            .items_center()
-            .justify_center()
             .child(
                 div()
-                    .mt(px(BUTTON_DROP))
-                    .w(px(218.0))
+                    .w(px(192.0))
                     .min_w(px(0.0))
-                    .p(px(4.0))
                     .flex()
                     .flex_col()
                     .gap(px(2.0))
-                    .rounded(px(10.0))
-                    .border_1()
-                    .border_color(colors().border_subtle)
-                    .bg(colors().elevated)
                     .cursor_default()
                     // Even a press in the gutter belongs to the picker.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

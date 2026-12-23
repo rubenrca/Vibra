@@ -31,7 +31,7 @@ const DOT_ALPHA: f32 = 0.095;
 /// How sharply the resting field fades, and the share of its height it
 /// reaches before it is gone.
 const FADE_POWER: f32 = 1.4;
-const FADE_REACH: f32 = 0.62;
+pub(super) const FADE_REACH: f32 = 0.62;
 /// A snake's strength at its head and at its tail, and its food's: faint
 /// while it plays by itself, full in a game.
 const ATTRACT_HEAD: f32 = 0.36;
@@ -104,6 +104,20 @@ fn mix(from: f32, to: f32, amount: f32) -> f32 {
     from + (to - from) * amount
 }
 
+/// Ease the light in as the pointer crosses the faded edge of the field.
+fn hover_strength(y: f32, height: f32) -> f32 {
+    let edge = height * FADE_REACH;
+    let t = ((edge - y) / (edge * 0.32)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Soft falloff around the pointer, measured in grid cells.
+fn dot_glow(dx: f32, dy: f32) -> f32 {
+    let radius = 9.0;
+    let light = (1.0 - (dx * dx + dy * dy) / (radius * radius)).max(0.0);
+    light * light
+}
+
 /// Paints the field and, during a game, Snake on it.
 pub fn paint_field(
     game: &Snake,
@@ -125,11 +139,14 @@ pub fn paint_field(
     } = scene;
     let stage = field.stage;
     let rest = 1.0 - stage;
-    // Only the snake responds to hover, keeping the background steady.
-    let lift = if hovered && game.phase() == SnakePhase::Title {
-        1.0 + 0.25 * rest
+    let mouse = window.mouse_position();
+    let pointer = mouse - bounds.origin;
+    let x = (f32::from(pointer.x) - field.left) / CELL - 0.5;
+    let y = f32::from(pointer.y) / CELL - 0.5;
+    let light = if hovered && game.phase() == SnakePhase::Title && bounds.contains(&mouse) {
+        hover_strength(f32::from(pointer.y), field.height) * rest
     } else {
-        1.0
+        0.0
     };
     // At rest the field fades out past the middle; it opens to the whole card.
     let fade = |row: i32| mix(field.fade(row), 1.0, stage);
@@ -147,8 +164,13 @@ pub fn paint_field(
             } else {
                 0.0
             };
-            let side = 2.0 + 10.0 * shimmer;
-            let alpha = (DOT_ALPHA + shimmer) * visibility;
+            let glow = if light > 0.0 {
+                light * dot_glow(column as f32 - x, row as f32 - y)
+            } else {
+                0.0
+            };
+            let side = 2.0 + 10.0 * shimmer + glow;
+            let alpha = (DOT_ALPHA + shimmer) * visibility + 0.16 * glow;
             field.mark(
                 (column, row),
                 side,
@@ -159,17 +181,12 @@ pub fn paint_field(
         }
     }
     if game.phase() == SnakePhase::Title {
-        let snake = Brightness::at(stage);
         field.snake(
             attract.body(),
             attract.food(),
             (0, 0),
-            Brightness {
-                head: snake.head * lift,
-                tail: snake.tail * lift,
-                food: snake.food * lift,
-            },
-            &fade,
+            Brightness::at(stage + 0.65 * light),
+            &|row| mix(fade(row), 1.0, 0.8 * light),
             window,
         );
         return;
@@ -444,6 +461,20 @@ fn cell_hash(column: i32, row: i32, seed: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hover_lights_the_dots_near_the_pointer_and_fades_before_the_actions() {
+        let edge = 600.0 * FADE_REACH;
+        assert_eq!(hover_strength(0.0, 600.0), 1.0);
+        let partial = hover_strength(edge * 0.85, 600.0);
+        assert!(partial > 0.0 && partial < 1.0);
+        assert_eq!(hover_strength(edge, 600.0), 0.0);
+        assert_eq!(hover_strength(580.0, 600.0), 0.0);
+        assert_eq!(dot_glow(0.0, 0.0), 1.0);
+        assert!(dot_glow(2.0, 0.0) > dot_glow(4.0, 0.0));
+        assert_eq!(dot_glow(3.0, 4.0), dot_glow(0.0, -5.0));
+        assert_eq!(dot_glow(10.0, 0.0), 0.0);
+    }
 
     #[test]
     fn the_board_lines_up_with_the_field_within_playable_limits() {
