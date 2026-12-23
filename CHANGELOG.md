@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.60 — 2026-12-23
+
+- Type @Artifact in a Codex chat to build an interactive HTML preview in a new tab. Split it beside the agent, move it to a separate window, or press ⇧⌘A to switch between the two.
+- Preview your artifact at phone width, inspect the code, and revisit earlier versions. Option-click an element to draft a follow-up or press ⌘S to save the selected version as an offline HTML file.
+- Start a chat or terminal from the simplified shortcuts in an empty Space. Hover over the dots to reveal Snake and click to play.
+
 ## 0.3.59 — 2026-12-20
 
 - When you restore a workspace, hidden terminals wait until you open their tabs to start their shells. Sessions that are already running continue in the background.

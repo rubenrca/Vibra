@@ -269,8 +269,8 @@ Sparkle downloaded with `./Scripts/fetch_sparkle.sh`, and `VIBRA_SIGNING_IDENTIT
 set to the full name of the Developer ID certificate:
 
 ```bash
-./Scripts/release.sh 0.3.59 --dry-run
-./Scripts/release.sh 0.3.59
+./Scripts/release.sh 0.3.60 --dry-run
+./Scripts/release.sh 0.3.60
 ```
 
 A stable release builds the universal DMG, signs and notarizes it, signs the
