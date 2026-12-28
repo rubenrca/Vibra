@@ -3,19 +3,21 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.60</title>
-            <pubDate>Wed, 23 Dec 2026 20:51:56 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.60</link>
-            <sparkle:version>433</sparkle:version>
-            <sparkle:shortVersionString>0.3.60</sparkle:shortVersionString>
+            <title>0.3.61</title>
+            <pubDate>Mon, 28 Dec 2026 14:46:31 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.61</link>
+            <sparkle:version>437</sparkle:version>
+            <sparkle:shortVersionString>0.3.61</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Type @Artifact in a Codex chat to build an interactive HTML preview in a new tab. Split it beside the agent, move it to a separate window, or press ⇧⌘A to switch between the two.</li>
-  <li>Preview your artifact at phone width, inspect the code, and revisit earlier versions. Option-click an element to draft a follow-up or press ⌘S to save the selected version as an offline HTML file.</li>
-  <li>Start a chat or terminal from the simplified shortcuts in an empty Space. Hover over the dots to reveal Snake and click to play.</li>
+  <li>Explore interactive prototypes and charts in Codex, Claude and Gemini chats. Agents can now offer a visual when it helps, even if you don't mention Visualize.</li>
+  <li>Compare designs on a board, arrange frames and double-click one to try it. Duplicate an earlier version or mark a point on a reference image to show what you want to change.</li>
+  <li>Adjust design controls and review the choices you want to share before adding them to an agent's draft.</li>
+  <li>Publish from a local CLI in a Vibra terminal. Open Settings → Agents to set up hooks, install the Visualize skill or copy the MCP configuration.</li>
+  <li>Try the new Snake installer. Drag Vibra to Applications to install it.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.60/Vibra-0.3.60.dmg" length="18504883" type="application/octet-stream" sparkle:edSignature="sCJZvnYS8Nvs3YkTrMV/A+nN4AsFRF+OaChAiocQ1dFghGYS0Xv8ki6SDnFW+U9TzOL526zH+NFHyHmIrLdmDQ=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.61/Vibra-0.3.61.dmg" length="20360843" type="application/octet-stream" sparkle:edSignature="Hq4FNc4awznqvsHQ3KMNe5oQyIrrXlXbcbeax205pk77Ie4LT5nLuWyna7KjKqUDmuP/evy2ExxwX9F0m0XQCA=="/>
         </item>
     </channel>
 </rss>
