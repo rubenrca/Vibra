@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.3.62 — 2026-12-28
+
+- Switch designs with the picker or arrows beside the Board zoom controls. Preview opens on your selection, and its picker now responds reliably to clicks.
+- Reopen a design board after restarting Vibra. Return to the chat or resume the same terminal agent session in its original project, then choose Open board or press ⇧⌘A.
+- In Codex, Open artifact can recover your board after an interrupted or text-only follow-up. If the lookup fails, choose Try again or select an HTML file.
+
 ## 0.3.61 — 2026-12-28
 
 - Explore interactive prototypes and charts in Codex, Claude and Gemini chats. Agents can now offer a visual when it helps, even if you don't mention Visualize.
