@@ -3,21 +3,19 @@
     <channel>
         <title>Vibra</title>
         <item>
-            <title>0.3.61</title>
-            <pubDate>Mon, 28 Dec 2026 14:46:31 -0300</pubDate>
-            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.61</link>
-            <sparkle:version>437</sparkle:version>
-            <sparkle:shortVersionString>0.3.61</sparkle:shortVersionString>
+            <title>0.3.62</title>
+            <pubDate>Mon, 28 Dec 2026 19:55:11 -0300</pubDate>
+            <link>https://github.com/rubenrca/Vibra/releases/tag/v0.3.62</link>
+            <sparkle:version>440</sparkle:version>
+            <sparkle:shortVersionString>0.3.62</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
             <description><![CDATA[<ul>
-  <li>Explore interactive prototypes and charts in Codex, Claude and Gemini chats. Agents can now offer a visual when it helps, even if you don't mention Visualize.</li>
-  <li>Compare designs on a board, arrange frames and double-click one to try it. Duplicate an earlier version or mark a point on a reference image to show what you want to change.</li>
-  <li>Adjust design controls and review the choices you want to share before adding them to an agent's draft.</li>
-  <li>Publish from a local CLI in a Vibra terminal. Open Settings → Agents to set up hooks, install the Visualize skill or copy the MCP configuration.</li>
-  <li>Try the new Snake installer. Drag Vibra to Applications to install it.</li>
+  <li>Switch designs with the picker or arrows beside the Board zoom controls. Preview opens on your selection, and its picker now responds reliably to clicks.</li>
+  <li>Reopen a design board after restarting Vibra. Return to the chat or resume the same terminal agent session in its original project, then choose Open board or press ⇧⌘A.</li>
+  <li>In Codex, Open artifact can recover your board after an interrupted or text-only follow-up. If the lookup fails, choose Try again or select an HTML file.</li>
 </ul>
 ]]></description>
-            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.61/Vibra-0.3.61.dmg" length="20360843" type="application/octet-stream" sparkle:edSignature="Hq4FNc4awznqvsHQ3KMNe5oQyIrrXlXbcbeax205pk77Ie4LT5nLuWyna7KjKqUDmuP/evy2ExxwX9F0m0XQCA=="/>
+            <enclosure url="https://github.com/rubenrca/Vibra/releases/download/v0.3.62/Vibra-0.3.62.dmg" length="20482568" type="application/octet-stream" sparkle:edSignature="cmgANc7t/PMRZgrN5GwCwXhj96/JJqI9wOFDbwpF06UUt3pL5IrbosWWn0T+yZMj3HcXdr5DzRKbTLJDQ6jkCA=="/>
         </item>
     </channel>
 </rss>
