@@ -280,6 +280,7 @@ class ReleaseScriptTests(unittest.TestCase):
         shell_integrations = (
             "Resources/ShellIntegration/zsh/.zshenv",
             "src/infrastructure/automation/vibra-codex.sh",
+            "src/infrastructure/automation/vibra-claude.sh",
         )
         for relative_path in shell_integrations:
             path = self.root / relative_path

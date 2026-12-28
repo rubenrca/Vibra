@@ -27,6 +27,7 @@ use crate::infrastructure::{
 use crate::ui::{
     chat_input::{Composer, ComposerEvent},
     menu::MenuRow,
+    visualization::Delivery,
 };
 use gpui::{
     Context, Entity, ListAlignment, ListOffset, ListState, Subscription, Task, Timer, Window,
@@ -296,6 +297,41 @@ impl WorkspaceView {
             self.reconcile_terminal_views(cx);
             self.show_terminal_tab(window, cx);
         }
+    }
+
+    /// Start a separate read-only draft beside the source's project. Do not
+    /// inherit a thread, the original agent's access level, or its history.
+    pub(in crate::ui) fn draft_from_visual(
+        &mut self,
+        owner: Uuid,
+        agent: ChatAgent,
+        text: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if text.is_empty() || text.len() > MAX_PROMPT_BYTES {
+            return false;
+        }
+        let Some(project) = self.snapshot.project_for_session(owner) else {
+            return false;
+        };
+        let Some(folder) = project
+            .terminal_sessions()
+            .find(|s| s.id == owner)
+            .map(|s| s.working_directory.clone())
+            .filter(|path| Path::new(path).is_dir())
+        else {
+            return false;
+        };
+        let Some(id) = self
+            .snapshot
+            .open_chat_in_directory(project.id, folder, agent)
+        else {
+            return false;
+        };
+        self.reconcile_terminal_views(cx);
+        self.show_terminal_tab(window, cx);
+        self.append_chat_draft(id, text, cx)
     }
 
     pub(super) fn split_chat_for(
@@ -596,15 +632,18 @@ impl WorkspaceView {
         let Some(turn) = pane.turn.take() else {
             return;
         };
-        let mut artifact = None;
+        let mut artifacts = Vec::new();
         if let Some(chat) = self.snapshot.chat_mut(id)
             && let Some(last) = chat.turns.back_mut()
         {
             let last = Arc::make_mut(last);
             last.reply = turn.reply;
             last.error = error;
+            use crate::domain::chat::visualize::{self, Part};
+            let continued_artifact = pane.artifacts.open() && visualize::possible(&last.reply);
             last.work = Some(ChatWork {
                 changes,
+                continued_artifact,
                 visualization_thread: if chat.agent == ChatAgent::Codex
                     && crate::domain::chat::visualize::possible(&last.reply)
                 {
@@ -614,24 +653,19 @@ impl WorkspaceView {
                 },
                 ..turn.work
             });
-            use crate::domain::chat::visualize::{self, Part};
-            if chat.agent == ChatAgent::Codex
-                && last.error.is_none()
-                && visualize::uses_canvas(&last.prompt, pane.artifacts.open())
-                && let Some(visual) = visualize::parts(&last.reply, false)
-                    .into_iter()
-                    .rev()
-                    .find_map(|part| match part {
-                        Part::Visual(visual) => Some(visual),
-                        _ => None,
-                    })
-            {
-                artifact = Some((visual, chat.thread_id));
+            if last.error.is_none() {
+                for part in visualize::reply_parts(chat.agent, &last.prompt, &last.reply, false) {
+                    if let Part::Visual(visual) = part
+                        && visualize::uses_canvas(&last.prompt, continued_artifact || visual.canvas)
+                    {
+                        artifacts.push((visual, chat.thread_id));
+                    }
+                }
             }
         }
         pane.scroll.follow_latest();
-        if let Some((visual, thread)) = artifact {
-            self.show_chat_artifact(id, visual, thread, false, cx);
+        for (visual, thread) in artifacts {
+            self.show_chat_artifact(id, visual, thread, Delivery::Agent, cx);
         }
         self.trim_chat_history();
         self.publish_agent_activity(id, cx);
@@ -643,12 +677,7 @@ impl WorkspaceView {
         std::rc::Rc::new(move |text, window, cx| {
             workspace
                 .update(cx, |view, cx| {
-                    if !view
-                        .snapshot
-                        .chat(id)
-                        .is_some_and(|chat| chat.agent == ChatAgent::Codex)
-                        || !view.append_chat_draft(id, text, cx)
-                    {
+                    if view.snapshot.chat(id).is_none() || !view.append_chat_draft(id, text, cx) {
                         return false;
                     }
                     view.open_pane(id, window, cx);
@@ -663,13 +692,13 @@ impl WorkspaceView {
         id: Uuid,
         mut visual: crate::domain::chat::visualize::Visual,
         thread: Option<Uuid>,
-        manual: bool,
+        delivery: Delivery,
         cx: &mut Context<Self>,
     ) {
         if !self
             .snapshot
             .chat(id)
-            .is_some_and(|c| c.agent == ChatAgent::Codex)
+            .is_some_and(|c| c.agent == ChatAgent::Codex || visual.source.embedded())
         {
             return;
         }
@@ -681,7 +710,7 @@ impl WorkspaceView {
         }
         let target = crate::infrastructure::chat::visualize::ArtifactTarget { thread, visual };
         pane.artifacts
-            .present(target, manual, Some(Self::chat_insert(id, cx)), cx);
+            .present(target, delivery, Some(Self::chat_insert(id, cx)), cx);
         self.pending_artifact_tabs.insert(id);
         pane.scroll.follow_latest();
         cx.notify();

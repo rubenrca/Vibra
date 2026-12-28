@@ -7,7 +7,7 @@ use uuid::Uuid;
 
 use super::{ChatPane, LiveTurn, WorkspaceView, render::soft_button};
 use crate::domain::chat::{
-    ChatAgent, ChatChanges, ChatSession, ChatTurn, ChatWork, StepKind,
+    ChatChanges, ChatSession, ChatTurn, ChatWork, StepKind,
     visualize::{self, Part},
 };
 use crate::infrastructure::clock::local_utc_offset;
@@ -15,7 +15,7 @@ use crate::ui::{
     agent_marks::agent_tile,
     markdown::markdown_chat,
     theme::{CONTROL_RADIUS, MONO_FONT, PANEL_RADIUS, colors, frame_hover, mix},
-    visualization::Visualization,
+    visualization::{Delivery, Visualization},
     workspace_view::{RightSidebarMode, sidebar_tooltip},
 };
 
@@ -622,7 +622,7 @@ impl TurnRow<'_> {
         );
         let position = index - pane.first_turn;
         let base = format!("chat-answer-{id}-{}-{index}", turn.timestamp);
-        if chat.agent != ChatAgent::Codex || !visualize::possible(text) {
+        if !visualize::possible(text) {
             return body.child(markdown_chat(&base, text));
         }
         let thread = self
@@ -642,22 +642,60 @@ impl TurnRow<'_> {
                 }
             });
         let mut body = body;
-        for (i, part) in visualize::parts(text, live.is_some())
-            .into_iter()
-            .enumerate()
-        {
+        let parts = visualize::reply_parts(chat.agent, &turn.prompt, text, live.is_some());
+        // A restored conversation has the complete reply but no live canvas.
+        // Keep the sibling frames together without touching old file paths.
+        let frames = std::rc::Rc::new(
+            parts
+                .iter()
+                .filter_map(|part| match part {
+                    Part::Visual(v) if v.canvas && v.source.embedded() => Some(v.clone()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>(),
+        );
+        for (i, part) in parts.into_iter().enumerate() {
             let key = format!("{base}-{i}");
             body = match part {
                 Part::Text(markdown) => body.child(markdown_chat(&key, markdown)),
                 Part::Visual(visual) if live.is_none() && turn.error.is_none() => {
                     let workspace = cx.weak_entity();
                     let target = visual.clone();
+                    let memory = pane.visualization_memory.clone();
+                    let card_id = format!("visual-{key}");
+                    let frames = frames.clone();
                     let open = move |_: &mut Window, cx: &mut gpui::App| {
                         let _ = workspace.update(cx, |view, cx| {
-                            view.show_chat_artifact(id, target.clone(), thread, true, cx);
+                            if target.canvas
+                                && target.source.embedded()
+                                && frames.len() > 1
+                                && view
+                                    .chats
+                                    .get(&id)
+                                    .is_some_and(|p| p.artifacts.target(cx).is_none())
+                            {
+                                for peer in frames.iter().filter(|v| *v != &target) {
+                                    view.show_chat_artifact(
+                                        id,
+                                        peer.clone(),
+                                        thread,
+                                        Delivery::Agent,
+                                        cx,
+                                    );
+                                }
+                            }
+                            let delivery = if target.source.embedded() && !target.canvas {
+                                Delivery::Inline(memory.get(&card_id))
+                            } else {
+                                Delivery::Open
+                            };
+                            view.show_chat_artifact(id, target.clone(), thread, delivery, cx);
                         });
                     };
-                    if visualize::uses_canvas(&turn.prompt, pane.artifacts.open()) {
+                    if visualize::uses_canvas(
+                        &turn.prompt,
+                        visual.canvas || self.work().is_some_and(|w| w.continued_artifact),
+                    ) {
                         body.child(
                             soft_button(format!("open-artifact-{key}"))
                                 .debug_selector(move || format!("open-artifact-{key}"))
@@ -681,7 +719,7 @@ impl TurnRow<'_> {
                         )
                     } else {
                         body.child(Visualization::chat(
-                            format!("visual-{key}"),
+                            (id, format!("visual-{key}")),
                             visual,
                             thread,
                             pane.visualization_memory.clone(),

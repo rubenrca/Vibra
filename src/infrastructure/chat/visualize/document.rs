@@ -30,6 +30,14 @@ pub struct Document {
     pub uses_libraries: bool,
 }
 
+pub struct BoardFrame {
+    pub id: u64,
+    pub version: u64,
+    pub title: String,
+    pub document: Arc<Document>,
+    pub state: String,
+}
+
 fn policy(frame: bool, libraries: bool) -> String {
     let assets = if libraries {
         LIBRARIES.join(" ")
@@ -46,6 +54,47 @@ fn policy(frame: bool, libraries: bool) -> String {
 }
 
 impl Document {
+    /// The board is a separate, trusted shell. Titles and layouts are data,
+    /// never HTML, and each design keeps its own sandbox and offline policy.
+    pub fn board_html(
+        theme: Theme,
+        frames: Vec<BoardFrame>,
+        selected: u64,
+        layout: serde_json::Value,
+    ) -> String {
+        let entries: Vec<_> = frames
+            .into_iter()
+            .map(|f| {
+                serde_json::json!({
+                    "id":f.id, "version":f.version, "title":f.title,
+                    "payload":f.document.frame_payload(theme, false, &f.state, "",true)
+                })
+            })
+            .collect();
+        let data = serde_json::json!({"frames":entries,"selected":selected,"layout":layout});
+        let payload = data.to_string().replace('<', "\\u003c");
+        let shell = include_str!("board.js");
+        let styles = include_str!("board.css");
+        let rules = policy(false, false);
+        let scheme = if theme.dark { "dark" } else { "light" };
+        let accent = theme.accent & 0xffffff;
+        format!(
+            r#"<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{rules}">
+<meta name="referrer" content="no-referrer">
+<style>:root{{color-scheme:{scheme};--accent:#{accent:06x}}}{styles}</style>
+</head><body><main aria-label="Design board"></main>
+<script>({shell})({payload})</script></body></html>"#
+        )
+    }
+
+    pub(super) fn chart(json: &str) -> Option<Self> {
+        crate::domain::chat::visualize::chart::Chart::parse(json)?;
+        // Labels never become script source or markup, even in an export.
+        let fragment = include_str!("chart.html").replace("__VIBRA_DATA__", &STANDARD.encode(json));
+        Self::new(fragment.into(), None)
+    }
+
     pub(super) fn new(fragment: Arc<str>, kit: Option<(String, String)>) -> Option<Self> {
         if fragment.len() > MAX_BYTES || fragment.contains('\0') || fragment.trim().is_empty() {
             return None;
@@ -109,6 +158,27 @@ impl Document {
         reference: &str,
     ) -> String {
         let online = self.uses_libraries && allow_libraries;
+        let outer = policy(false, online);
+        let bg = theme.background & 0xffffff;
+        let payload = self.frame_payload(theme, online, state, reference, false);
+        format!(
+            r#"<!doctype html><html><head><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="{outer}">
+<meta name="referrer" content="no-referrer">
+<style>html,body,iframe{{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden;background:#{bg:06x}}}</style></head>
+<body><iframe id="visual" title="Interactive visualization" sandbox="allow-scripts" referrerpolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; payment 'none'; fullscreen 'none'"></iframe>
+<script>({shell})("{payload}")</script></body></html>"#
+        )
+    }
+
+    fn frame_payload(
+        &self,
+        theme: Theme,
+        online: bool,
+        state: &str,
+        reference: &str,
+        board: bool,
+    ) -> String {
         let (styles, runtime) = self
             .kit
             .as_ref()
@@ -121,8 +191,8 @@ impl Document {
             ""
         };
         let bridge = include_str!("frame.js");
+        let controls = include_str!("controls.js");
         let inner = policy(true, online);
-        let outer = policy(false, online);
         let scheme = if theme.dark { "dark" } else { "light" };
         let bg = theme.background & 0xffffff;
         let fg = theme.foreground & 0xffffff;
@@ -138,16 +208,8 @@ impl Document {
 <style>{css}{styles}
 :root{{color-scheme:{scheme};--color-background-primary:#{bg:06x};--background:#{bg:06x};--color-text-primary:#{fg:06x};--foreground:#{fg:06x};--primary:#{accent:06x}}}
 html>body{{margin:0;padding:0;min-width:0;height:auto;overflow-wrap:anywhere}}
-</style></head><body><script>({bridge})("{saved}");{reference}</script>{content}</body></html>"#
+</style></head><body><script>({bridge})("{saved}", ({controls}), {board});{reference}</script>{content}</body></html>"#
         );
-        let payload = STANDARD.encode(frame);
-        format!(
-            r#"<!doctype html><html><head><meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="{outer}">
-<meta name="referrer" content="no-referrer">
-<style>html,body,iframe{{width:100%;height:100%;margin:0;border:0;display:block;overflow:hidden;background:#{bg:06x}}}</style></head>
-<body><iframe id="visual" title="Interactive visualization" sandbox="allow-scripts" referrerpolicy="no-referrer" allow="camera 'none'; microphone 'none'; geolocation 'none'; clipboard-read 'none'; clipboard-write 'none'; display-capture 'none'; payment 'none'; fullscreen 'none'"></iframe>
-<script>({shell})("{payload}")</script></body></html>"#
-        )
+        STANDARD.encode(frame)
     }
 }

@@ -191,6 +191,20 @@ impl WorkspaceView {
         }
 
         let changed = match request.envelope.command {
+            AutomationCommand::PublishVisual { publication } => {
+                // The envelope authenticates a single pane. There is no agent
+                // name, file path, follow-up or state query in this protocol.
+                let response = match (self.terminals.get(&pane_id), publication.into_visual()) {
+                    (Some(terminal), Ok(visual)) => {
+                        terminal.update(cx, |terminal, cx| terminal.publish_visual(visual, cx));
+                        AutomationResponse::success("Published in Vibra")
+                    }
+                    (None, _) => AutomationResponse::failure("Terminal no longer available"),
+                    (_, Err(error)) => AutomationResponse::failure(error.to_string()),
+                };
+                let _ = request.response.send(response);
+                return;
+            }
             AutomationCommand::SetAgentState { state } => {
                 self.set_hook_agent_presence(pane_id, None, state, None, None, None);
                 true
@@ -213,13 +227,22 @@ impl WorkspaceView {
                 {
                     // Even a prompt containing only an attachment starts a
                     // new turn, so clearing a previous offer cannot rely on a title.
-                    let result = visualization
-                        .and_then(|artifact| {
-                            artifact.in_pane(thread, &terminal.read(cx).current_working_directory())
+                    let results = visualization
+                        .map(|artifact| {
+                            artifact.frames(thread, &terminal.read(cx).current_working_directory())
                         })
-                        .filter(|target| state == AgentRuntimeState::Idle || target.live_edit());
+                        .unwrap_or_default();
                     terminal.update(cx, |terminal, cx| {
-                        terminal.set_codex_result(Some(thread), result, cx)
+                        let mut delivered = false;
+                        for target in results {
+                            if state == AgentRuntimeState::Idle || target.live_edit() {
+                                terminal.set_codex_result(Some(thread), Some(target), cx);
+                                delivered = true;
+                            }
+                        }
+                        if !delivered {
+                            terminal.set_codex_result(Some(thread), None, cx);
+                        }
                     });
                 }
                 self.set_hook_agent_presence(

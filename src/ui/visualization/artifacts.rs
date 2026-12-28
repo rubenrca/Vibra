@@ -1,5 +1,6 @@
 //! The artifact canvas reads and displays complete snapshots. Preview,
 //! source, copy and export all use the same selected revision.
+mod board;
 mod history;
 mod menu;
 mod toolbar;
@@ -20,8 +21,15 @@ use toolbar::Layout;
 
 #[derive(PartialEq, Eq, Clone, Copy)]
 enum Mode {
+    Board,
     Preview,
     Code,
+}
+
+#[derive(Default)]
+struct ReadOptions {
+    reload: bool,
+    initial_state: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
@@ -47,6 +55,7 @@ impl Notice {
 
 pub(crate) struct ArtifactCanvas {
     history: History,
+    board: board::Board,
     target: ArtifactTarget,
     pub(in crate::ui) alias: Option<String>,
     memory: Memory,
@@ -57,8 +66,9 @@ pub(crate) struct ArtifactCanvas {
     pub(in crate::ui) grouped: bool,
     phone: bool,
     insert: Option<InsertDraft>,
-    failed: bool,
+    failed: Option<ArtifactTarget>,
     reading: Option<Task<()>>,
+    pending: VecDeque<(ArtifactTarget, ReadOptions)>,
     notice: Option<Notice>,
     notice_timer: Option<Task<()>>,
     code: Option<Arc<file_view::Document>>,
@@ -73,22 +83,29 @@ impl ArtifactCanvas {
         memory: Memory,
         insert: Option<InsertDraft>,
         presentation: Rc<Presentation>,
+        delivery: Delivery,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut canvas = Self {
             history: History::default(),
+            board: board::Board::default(),
+            mode: if target.visual.canvas {
+                Mode::Board
+            } else {
+                Mode::Preview
+            },
             target,
             alias: None,
             memory,
             presentation,
-            mode: Mode::Preview,
             history_open: false,
             pane_width: 0.,
             grouped: false,
             phone: false,
             insert,
-            failed: false,
+            failed: None,
             reading: None,
+            pending: VecDeque::new(),
             notice: None,
             notice_timer: None,
             code: None,
@@ -96,7 +113,14 @@ impl ArtifactCanvas {
             scroll: UniformListScrollHandle::new(),
             horizontal: ScrollHandle::new(),
         };
-        canvas.read_latest(false, cx);
+        canvas.queue_read(
+            canvas.target.clone(),
+            ReadOptions {
+                initial_state: delivery.state(),
+                ..Default::default()
+            },
+            cx,
+        );
         canvas
     }
 
@@ -122,26 +146,84 @@ impl ArtifactCanvas {
         &self.target
     }
 
-    pub(crate) fn publish(&mut self, target: ArtifactTarget, manual: bool, cx: &mut Context<Self>) {
-        if manual {
+    pub(in crate::ui) fn selected_title(&self) -> &str {
+        self.history
+            .selected()
+            .map_or(&self.target, |r| &r.target)
+            .visual
+            .title
+            .as_str()
+    }
+
+    pub(crate) fn publish(
+        &mut self,
+        target: ArtifactTarget,
+        delivery: Delivery,
+        cx: &mut Context<Self>,
+    ) {
+        if delivery.manual() {
             self.history_open = false;
             self.notice = None;
-            self.change_mode(Mode::Preview, cx);
+            self.change_mode(
+                if target.visual.canvas {
+                    Mode::Board
+                } else {
+                    Mode::Preview
+                },
+                cx,
+            );
             // Browsing an older card must not cancel an in-flight update
             // or redirect the watch away from the agent's current file.
             if self.history.open_card(&target) {
+                self.board.reload();
+                cx.notify();
                 return;
             }
+        } else if self.mode == Mode::Preview
+            && !self.history.is_pinned()
+            && self.target.visual.title != target.visual.title
+            && !self
+                .history
+                .iter()
+                .any(|r| r.target.visual.title == target.visual.title)
+        {
+            self.change_mode(Mode::Board, cx);
         }
         self.target = target;
-        self.read_latest(false, cx);
+        self.queue_read(
+            self.target.clone(),
+            ReadOptions {
+                initial_state: delivery.state(),
+                ..Default::default()
+            },
+            cx,
+        );
     }
 
-    fn read_latest(&mut self, reload: bool, cx: &mut Context<Self>) {
-        self.failed = false;
-        let target = self.target.clone();
-        // Replacing the task cancels a superseded read. An older job on the
-        // background executor cannot publish after a newer edit or a /clear.
+    fn queue_read(&mut self, target: ArtifactTarget, options: ReadOptions, cx: &mut Context<Self>) {
+        if self.reading.is_some() {
+            // Each named frame in a response must survive a burst. Coalesce
+            // repeated file events, but keep distinct immutable revisions.
+            if !target.visual.source.embedded() {
+                self.pending.retain(|(t, _)| !t.same_file(&target));
+            }
+            if self.pending.len() >= 12 {
+                self.pending.pop_front();
+            }
+            self.pending.push_back((target, options));
+            return;
+        }
+        self.start_read(target, options, cx);
+    }
+
+    fn start_read(&mut self, target: ArtifactTarget, options: ReadOptions, cx: &mut Context<Self>) {
+        if self
+            .failed
+            .as_ref()
+            .is_some_and(|old| old.visual.title == target.visual.title)
+        {
+            self.failed = None;
+        }
         self.reading = Some(cx.spawn(async move |this, cx| {
             let source = target.visual.source.clone();
             let thread = target.thread;
@@ -150,14 +232,31 @@ impl ArtifactCanvas {
                 .await;
             let _ = this.update(cx, |canvas, cx| {
                 canvas.reading = None;
-                canvas.failed = loaded.is_none();
                 if let Some(doc) = loaded {
-                    if canvas.history.publish(target, doc) {
+                    let previous = canvas.history.latest().map(|r| r.number);
+                    let changed = canvas.history.publish(target, doc);
+                    if let Some(state) = options.initial_state
+                        && let Some(revision) = canvas.history.latest()
+                        && Some(revision.number) != previous
+                        && revision.target.visual.source.embedded()
+                    {
+                        canvas.memory.save(
+                            &format!("artifact-{}-{}", cx.entity_id(), revision.number),
+                            state,
+                        );
+                    }
+                    if changed {
                         canvas.notice = None;
                         canvas.prepare_code(cx);
-                    } else if reload && !canvas.history.is_pinned() {
+                    } else if options.reload && !canvas.history.is_pinned() {
                         canvas.presentation.reload_preview(cx);
+                        canvas.board.reload();
                     }
+                } else {
+                    canvas.failed = Some(target);
+                }
+                if let Some((target, options)) = canvas.pending.pop_front() {
+                    canvas.start_read(target, options, cx);
                 }
                 cx.notify();
             });
@@ -167,26 +266,17 @@ impl ArtifactCanvas {
 
     // The lifetime of keyed state is the consecutive frames in which the
     // canvas is drawn. Folding it or switching tabs drops the subscription.
-    fn follow_file(&self, window: &mut Window, cx: &mut Context<Self>) {
+    fn follow_file(&self, target: &ArtifactTarget, window: &mut Window, cx: &mut Context<Self>) {
         use std::hash::{DefaultHasher, Hash, Hasher};
-        if !self.target.thread_file()
-            || self.target.thread.is_none()
-            || !self
-                .history
-                .latest()
-                .is_some_and(|r| r.target.same_file(&self.target))
-        {
-            return;
-        }
         let mut hash = DefaultHasher::new();
-        (self.target.thread, &self.target.visual.source).hash(&mut hash);
+        (target.thread, &target.visual).hash(&mut hash);
         let id = SharedString::from(format!(
             "artifact-watch-{}-{}",
             cx.entity_id(),
             hash.finish()
         ));
         let weak = cx.weak_entity();
-        let target = self.target.clone();
+        let target = target.clone();
         window.use_keyed_state(id, cx, |_, cx| {
             let (tx, rx) = async_channel::bounded(1);
             let watch = cx.background_spawn(visualize::watch_thread_file(target.clone(), tx));
@@ -202,8 +292,11 @@ impl ArtifactCanvas {
                     }
                     if weak
                         .update(cx, |canvas, cx| {
-                            if canvas.target.same_file(&target) {
-                                canvas.read_latest(false, cx);
+                            if canvas.history.live_files().any(|t| *t == target)
+                                && (canvas.target.visual.title != target.visual.title
+                                    || canvas.target.same_file(&target))
+                            {
+                                canvas.queue_read(target.clone(), ReadOptions::default(), cx);
                             }
                         })
                         .is_err()
@@ -326,7 +419,9 @@ fn save_copy(path: std::path::PathBuf, document: &Document, theme: Theme) -> Not
 
 impl Render for ArtifactCanvas {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        self.follow_file(window, cx);
+        for target in self.history.live_files() {
+            self.follow_file(target, window, cx);
+        }
         let layout = Layout::new(window, self.pane_width);
         let mut panel = div()
             .id("artifact-canvas")
@@ -358,7 +453,7 @@ impl Render for ArtifactCanvas {
                     .child(notice.label()),
             );
         }
-        if self.failed {
+        if let Some(failed) = self.failed.clone() {
             panel = panel.child(
                 div()
                     .flex()
@@ -376,18 +471,28 @@ impl Render for ArtifactCanvas {
                         },
                     ))
                     .child(
-                        action("artifact-retry".into(), "Retry")
-                            .on_click(cx.listener(|this, _, _, cx| this.read_latest(true, cx))),
+                        action("artifact-retry".into(), "Retry").on_click(cx.listener(
+                            move |this, _, _, cx| {
+                                this.queue_read(
+                                    failed.clone(),
+                                    ReadOptions {
+                                        reload: true,
+                                        ..Default::default()
+                                    },
+                                    cx,
+                                )
+                            },
+                        )),
                     ),
             );
         }
         let Some(r) = self.history.selected() else {
-            return panel.when(!self.failed, |d| {
+            return panel.when(self.failed.is_none(), |d| {
                 d.child(div().p(px(16.)).child("Opening artifact…"))
             });
         };
         if self.history.is_pinned()
-            && let Some(latest) = self.history.latest()
+            && let Some(latest) = self.history.current()
         {
             panel = panel.child(self.latest_banner(layout, r.number, latest.number, cx));
         }
@@ -420,6 +525,7 @@ impl Render for ArtifactCanvas {
             .shadow_sm()
             .when(phone, |d| d.max_w(px(392.)));
         let document = match self.mode {
+            Mode::Board => body.child(self.render_board(window, cx)),
             Mode::Code => {
                 if let Some(lines) = self.code.clone() {
                     body.child(lines.source(12., &self.scroll, &self.horizontal, cx))
@@ -428,6 +534,7 @@ impl Render for ArtifactCanvas {
                 }
             }
             Mode::Preview => body.child(Visualization {
+                owner: self.presentation.owner().unwrap_or_default(),
                 id: format!("artifact-{}-{}", cx.entity_id(), r.number),
                 visual: r.target.visual.clone(),
                 thread: r.target.thread,
@@ -463,6 +570,7 @@ mod tests {
             thread: None,
             visual: Visual {
                 title: "Demo".into(),
+                canvas: false,
                 wide: true,
                 source: Source::Inline(text.into()),
             },
@@ -485,33 +593,34 @@ mod tests {
                 Memory::default(),
                 None,
                 Default::default(),
+                Delivery::Agent,
                 cx,
             )
         });
         cx.run_until_parked();
         canvas.update(cx, |v, cx| {
-            assert!(!v.failed);
+            assert!(v.failed.is_none());
             v.change_mode(Mode::Code, cx);
         });
         cx.run_until_parked();
         fs::write(&file, "").unwrap();
         canvas.update(cx, |v, cx| {
             assert!(v.code.is_some());
-            v.publish(target.clone(), false, cx);
+            v.publish(target.clone(), Delivery::Agent, cx);
         });
         cx.run_until_parked();
         fs::write(&file, "<p>Second</p>").unwrap();
         canvas.update(cx, |v, cx| {
-            assert!(v.failed);
+            assert!(v.failed.is_some());
             assert_eq!(
                 v.history.selected().unwrap().document.fragment.as_ref(),
                 "<p>First</p>"
             );
-            v.publish(target, false, cx);
+            v.publish(target, Delivery::Agent, cx);
         });
         cx.run_until_parked();
         let expected = canvas.update(cx, |v, cx| {
-            assert!(!v.failed);
+            assert!(v.failed.is_none());
             assert!(v.code.is_some());
             assert_eq!(v.history.selected().unwrap().number, 2);
             v.history.select(1);
@@ -540,15 +649,18 @@ mod tests {
                 Memory::default(),
                 None,
                 Default::default(),
+                Delivery::Agent,
                 cx,
             )
         });
         cx.run_until_parked();
-        canvas.update(cx, |canvas, cx| canvas.publish(target("Two"), false, cx));
+        canvas.update(cx, |canvas, cx| {
+            canvas.publish(target("Two"), Delivery::Agent, cx)
+        });
         cx.run_until_parked();
         canvas.update(cx, |canvas, cx| {
-            canvas.publish(target("Three"), false, cx);
-            canvas.publish(target("One"), true, cx);
+            canvas.publish(target("Three"), Delivery::Agent, cx);
+            canvas.publish(target("One"), Delivery::Open, cx);
         });
         cx.run_until_parked();
         canvas.update(cx, |canvas, cx| {
@@ -578,13 +690,18 @@ mod tests {
                 Memory::default(),
                 None,
                 Default::default(),
+                Delivery::Agent,
                 cx,
             )
         });
         cx.run_until_parked();
-        canvas.update(cx, |canvas, cx| canvas.publish(target("Two"), false, cx));
+        canvas.update(cx, |canvas, cx| {
+            canvas.publish(target("Two"), Delivery::Agent, cx)
+        });
         cx.run_until_parked();
-        canvas.update(cx, |canvas, cx| canvas.publish(target("One"), true, cx));
+        canvas.update(cx, |canvas, cx| {
+            canvas.publish(target("One"), Delivery::Open, cx)
+        });
         cx.run_until_parked();
         canvas.update(cx, |canvas, _| {
             assert_eq!(canvas.history.iter().len(), 2);

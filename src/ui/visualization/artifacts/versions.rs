@@ -34,7 +34,7 @@ impl ArtifactCanvas {
                 .font_weight(gpui::FontWeight::MEDIUM)
                 .text_color(colors().accent)
                 .on_click(cx.listener(|this, _, _, cx| {
-                    if let Some(r) = this.history.latest() {
+                    if let Some(r) = this.history.current() {
                         this.select_version(r.number, cx);
                     }
                     this.history_open = false;
@@ -53,7 +53,13 @@ impl ArtifactCanvas {
             .overflow_y_scroll()
             .px(px(6.))
             .pb(px(6.));
-        for (i, revision) in self.history.iter().enumerate() {
+        let frame = self.history.selected().map(|r| r.frame);
+        for (i, revision) in self
+            .history
+            .iter()
+            .filter(|r| Some(r.frame) == frame)
+            .enumerate()
+        {
             let number = revision.number;
             let active = Some(number) == selected;
             list = list.child(
@@ -141,7 +147,12 @@ impl ArtifactCanvas {
                             .truncate()
                             .font_weight(gpui::FontWeight::SEMIBOLD)
                             .text_color(colors().foreground)
-                            .child("Version history"),
+                            .child(
+                                self.history
+                                    .selected()
+                                    .map(|r| r.target.visual.title.clone())
+                                    .unwrap_or_else(|| "Version history".into()),
+                            ),
                     )
                     .child(
                         tool(

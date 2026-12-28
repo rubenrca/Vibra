@@ -9,6 +9,8 @@ const PANE_VARS: &[&str] = &[
     "REX_BIN_DIR",
     "TERM_PROGRAM_VERSION",
     "VIBRA_PANE_ID",
+    "VIBRA_SESSION_ID",
+    "VIBRA_CLI",
     "VIBRA_AUTOMATION_TOKEN",
     "VIBRA_AUTOMATION_SOCKET",
 ];
@@ -30,31 +32,38 @@ pub(super) fn launch_script(args: &[&str]) -> String {
     )
 }
 
-// The headless client has different output options. Terminal sessions
-// identify their own host through the optional Codex activity hook instead.
-const CONTEXT: &str = r#"<vibra_chat>
-This is Vibra's native chat, outside Rex. @Artifact requests an interactive HTML canvas in a new tab next to this chat. Use the Visualize format for artifacts, including each complete revised version. When asked for an in-conversation visual, use Codex Visualize. Prefer self-contained HTML fragments with local controls. Do not run rexweb, start a server or write display files to the project for inline visuals."#;
-
 pub(super) fn message(agent: ChatAgent, access: ChatAccess, prompt: &str) -> String {
-    if agent != ChatAgent::Codex {
-        return prompt.to_owned();
+    use super::visualize::authoring;
+    let mut context = format!(
+        r#"<vibra_chat>
+This is Vibra's native chat, outside Rex. Do not run rexweb. {}
+For an inline visual (@Visualize or $visualize) return a top-level Markdown fence labeled visualize or visualize-wide containing a complete HTML fragment. For a larger prototype, iterative canvas or @Artifact use a vibra-artifact fence with an optional short title after the label. For an interactive data chart use a vibra-chart fence containing only JSON like {{"type":"line","title":"Visits","labels":["Mon","Tue"],"series":[{{"name":"Visits","values":[2,5]}}]}}. Type may be bar or line, with optional unit, up to six equal-length series. Use one fence per visual, below 256 KiB total. Never run terminal publishing commands in this chat.
+Use up to four named vibra-artifact fences in a reply for a design board. {}
+{}"#,
+        authoring::WHEN,
+        authoring::BOARD,
+        authoring::INTERACTION
+    );
+    if access == ChatAccess::ReadOnly {
+        context.push_str("\nThis chat is read-only. Use fences only. Do not request write access.");
     }
-    let mut context = CONTEXT.to_owned();
-    if visualize::request(prompt).is_some() {
-        context.push_str(
-            "\n@Artifact, @Visualize or $visualize explicitly requests the Visualize skill. ",
-        );
-        if let Some(path) = super::visualize::skill_path()
-            && let Some(path) = path.to_str().filter(|p| !p.chars().any(char::is_control))
-        {
-            context.push_str(&format!(
-                "Consult the installed Visualize skill at {path:?} for fragment authoring. "
-            ));
+    if agent == ChatAgent::Codex {
+        context.push_str("\nCodex Visualize is supported.");
+        if visualize::request(prompt).is_some() || authoring::relevant(prompt) {
+            if visualize::request(prompt).is_some() {
+                context.push_str(" The user explicitly requests the Visualize skill.");
+            }
+            if let Some(path) = super::visualize::skill_path()
+                && let Some(path) = path.to_str().filter(|p| !p.chars().any(char::is_control))
+            {
+                context.push_str(&format!(
+                    " Consult {path:?} for design guidance. Use the delivery rules of this chat."
+                ));
+            }
         }
-    }
-    match access {
-        ChatAccess::ReadOnly => context.push_str("\nThis chat is read-only. For Visualize, deliver the HTML fragment in the final answer inside a fenced code block labeled visualize (visualize-wide for wide mode) in place of the file and path reference. Do not request write access."),
-        ChatAccess::Edit => context.push_str("\nFor Visualize, use the standard content reference and the visualization directory granted to this Codex thread. If none is granted, deliver the HTML fragment in the final answer inside a fenced code block labeled visualize (visualize-wide for wide mode). Do not use other paths."),
+        if access == ChatAccess::Edit {
+            context.push_str(" For Visualize you may also use the standard content reference for the visualization directory granted to this Codex thread. Otherwise use fences.");
+        }
     }
     format!("{context}\n</vibra_chat>\n\n{prompt}")
 }
@@ -64,11 +73,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_visualize_context_never_goes_to_other_agents() {
+    fn only_codex_gets_thread_file_instructions() {
         let prompt = "@Visualize a diagram\n$visualize";
         for access in [ChatAccess::ReadOnly, ChatAccess::Edit] {
             for agent in [ChatAgent::Claude, ChatAgent::Gemini] {
-                assert_eq!(message(agent, access, prompt), prompt);
+                let input = message(agent, access, prompt);
+                assert!(input.ends_with(prompt));
+                assert!(input.contains("Proactively"));
+                assert!(input.contains("vibra-artifact"));
+                assert!(!input.contains("Codex"));
+                assert!(!input.contains("standard content reference"));
+                assert_eq!(input.contains("read-only"), access == ChatAccess::ReadOnly);
             }
             let input = message(ChatAgent::Codex, access, prompt);
             assert!(input.contains("explicitly requests the Visualize skill"));

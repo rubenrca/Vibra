@@ -88,7 +88,7 @@ independiente del workspace.
   altura variable de GPUI. Cada turno conserva su identidad al recortar el
   inicio de la conversación. Las respuestas ocultas siguen acumulando datos
   y se guardan al terminar sin invalidar la ventana por cada fragmento.
-- Cada panel de Codex puede tener una `ArtifactSession`. El chat nativo y la
+- Cada panel de chat o terminal puede tener una `ArtifactSession`. El chat nativo y la
   terminal comparten el lienzo de `src/ui/visualization`. `WorkspaceView`
   procesa las entregas pendientes incluso si el panel de origen está oculto.
   Al terminar el fotograma, crea una pestaña junto a la del agente y la
@@ -109,8 +109,31 @@ independiente del workspace.
   Mientras el lienzo está visible, `visualize/watch.rs` observa la carpeta
   inmediata del archivo del hilo. Filtra los eventos por ruta exacta y vuelve
   a validar el archivo en cada lectura, incluso tras un reemplazo atómico.
-  Las sugerencias de WebKit se revisan en GPUI antes de copiarlas al
-  portapapeles o añadirlas al borrador.
+  Cada nombre identifica un marco y sus versiones. `artifacts/board.rs`
+  conserva la cámara, la posición de los marcos y la selección al cambiar
+  de vista. La cola de lectura conserva los marcos de una misma respuesta.
+  Una revisión fijada y la más reciente del mismo marco se mantienen al
+  recortar el historial. Las referencias que el usuario añade con el selector
+  de imágenes se procesan en segundo plano y no cambian la ruta observada.
+- `chat/host.rs` explica a los tres agentes cuándo conviene una visualización
+  y cómo entregarla en cada turno. `domain/chat/visualize.rs` distingue
+  fragmentos en línea, marcos con nombre y gráficos declarativos. El parser
+  solo activa bloques explícitos de primer nivel en respuestas completas.
+  Las referencias a archivos del hilo siguen restringidas a Codex.
+- `automation/visuals.rs` ofrece publicación por entrada estándar y dos
+  herramientas MCP por stdio. Ambos usan el socket existente y la credencial
+  del panel de origen. El receptor comprueba la credencial, el tamaño y el
+  contenido. Una publicación no incluye rutas, acciones ni acceso a otros
+  paneles. Los hooks de Codex y Claude aportan contexto y pueden entregar
+  bloques explícitos del último mensaje del agente principal. La skill
+  portátil es opcional y se instala fuera de los proyectos.
+- El documento principal de WebKit pertenece a Vibra. `board.js` recibe
+  únicamente dimensiones de marcos aislados, sin red y sin interacción
+  directa. Preview usa un reproductor independiente. `frame.js` guarda
+  hasta 16 KiB de estado local por visualización. GPUI prepara una revisión
+  con `modelContent` y las opciones visibles. `privateContent` queda fuera.
+  Solo una acción explícita copia el texto o lo añade a un borrador. Un
+  borrador para otro agente empieza en modo de lectura, sin compartir el hilo.
 - `navigation.rs`, `projects.rs` y `tabs.rs`: secciones globales, proyectos y navegación
   entre terminales y revisión. `prepare_terminal_tab` aplica la transición compartida;
   `show_terminal_tab` añade el guardado y el foco inmediato. Los atajos y sus etiquetas

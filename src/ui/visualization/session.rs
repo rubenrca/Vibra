@@ -7,6 +7,27 @@ use gpui::{App, Context, Entity, Window, prelude::*};
 use std::rc::Rc;
 use uuid::Uuid;
 
+/// Only an immutable inline card can hand off its local interaction state.
+/// A file may have been replaced since the user last saw it.
+pub(crate) enum Delivery {
+    Agent,
+    Open,
+    Inline(String),
+}
+
+impl Delivery {
+    pub(super) fn manual(&self) -> bool {
+        !matches!(self, Self::Agent)
+    }
+
+    pub(super) fn state(self) -> Option<String> {
+        match self {
+            Self::Inline(json) if !json.is_empty() => Some(json),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ArtifactSession {
     canvas: Option<Entity<ArtifactCanvas>>,
@@ -40,16 +61,17 @@ impl ArtifactSession {
     pub(crate) fn present(
         &mut self,
         target: ArtifactTarget,
-        manual: bool,
+        delivery: Delivery,
         insert: Option<InsertDraft>,
         cx: &mut App,
     ) {
+        let manual = delivery.manual();
         if let Some(canvas) = &self.canvas {
             let last = canvas.read(cx).target();
-            if manual || !last.same_file(&target) {
+            if manual || !last.same_file(&target) || last.visual.title != target.visual.title {
                 self.presentation.show(manual, cx);
             }
-            canvas.update(cx, |canvas, cx| canvas.publish(target, manual, cx));
+            canvas.update(cx, |canvas, cx| canvas.publish(target, delivery, cx));
         } else {
             let presentation = self.presentation.clone();
             let memory = self.memory.clone();
@@ -60,7 +82,9 @@ impl ArtifactSession {
                 }) as InsertDraft
             });
             self.canvas =
-                Some(cx.new(|cx| ArtifactCanvas::new(target, memory, insert, presentation, cx)));
+                Some(cx.new(|cx| {
+                    ArtifactCanvas::new(target, memory, insert, presentation, delivery, cx)
+                }));
             self.presentation.show(manual, cx);
         }
     }

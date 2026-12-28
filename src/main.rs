@@ -373,7 +373,7 @@ fn main() {
         Ok(true) => return,
         Ok(false) => {}
         Err(error) => {
-            eprintln!("Vibra agent tracking: {error:#}");
+            eprintln!("Vibra: {error:#}");
             std::process::exit(2);
         }
     }

@@ -12,7 +12,11 @@ use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader, Limits, RgbaIm
 pub const MAX_FILE_BYTES: usize = 32 * 1024 * 1024;
 const PREVIEW_EDGE: u32 = 1024;
 
-fn decode(bytes: &[u8], format: ImageFormat, for_terminal: bool) -> Option<DynamicImage> {
+pub(super) fn decode(
+    bytes: &[u8],
+    format: ImageFormat,
+    for_terminal: bool,
+) -> Option<DynamicImage> {
     if bytes.len() > MAX_FILE_BYTES {
         return None;
     }

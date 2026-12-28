@@ -50,6 +50,10 @@ pub(super) struct Presentation {
 }
 
 impl Presentation {
+    pub(super) fn owner(&self) -> Option<Uuid> {
+        self.host.get().map(|host| host.owner)
+    }
+
     pub(super) fn player(&self, view: &Visualization, cx: &mut App) -> Entity<Player> {
         if let Some(player) = self.live.borrow().as_ref()
             && player.read(cx).id == view.id

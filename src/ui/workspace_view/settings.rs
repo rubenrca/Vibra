@@ -16,6 +16,7 @@ use super::navigation::{rail_row, section_label};
 use super::{WorkspaceSection, WorkspaceView};
 use crate::infrastructure::automation::{
     AgentHookStatus, agent_hook_status, install_agent_hooks, uninstall_agent_hooks,
+    visuals::{MCP_CONFIG, skill},
 };
 use crate::infrastructure::settings::{MAX_DIFF_FONT_SIZE, MIN_DIFF_FONT_SIZE};
 
@@ -804,10 +805,10 @@ impl WorkspaceView {
         };
         let hooks = self
             .settings_info_row(
-                "Hooks for task titles",
+                "Claude and Codex hooks",
                 self.settings_status_chip(agent_hooks_status, all_agent_hooks_installed),
                 concat!(
-                    "Optional: hooks name tasks after your prompts, show the model, ",
+                    "Hooks introduce Visualize, name tasks after your prompts, show the model, ",
                     "and report status for Claude and Codex releases that do not ",
                     "report it to the terminal. Other agents are detected through ",
                     "their process, title, and screen output."
@@ -886,7 +887,33 @@ impl WorkspaceView {
                         "so they need no setup."
                     ),
                 ))
-                .child(hooks),
+                .child(hooks)
+                .child(self.settings_info_row(
+                    "Vibra Visualize",
+                    self.settings_status_chip(if self.visual_skill_installed { "Installed" } else { "Optional" }, self.visual_skill_installed),
+                    "Native chats include Visualize. Install the skill in ~/.agents/skills for compatible terminal agents such as Gemini CLI and OpenCode. Restart the agent to discover it.",
+                )
+                .border_t_1()
+                .border_color(colors().border_subtle)
+                .child(settings_note("Try \"$VIBRA_CLI\" visualize demo in a Vibra terminal. For other agents, copy the instructions or add the stdio tools to clients that use mcpServers and inherit the pane environment."))
+                .when(self.agent_hook_task.is_none(), |card| {
+                    card.child(div().flex().flex_wrap().gap_2().child(self.settings_button(
+                        if self.visual_skill_installed { "Remove skill" } else { "Install skill" },
+                        "settings-visualize-skill", cx, |this, cx| {
+                            let install = !this.visual_skill_installed;
+                            this.run_agent_hook_task(move || {
+                                skill::manage_current(install)?;
+                                agent_hook_status()
+                            }, cx);
+                        }))
+                        .child(self.settings_button("Copy instructions","settings-visualize-guide",cx, |_,cx|{
+                            let hint = crate::infrastructure::chat::visualize::authoring::terminal_hint();
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(hint));
+                        }))
+                        .child(self.settings_button("Copy MCP config","settings-visualize-mcp",cx, |_,cx|{
+                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(MCP_CONFIG.to_owned()));
+                        })))
+                })),
         ))
     }
 
@@ -911,27 +938,29 @@ impl WorkspaceView {
     /// cannot overwrite a newer result or race a settings file write.
     pub(super) fn run_agent_hook_task(
         &mut self,
-        operation: fn() -> anyhow::Result<AgentHookStatus>,
+        operation: impl FnOnce() -> anyhow::Result<AgentHookStatus> + Send + 'static,
         cx: &mut Context<Self>,
     ) {
         if self.agent_hook_task.is_some() {
             return;
         }
         self.agent_hook_task = Some(cx.spawn(async move |this, cx| {
-            let (status, error) = cx
+            let ((status, error), skill_installed) = cx
                 .background_spawn(async move {
-                    match operation() {
+                    let result = match operation() {
                         Ok(status) => (Some(status), None),
                         Err(error) => (
                             agent_hook_status().ok(),
                             Some(format!("Could not update integrations: {error}")),
                         ),
-                    }
+                    };
+                    (result, skill::installed())
                 })
                 .await;
             let _ = this.update(cx, |this, cx| {
                 this.agent_hook_task = None;
                 this.agent_hook_status = status;
+                this.visual_skill_installed = skill_installed;
                 this.agent_hook_error = error.map(Into::into);
                 if this.workspace_section == WorkspaceSection::Settings {
                     cx.notify();

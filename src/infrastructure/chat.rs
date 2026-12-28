@@ -558,7 +558,7 @@ $(exit 12)' ] || exit 17
     }
 
     #[test]
-    fn visualize_is_codex_only_in_both_new_and_resumed_cli_requests() {
+    fn visual_guidance_reaches_every_provider_on_new_and_resumed_turns() {
         use std::os::unix::fs::PermissionsExt;
 
         // Run the real launch script with local stand-ins. The test PATH
@@ -572,7 +572,8 @@ $(exit 12)' ] || exit 17
             input=$(/bin/cat)
             case "$AGENT:$input" in
               codex:'<vibra_chat>'*'Codex Visualize'*'</vibra_chat>'*'Muéstrame un gráfico 👋') ;;
-              claude:'Muéstrame un gráfico 👋'|gemini:'Muéstrame un gráfico 👋') ;;
+              claude:*'Codex Visualize'*|gemini:*'Codex Visualize'*) exit 5 ;;
+              claude:'<vibra_chat>'*'vibra-chart'*'</vibra_chat>'*'Muéstrame un gráfico 👋'|gemini:'<vibra_chat>'*'vibra-chart'*'</vibra_chat>'*'Muéstrame un gráfico 👋') ;;
               *) exit 4 ;;
             esac
             printf '%s\n' "$EVENTS"

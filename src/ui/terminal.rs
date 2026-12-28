@@ -545,14 +545,18 @@ impl TerminalView {
         if self.agent_presence_process_id != process_id
             || self.agent_presence.as_ref().map(|p| &p.kind) != presence.as_ref().map(|p| &p.kind)
         {
-            self.viewer = Default::default();
-            cx.notify();
+            // A one-shot command can finish before the next presence sample.
+            // Keep its publication in this shell until a new agent takes over.
+            if !self.has_publication(cx) || self.agent_presence.is_some() || presence.is_some() {
+                self.viewer = Default::default();
+                cx.notify();
+            }
         }
         self.agent_presence_process_id = process_id;
         self.settle_agent_state(presence.as_mut(), cx);
         if presence != self.agent_presence {
             self.agent_presence.clone_from(&presence);
-            if !self.codex_foreground() && self.viewer.open() {
+            if !self.codex_foreground() && !self.has_publication(cx) && self.viewer.open() {
                 self.viewer.close(cx);
                 cx.notify();
             }

@@ -1,0 +1,49 @@
+<div id="vibra-reference-image" data-vibra-width="__WIDTH__">
+  <style>
+    #vibra-reference-image{position:relative;overflow:hidden;line-height:0}
+    #vibra-reference-image img{display:block;width:100%;height:auto}
+    #vibra-reference-image button{position:absolute;inset:0;display:block;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:crosshair}
+    #vibra-reference-image button:focus-visible{outline:3px solid var(--primary);outline-offset:-3px}
+    #vibra-reference-image span{position:absolute;transform:translate(-50%,-50%);height:19px;width:19px;border-radius:50%;background:#6055ef;border:3px solid white;box-shadow:0 0 0 1px #2226,0 2px 6px #0006;pointer-events:none}
+  </style>
+  <img alt="Design reference" src="data:image/__TYPE__;base64,__BYTES__" draggable="false">
+  <button type="button" aria-label="Mark a point on the reference. Use arrow keys to adjust or Delete to clear."><span hidden></span></button>
+</div>
+<script>
+(() => {
+  const root = document.getElementById("vibra-reference-image");
+  const button = root.querySelector("button"), marker = root.querySelector("span");
+  let current = null;
+  function render(point) {
+    current = Number.isFinite(point?.x) && Number.isFinite(point?.y) ? point : null;
+    marker.hidden = !current;
+    if (current) {
+      marker.style.left = current.x+"%";
+      marker.style.top = current.y+"%";
+    }
+  }
+  function save(x,y) {
+    const clamp = n => Math.max(0,Math.min(100,Math.round(n*10)/10));
+    render(x == null ? null : {x:clamp(x),y:clamp(y)});
+    const modelContent = current ? {point:current,units:"percent from top left"} : null;
+    window.openai.setWidgetState({modelContent}).catch(()=>{});
+  }
+  button.onclick = e => {
+    const bounds = button.getBoundingClientRect();
+    if (!e.detail) return save(current?.x ?? 50,current?.y ?? 50);
+    save((e.clientX-bounds.left)*100/bounds.width,(e.clientY-bounds.top)*100/bounds.height);
+  };
+  button.onkeydown = e => {
+    if (e.key==="Delete" || e.key==="Backspace") {
+      e.preventDefault();
+      save(null,null);
+    } else if (["ArrowLeft","ArrowRight","ArrowDown","ArrowUp"].includes(e.key)) {
+      e.preventDefault();
+      const n = e.shiftKey ? 5 : 1;
+      save((current?.x ?? 50)+n*((e.key==="ArrowRight")-(e.key==="ArrowLeft")),
+           (current?.y ?? 50)+n*((e.key==="ArrowDown")-(e.key==="ArrowUp")));
+    }
+  };
+  render(window.openai.widgetState?.modelContent?.point);
+})();
+</script>

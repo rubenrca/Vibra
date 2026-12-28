@@ -1,0 +1,13 @@
+#!/bin/sh
+# Managed by Vibra. Never return activity data or affect approval decisions.
+[ -n "$VIBRA_CLI" ] && [ -n "$VIBRA_AUTOMATION_SOCKET" ] && [ -n "$VIBRA_PANE_ID" ] || exit 0
+case "$1" in
+  session-start|prompt)
+    reply=$("$VIBRA_CLI" +agent hook claude "$1" 2>/dev/null)
+    case "$reply" in
+      '{"hookSpecificOutput":'*) printf '%s\n' "$reply" ;;
+    esac
+    ;;
+  *) "$VIBRA_CLI" +agent hook claude "$1" >/dev/null 2>&1 || true ;;
+esac
+exit 0

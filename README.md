@@ -31,9 +31,9 @@ updates).
   Chat or Terminal without changing the default. The shortcuts stay fixed.
   Drag a file from Files or Finder into a chat to add a reference, or into
   a terminal to paste its quoted path. Neither action sends the input.
-- **[Vibra Artifacts](#vibra-artifacts).** Build an interactive HTML preview
-  in a tab next to Codex or split it beside the agent. Point to an
-  element for a follow-up, compare drafts and save the version you want.
+- **[Vibra Visualize and Artifacts](#vibra-artifacts).** Explore interactive
+  prototypes, sample data and reference images alongside your agent. Compare
+  frames on a design board, try a change and share a selection with another agent.
 - **Files and Changes.** Browse project files or review changes in a unified or
   split diff. **Last turn** compares the most recent recorded agent turn in
   this repository during this run. **Local** shows all uncommitted changes.
@@ -75,8 +75,8 @@ providers in an existing conversation opens a separate chat.
 | In the composer | Action |
 | --- | --- |
 | `@` | Find a file or folder in the current project |
-| `@Artifact` | Ask Codex to build an interactive HTML artifact in a new tab |
-| `@Visualize` or `$visualize` | Request an interactive visualization in a Codex chat |
+| `@Artifact` | Request a design board in a tab next to the chat |
+| `@Visualize` or `$visualize` | Request an interactive visual in the reply |
 | `$` | Find a local skill for the selected agent |
 | `/model` | Open the model and reasoning picker |
 | `/side` or `/btw` | Start an independent chat beside this one |
@@ -102,13 +102,36 @@ enabled. Terminal output cannot ask Vibra to read images from disk.
 
 ### Vibra Artifacts
 
-Try `@Artifact Build an interactive spending dashboard with sample data`
-in a **Codex chat**. Ask for a change in the same conversation to keep
-working on the canvas. You can also open an existing visualization with
-**Open in canvas**. The first preview opens in a new tab next to the agent.
+In a **Codex, Claude or Gemini chat**, try *Show two ways to lay out the
+checkout page. Let me change the spacing and test the primary action.*
+Vibra tells the agent when an interaction can help on every turn, including
+resumes and read-only chats. The agent decides when to use it. You can
+specify an inline visual with `@Visualize` or a board with `@Artifact`.
+Use **Open in canvas** to move an inline visual into a tab. For embedded
+content, the first open carries over the widget's local state.
+
+The first board opens in a new tab next to the agent.
 If you've switched to another conversation, the tab opens in the background.
 Updates reuse the canvas and leave your current tab selected.
 
+- In **Board**, drag a frame to move it. Drag empty space, hold Space while
+  dragging, or scroll to pan. Pinch or use ⌘-scroll to zoom. **Fit** or
+  **F** shows all frames. **Arrange** resets their positions. Select with
+  the arrow keys and press Return, or double-click a frame, to try it in
+  **Preview**. Click the zoom percentage to center the selection at 100%.
+- Each distinct title creates a frame. Ask the agent to keep the same title
+  when revising it. **Version history** follows the selected frame.
+  Choose **More actions → Duplicate frame** on an earlier version to
+  compare it side by side with the current one.
+  **More actions → Add reference image…** adds an existing PNG, JPEG or WebP.
+  Click the image in Preview to mark a point, use arrow keys to adjust it
+  and Delete to clear it. Coordinates are percentages from the top left.
+- **Use selection…** shows the information the visual made shareable.
+  **Continue with…** is available before a selection. Review the prompt,
+  optionally include the source when it fits, and choose **Add to draft**,
+  **Copy prompt**, or a new read-only draft for Codex, Claude or Gemini.
+  A new draft has its own conversation. Vibra never sends a message or
+  types into another terminal. Widget `privateContent` stays local.
 - Click **Split with agent** to place the canvas beside the agent or
   Shift-click to put it below. Both directions are in **More actions**
   (•••). Choose **Move to tab** to give the canvas its own tab again.
@@ -129,10 +152,11 @@ verified hook delivers the thread's HTML. Codex can show a first draft
 before finishing its reply by using `apply_patch` to create
 `artifact-<slug>.html` in its granted visualization directory or
 `~/.vibra/agent-work/<thread>/work/`. While the
-canvas is visible, Vibra follows changes to that thread file. Project
+canvas is visible, Vibra follows changes to the current thread file for
+each frame. Project
 outputs and links detected on screen require an explicit click.
 
-- Switch between **Preview** and read-only **Code** in the toolbar.
+- Switch between **Board**, **Preview** and read-only **Code** in the toolbar.
   The phone icon limits the preview to 390 px. Click the display icon
   to fit the canvas again. Hold Option and click an element in the
   preview to prepare a follow-up. Review it and
@@ -142,8 +166,9 @@ outputs and links detected on screen require an explicit click.
   preview or code. In a narrow pane the list fills the canvas until you
   choose a version. Press **Esc** to dismiss the list. The selected
   version stays in view as new edits arrive. **Go to latest** resumes
-  following updates. The canvas keeps up to 12 versions and 6 MiB of
-  HTML in memory per session. Live artifact tabs and their version history
+  following updates. The board keeps up to 12 versions and 6 MiB of
+  HTML across all frames per session, dropping older edits first.
+  Live artifact tabs and their version history
   last for the agent session. Save a copy before ending the session.
 - Open **More actions** to copy the selected version's HTML or reload the
   latest draft (**⌘R**). In **Code**, you can also copy directly from the
@@ -154,16 +179,83 @@ outputs and links detected on screen require an explicit click.
   controls and permission to load remote libraries.
 - Press Esc inside the web content to return keyboard control to Vibra.
 
-### Codex Visualize
+### Visualize from any local CLI
 
-In a **Codex chat**, try `@Visualize a weekly expenses chart with sample data`.
-Vibra uses the installed Visualize assets when available. It resolves
-Codex content references within the current thread's visualization directory
-under `$CODEX_HOME/visualizations`. In **Read only**, Codex can return the
-same fragment inside a `visualize` or `visualize-wide` code fence. The
-fragment stays in the conversation history. Only Codex chats receive
-these instructions. Use `/clear` if a resumed conversation remembers
-an older chart format.
+In a Vibra terminal, try the built-in examples without running an agent.
+
+```sh
+"$VIBRA_CLI" visualize demo
+"$VIBRA_CLI" visualize demo chart
+"$VIBRA_CLI" visualize guide
+```
+
+Any program that inherits the pane's Vibra environment can send a complete
+snapshot through stdin. The CLI name does not need to be recognized.
+
+```sh
+"$VIBRA_CLI" visualize --title "Counter" <<'END'
+<main data-vibra-width="390"><button id="count">0</button></main>
+<script>
+  const counter = document.getElementById("count");
+  let count = window.openai.widgetState?.modelContent?.count || 0;
+  counter.textContent = count;
+  counter.onclick = () => {
+    counter.textContent = ++count;
+    window.openai.setWidgetState({modelContent:{count}});
+  };
+</script>
+END
+
+"$VIBRA_CLI" visualize --format chart <<'END'
+{"title":"Sample build time","unit":"s","type":"line","labels":["Mon","Tue","Wed"],"series":[{"name":"App","values":[42,31,29]}]}
+END
+
+"$VIBRA_CLI" visualize --format image --title "Reference" < design.png
+```
+
+Charts support bars or lines, series toggles, point selection and a data
+table. Use at most six series and 80 bar categories or 512 line samples,
+within 128 KiB. Reference images are decoded locally, stripped of metadata
+and scaled or compressed as needed. Input is limited to 32 MiB. The app
+receives the image content, never a request to open a path.
+
+**Help a terminal agent discover Visualize** in **Settings → Agents**.
+
+- The [optional hooks](#optional-hooks) introduce Visualize to Claude Code
+  and Codex at session start and refresh the guidance for relevant prompts.
+  If tools are unavailable, a lead agent's completed Stop event can deliver
+  explicit `vibra-artifact` and `vibra-chart` fences when the CLI includes
+  the final reply. Simply printing a fence to the terminal does nothing.
+- **Install skill** adds `~/.agents/skills/vibra-visualize/SKILL.md` for
+  compatible clients, including [Gemini CLI](https://geminicli.com/docs/cli/skills/)
+  and [OpenCode](https://opencode.ai/docs/skills/). Restart the agent.
+  The CLI equivalents are `"$VIBRA_CLI" visualize setup`, `status` and
+  `uninstall`. Vibra leaves edited and unrelated skills untouched.
+- **Copy MCP config** supplies a JSON example for clients using `mcpServers`.
+  The stdio command is `"$VIBRA_CLI" visualize mcp`. It advertises
+  `vibra_visualize` and `vibra_chart`. Launch it in the originating pane
+  with the inherited environment. Never store tokens in client settings.
+  Clients with a different configuration format can use the same command.
+- **Copy instructions** provides guidance for another client's own prompt
+  configuration. A CLI needs a way to receive guidance and use tools.
+  Vibra cannot inject instructions into an arbitrary process. Remote or
+  sandboxed processes without the pane environment and local socket cannot
+  publish through stdin or MCP.
+
+Native chats accept up to four complete top-level Markdown fences in a
+reply of up to 256 KiB. Use `visualize` or `visualize-wide` for inline
+fragments, `vibra-artifact Screen name` for a board frame, and `vibra-chart`
+for JSON data. A frame can set `data-vibra-width` and `data-vibra-height`
+on its root. Height otherwise follows its content. See the
+[authoring guide](src/infrastructure/automation/visuals/vibra-visualize/SKILL.md)
+for state, variant carousels, adjustable design controls and follow-ups.
+
+### Codex Visualize compatibility
+
+Vibra uses installed Visualize styles and runtime assets when available.
+Only a Codex chat can resolve a file reference in the original thread's
+visualization directory under `$CODEX_HOME/visualizations`. Embedded
+visuals stay in the conversation history for all three chat providers.
 
 In a **Codex terminal**, click **Open artifact** even if the CLI
 prints “Visualization unavailable on this device.” You can also ⌘-click
@@ -178,7 +270,7 @@ different terminal launched the shared Codex server. Other shells can use
 preserves approval settings and leaves remote sessions, `codex agents`,
 `codex exec` and your shell startup files alone.
 
-The hook passes the final Visualize reference to the originating pane.
+The hook passes up to four thread references to the originating pane.
 For a withheld link without a live result, clicking the button looks up
 the latest completed turn using the session ID, an explicit resume ID,
 or a unique exact title from the Codex index. Vibra checks the thread
@@ -210,7 +302,7 @@ Git can eventually prune unreferenced objects, making older diffs unavailable.
 
 Detection works without any setup. To get task titles, the model, and status from
 Claude and Codex versions that do not report OSC 7501 yet, install the hooks from
-**Settings → Agent activity → Install hooks**, or from a Vibra terminal:
+**Settings → Agents → Install hooks**, or from a Vibra terminal.
 
 ```bash
 "$VIBRA_CLI" agent setup

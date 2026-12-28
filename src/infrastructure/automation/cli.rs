@@ -11,14 +11,18 @@ use super::types::*;
 /// Handles hook setup as well as the small internal bridge used by agent hooks.
 ///
 /// Agent processes are still launched by the user in a terminal. Vibra only
-/// accepts lifecycle updates here; it does not expose commands for creating
-/// panes, launching other agents, or sending input to them.
+/// accepts lifecycle updates and complete visual snapshots. It never launches
+/// other agents or sends input to them.
 pub fn run_cli(arguments: &[String]) -> Result<bool> {
     let Some(mode) = arguments.first().map(String::as_str) else {
         return Ok(false);
     };
     if mode == "agent" {
         run_agent_setup_cli(&arguments[1..])?;
+        return Ok(true);
+    }
+    if mode == "visualize" {
+        super::visuals::run(&arguments[1..])?;
         return Ok(true);
     }
     if matches!(mode, "+pane" | "+skill") {
@@ -40,6 +44,19 @@ pub fn run_cli(arguments: &[String]) -> Result<bool> {
     } else {
         parse_cli_command(mode, &arguments[1..])?
     };
+    let data = send(command, detached)?;
+    // Hook stdout is reserved for provider-specific context.
+    if !detached && let Some(data) = data {
+        if let Some(text) = data.as_str() {
+            println!("{text}");
+        } else {
+            println!("{}", serde_json::to_string_pretty(&data)?);
+        }
+    }
+    Ok(true)
+}
+
+pub(super) fn send(command: AutomationCommand, detached: bool) -> Result<Option<Value>> {
     let socket = std::env::var_os("VIBRA_AUTOMATION_SOCKET")
         .map(PathBuf::from)
         .context("VIBRA_AUTOMATION_SOCKET is unavailable; run this inside Vibra")?;
@@ -65,16 +82,7 @@ pub fn run_cli(arguments: &[String]) -> Result<bool> {
                 .unwrap_or_else(|| "could not update agent tracking".into())
         );
     }
-    // A hook's stdout is part of the provider protocol. Keep status replies
-    // and activity metadata out of model context.
-    if !detached && let Some(data) = response.data {
-        if let Some(text) = data.as_str() {
-            println!("{text}");
-        } else {
-            println!("{}", serde_json::to_string_pretty(&data)?);
-        }
-    }
-    Ok(true)
+    Ok(response.data)
 }
 
 fn exchange_request(
@@ -224,14 +232,21 @@ fn parse_agent_hook(arguments: &[String]) -> Result<Option<AutomationCommand>> {
         serde_json::from_str(&input).context("invalid hook JSON")?
     };
     let mut command = agent_hook_command(kind, event, &payload)?;
-    if kind == AgentKind::Codex && codex_host::in_terminal(|key| std::env::var(key).ok()) {
-        if let Some(output) = codex_host::context(event, &payload) {
+    if codex_host::in_terminal(|key| std::env::var(key).ok()) {
+        if let Some(output) = codex_host::context(kind, event, &payload) {
             // SessionStart also runs during compaction, when no agent
             // activity update needs to be sent to the window.
             println!("{output}");
         }
         if let Some(command) = &mut command {
             codex_host::attach_result(command, event, &payload);
+            for publication in codex_host::fallback(command, event, &payload) {
+                // The hook must still report its lifecycle event if a
+                // preview could not be queued.
+                if send(AutomationCommand::PublishVisual { publication }, true).is_err() {
+                    break;
+                }
+            }
         }
     }
     Ok(command)

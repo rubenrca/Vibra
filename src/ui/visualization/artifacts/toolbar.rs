@@ -55,19 +55,19 @@ impl Layout {
     }
 
     pub fn modes(self) -> bool {
-        self.width >= 170.
+        self.width >= 244.
     }
 
     fn labels(self) -> bool {
-        self.width >= if self.detached { 610. } else { 390. }
+        self.width >= if self.detached { 700. } else { 525. }
     }
 
     fn history(self) -> bool {
-        self.detached || self.width >= 254.
+        self.detached || self.width >= 276.
     }
 
     fn quick(self) -> bool {
-        self.detached || self.width >= 300.
+        self.detached || self.width >= 310.
     }
 
     fn peer(self) -> bool {
@@ -75,7 +75,7 @@ impl Layout {
     }
 
     fn dock_label(self) -> bool {
-        self.width >= if self.detached { 520. } else { 590. }
+        self.width >= if self.detached { 540. } else { 620. }
     }
 
     fn leading_width(self, gutter: f32) -> f32 {
@@ -173,14 +173,10 @@ impl ArtifactCanvas {
             .min_w(px(layout.leading_width(gutter)))
             .overflow_hidden();
         if layout.detached {
-            let title = self.alias.clone().unwrap_or_else(|| {
-                self.history
-                    .selected()
-                    .map_or(&self.target, |r| &r.target)
-                    .visual
-                    .title
-                    .clone()
-            });
+            let title = self
+                .alias
+                .clone()
+                .unwrap_or_else(|| self.selected_title().to_owned());
             window.set_window_title(&format!("{title} — Vibra Artifacts"));
             let show_tile = layout.width >= 450.;
             leading = leading
@@ -222,7 +218,7 @@ impl ArtifactCanvas {
 
     fn version_button(&self, layout: Layout, cx: &mut Context<Self>) -> Div {
         let Some(r) = self.history.selected() else {
-            return div().text_size(px(11.)).child(if self.failed {
+            return div().text_size(px(11.)).child(if self.failed.is_some() {
                 "Unavailable"
             } else {
                 "Opening…"
@@ -306,6 +302,15 @@ impl ArtifactCanvas {
             });
         for (mode, command, id, label, hint, path, width) in [
             (
+                Mode::Board,
+                Command::Board,
+                "artifact-board",
+                "Board",
+                "Design board · Pan, zoom and compare frames",
+                "chrome-icons/artifact.svg",
+                78.,
+            ),
+            (
                 Mode::Preview,
                 Command::Preview,
                 "artifact-preview",
@@ -355,7 +360,7 @@ impl ArtifactCanvas {
             .when(layout.detached, |d| {
                 d.on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             });
-        if layout.quick() && self.history.selected().is_some() {
+        if layout.quick() && self.mode != Mode::Board && self.history.selected().is_some() {
             let (id, label, path, command) = if self.mode == Mode::Code {
                 let copied = self.notice == Some(Notice::Copied);
                 (
@@ -526,9 +531,9 @@ mod tests {
                 let modes = if !layout.modes() {
                     0.
                 } else if layout.labels() {
-                    86. + 74. + 6.
+                    78. + 86. + 74. + 6.
                 } else {
-                    34. * 2. + 6.
+                    34. * 3. + 6.
                 };
                 let required = layout.leading_width(84.) + modes + layout.trailing_width();
                 assert!(

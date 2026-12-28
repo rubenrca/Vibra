@@ -13,7 +13,9 @@ fn path(target: &ArtifactTarget) -> Option<PathBuf> {
             valid_stem(name)?;
             Some(work_directory(thread)?.join(name))
         }
-        Source::Inline(_) | Source::Selected(_) | Source::TerminalProject(_) => None,
+        Source::Inline(_) | Source::Chart(_) | Source::Selected(_) | Source::TerminalProject(_) => {
+            None
+        }
     }
 }
 
@@ -81,6 +83,7 @@ mod tests {
                     visual: Visual {
                         source,
                         title: "Demo".into(),
+                        canvas: false,
                         wide: false
                     }
                 })

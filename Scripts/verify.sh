@@ -14,6 +14,10 @@ python3 Scripts/test_release.py
 plutil -lint Resources/Info.plist Resources/Vibra.entitlements
 zsh -fn Resources/ShellIntegration/zsh/.zshenv
 sh -n src/infrastructure/automation/vibra-codex.sh
+sh -n src/infrastructure/automation/vibra-claude.sh
 for script in Scripts/*.{sh,zsh}; do
   zsh -n "$script"
 done
+if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 18 ? 0 : 1)'; then
+  node --test Scripts/test_visualize.mjs
+fi

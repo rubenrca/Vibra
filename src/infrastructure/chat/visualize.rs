@@ -16,15 +16,18 @@ use uuid::Uuid;
 use super::catalog;
 use crate::domain::chat::visualize::{MAX_BYTES, Source};
 
+pub(crate) mod authoring;
 mod document;
 mod native;
 mod recovery;
+mod reference_image;
 mod terminal;
 mod watch;
-pub use document::{Document, Theme};
+pub use document::{BoardFrame, Document, Theme};
 pub use native::{FollowUp, Signal, Surface};
 pub(crate) use native::{MenuEntry, artifact_menu};
 pub use recovery::recover_terminal_result;
+pub use reference_image::image_fragment;
 pub use terminal::{ArtifactTarget, CodexArtifact};
 pub(crate) use watch::watch_thread_file;
 
@@ -189,6 +192,7 @@ pub fn load(source: Source, thread: Option<Uuid>) -> Option<Arc<Document>> {
     let home = home();
     let text = match source {
         Source::Inline(html) => html,
+        Source::Chart(json) => return Document::chart(&json).map(Arc::new),
         Source::File(name) => fragment(home.as_deref()?, thread?, &name)?.into(),
         Source::TerminalWork(name) => {
             valid_stem(&name)?;

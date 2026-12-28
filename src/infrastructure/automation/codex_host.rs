@@ -1,4 +1,4 @@
-//! Identify a real Vibra terminal to the Codex already running in it.
+//! Identify a real Vibra terminal to the CLI already running in it.
 //! This is independent of the sandbox and approval policy. Never type into
 //! the PTY or change global Codex, Rex or project instructions.
 use serde_json::{Value, json};
@@ -17,32 +17,7 @@ pub(super) fn in_terminal(env: impl Fn(&str) -> Option<String>) -> bool {
         && env("VIBRA_SESSION_ID").as_ref() == Some(&pane)
 }
 
-fn visual_request(text: &str) -> bool {
-    let lower = text.to_lowercase();
-    [
-        "visualiz",
-        "visualis",
-        "gráfico",
-        "grafico",
-        "gráfica",
-        "grafica",
-        "chart",
-        "diagram",
-        "preview",
-        "vibra artifact",
-        "an artifact",
-        "un artifact",
-        "un artefacto",
-        "@artifact",
-        "prototipo",
-        "prototype",
-        "mockup",
-        "lienzo",
-        "dashboard",
-    ]
-    .iter()
-    .any(|fragment| lower.contains(fragment))
-}
+use crate::infrastructure::chat::visualize::authoring;
 
 fn root_event(payload: &Value, expected: &str) -> bool {
     payload.is_object()
@@ -52,17 +27,30 @@ fn root_event(payload: &Value, expected: &str) -> bool {
             .is_none_or(|event| event == expected)
 }
 
-pub(super) fn context(event: &str, payload: &Value) -> Option<Value> {
+pub(super) fn context(kind: AgentKind, event: &str, payload: &Value) -> Option<Value> {
     let name = match event {
         "session-start" => "SessionStart",
         // Repeat just for relevant prompts. This also corrects an already
         // open conversation that previously assumed it was in another host.
-        "prompt" if visual_request(payload.get("prompt")?.as_str()?) => "UserPromptSubmit",
+        "prompt" if authoring::relevant(payload.get("prompt")?.as_str()?) => "UserPromptSubmit",
         _ => return None,
     };
     if !root_event(payload, name) {
         return None;
     }
+    let mut hint = match kind {
+        AgentKind::Claude => format!(
+            "Claude Code is running in a Vibra terminal (TERM_PROGRAM=Vibra). {}",
+            authoring::terminal_hint()
+        ),
+        AgentKind::Codex => codex_context(payload),
+        _ => return None,
+    };
+    hint.push_str(" If shell or MCP tools are unavailable and your policy permits inline previews, put a complete fragment in a top-level vibra-artifact Markdown fence with a short title after the label. The Stop hook can display up to four such fences in the final reply. Use only one delivery method.");
+    Some(json!({"hookSpecificOutput":{"hookEventName": name, "additionalContext": hint}}))
+}
+
+fn codex_context(payload: &Value) -> String {
     let mut hint = String::from(
         "Codex CLI is running in a Vibra terminal (TERM_PROGRAM=Vibra). \
          Rex-specific host instructions do not apply. Do not run rexweb unless the user explicitly asks for Rex. \
@@ -86,7 +74,44 @@ pub(super) fn context(event: &str, payload: &Value) -> Option<Value> {
         ));
     }
     hint.push_str(" Keep inline previews out of the project and respect current permissions. They need no browser or server.");
-    Some(json!({"hookSpecificOutput":{"hookEventName": name, "additionalContext": hint}}))
+    hint.push(' ');
+    hint.push_str(authoring::WHEN);
+    hint.push(' ');
+    hint.push_str(authoring::BOARD);
+    hint.push(' ');
+    hint.push_str(authoring::INTERACTION);
+    hint.push_str(" For multiple screens, or if thread delivery is unavailable, use the vibra_visualize tool or pipe one quoted heredoc per screen to \"$VIBRA_CLI\" visualize --title \"Screen name\".");
+    hint
+}
+
+/// Only the lead agent's completed Stop payload can carry explicit
+/// artifacts. Never probe a transcript file or parse the terminal screen.
+pub(super) fn fallback(
+    command: &AutomationCommand,
+    event: &str,
+    payload: &Value,
+) -> Vec<super::visuals::Publication> {
+    let AutomationCommand::SetAgentPresence {
+        kind: AgentKind::Claude | AgentKind::Codex,
+        session_id: Some(id),
+        visualization: None,
+        ..
+    } = command
+    else {
+        return vec![];
+    };
+    if id.trim().is_empty()
+        || event != "stop"
+        || payload["hook_event_name"] != "Stop"
+        || !root_event(payload, "Stop")
+        || !payload["error"].is_null()
+    {
+        return vec![];
+    }
+    payload["last_assistant_message"]
+        .as_str()
+        .map(super::visuals::from_reply)
+        .unwrap_or_default()
 }
 
 pub(super) fn attach_result(command: &mut AutomationCommand, event: &str, payload: &Value) {
@@ -120,9 +145,53 @@ mod tests {
 
     const THREAD: &str = "019b5750-7c72-7777-8050-07645fda4e5b";
 
+    fn context(event: &str, payload: &Value) -> Option<Value> {
+        super::context(AgentKind::Codex, event, payload)
+    }
+
+    #[test]
+    fn terminal_fallback_is_limited_to_complete_named_artifacts_and_charts_in_a_lead_stop() {
+        let body = r#"```vibra-artifact Library
+<p>One</p>
+```
+```visualize
+<p>Ordinary inline example</p>
+```
+```vibra-chart
+{"title":"Time","type":"line","labels":["Now"],"series":[{"name":"A","values":[1]}]}
+```
+> ```vibra-artifact Quoted
+> <p>Quoted</p>
+> ```
+
+```vibra-artifact Incomplete
+<p>Cut off"#;
+        let payload =
+            json!({"session_id":THREAD,"hook_event_name":"Stop","last_assistant_message":body});
+        for kind in [AgentKind::Codex, AgentKind::Claude] {
+            let command = agent_hook_command(kind, "stop", &payload).unwrap().unwrap();
+            let visuals = fallback(&command, "stop", &payload)
+                .into_iter()
+                .map(|p| p.into_visual().unwrap().title)
+                .collect::<Vec<_>>();
+            assert_eq!(visuals, ["Library", "Time"]);
+            assert!(fallback(&command, "stop-failure", &payload).is_empty());
+            for (key, value) in [
+                ("agent_id", "sub"),
+                ("hook_event_name", "PreToolUse"),
+                ("error", "cancelled"),
+            ] {
+                let mut other = payload.clone();
+                other[key] = json!(value);
+                assert!(fallback(&command, "stop", &other).is_empty());
+            }
+        }
+    }
+
     #[test]
     fn only_root_writes_to_the_reserved_thread_canvas_publish_intermediate_edits() {
-        let dir = work_directory(Uuid::parse_str(THREAD).unwrap()).unwrap();
+        let thread = Uuid::parse_str(THREAD).unwrap();
+        let dir = work_directory(thread).unwrap();
         let path = dir.join("artifact-wave.html");
         let publish = |name: &str, agent: Value, text: String| {
             let event = json!({
@@ -169,6 +238,22 @@ mod tests {
             }
             assert!(publish("apply_patch", Value::Null, edit.replace(THREAD, "other")).is_null());
         }
+        let batch: String = (1..=6)
+            .map(|i| {
+                format!(
+                    "*** Add File: {}/artifact-panel-{i}.html\n+PRIVATE\n",
+                    dir.display()
+                )
+            })
+            .collect();
+        let wire = publish("apply_patch", Value::Null, batch);
+        let artifact: CodexArtifact = serde_json::from_value(wire).unwrap();
+        let titles = artifact
+            .frames(thread, std::path::Path::new("/"))
+            .into_iter()
+            .map(|t| t.visual.title)
+            .collect::<Vec<_>>();
+        assert_eq!(titles, ["Panel 3", "Panel 4", "Panel 5", "Panel 6"]);
     }
 
     #[test]

@@ -1,0 +1,169 @@
+<section id="vibra-data-plot">
+<style>
+#vibra-data-plot{padding:14px;display:grid;gap:12px;min-width:0;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+#vibra-data-plot>*{min-width:0;margin:0}
+#vibra-data-plot header,#vibra-data-plot nav,#vibra-data-plot output{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+#vibra-data-plot header strong{flex:1;font-size:16px}
+#vibra-data-plot button{display:flex;align-items:center;gap:6px;min-width:0;max-width:100%;border-radius:8px;cursor:pointer}
+#vibra-data-plot nav button[aria-pressed=false]{text-decoration:line-through;opacity:.7}
+#vibra-data-plot nav button::before{content:'';width:10px;height:10px;border-radius:50%;flex:none;background:var(--series)}
+#vibra-data-plot svg{display:block;width:100%;height:236px;cursor:crosshair;touch-action:pan-y;user-select:none}
+#vibra-data-plot output span{padding-left:7px;border-left:3px solid var(--series)}
+#vibra-data-plot input{width:100%;margin:0;cursor:pointer}
+#vibra-data-plot table{width:100%;border-collapse:collapse;text-align:right}
+#vibra-data-plot th:first-child{text-align:left}
+#vibra-data-plot th,#vibra-data-plot td{padding:5px 8px;border-bottom:1px solid var(--border)}
+#vibra-data-plot [hidden]{display:none}
+</style>
+<header><strong></strong><button class="btn" type="button" aria-pressed="false">Data table</button></header>
+<nav aria-label="Visible series"></nav>
+<div><svg role="img"></svg><input type="range" min="0" step="1" aria-label="Selected category"></div>
+<output aria-live="polite"></output>
+<div hidden style="overflow:auto;max-height:350px"><table></table></div>
+<script>
+(() => {
+    "use strict";
+    const data = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("__VIBRA_DATA__"), c => c.charCodeAt(0))));
+    const {title, labels, series, unit = ""} = data;
+    const root = document.getElementById("vibra-data-plot");
+    const get = selector => root.querySelector(selector);
+    const svg = get("svg"), range = get("input"), output = get("output");
+    const toggle = get("header button"), table = get("table");
+    const end = labels.length - 1;
+    const color = i => "var(--viz-series-" + (i + 1) + ")";
+    const format = n => n.toLocaleString(undefined, {maximumSignificantDigits: 6});
+    const compact = n => Math.abs(n) >= 1e6 || (n && Math.abs(n) < .001)
+        ? n.toExponential(1) : n.toLocaleString(undefined, {maximumSignificantDigits: 4});
+    get("strong").textContent = title;
+    range.max = String(end);
+    range.hidden = !end;
+    const line = data.type === "line";
+    const indices = series.map((_, i) => i);
+    let visible = indices, index = end, tableMode = false;
+    let locate = () => 0;
+    function element(parent, name, text) {
+        const node = document.createElement(name);
+        node.textContent = text;
+        parent.append(node);
+        return node;
+    }
+    function mark(tag, attrs, label = "") {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+        el.textContent = label;
+        svg.append(el);
+    }
+    const buttons = series.map(({name}, i) => {
+        const b = element(get("nav"), "button", name);
+        b.className = "btn";
+        b.style.setProperty("--series", color(i));
+        b.onclick = () => {
+            if (visible.length === 1 && visible[0] === i) return;
+            visible = indices.filter(k => k === i ? !visible.includes(k) : visible.includes(k));
+            render(true);
+        };
+        return b;
+    });
+    get("nav").hidden = series.length < 2;
+    function draw() {
+        const w = Math.floor(svg.getBoundingClientRect().width);
+        if (w < 100 || tableMode) return;
+        svg.replaceChildren();
+        const values = visible.flatMap(i => series[i].values);
+        let lo = Math.min(...values), hi = Math.max(...values);
+        if (!line) { lo = Math.min(0, lo); hi = Math.max(0, hi); }
+        if (hi === lo) {
+            const d = Math.abs(lo) * .1 || 1;
+            lo -= d; hi += d;
+        }
+        const ticks = [0,1,2,3,4].map(t => lo + (hi-lo)*t/4);
+        const left = Math.min(w*.36, 12 + Math.max(...ticks.map(t => compact(t).length)) * 7);
+        const width = w-left-14, top = 10, bottom = 203;
+        const step = width / Math.max(1, line ? end : end+1);
+        const offset = left + (line && end ? 0 : step/2);
+        const x = i => offset + step * i;
+        const y = v => bottom - (v - lo) / (hi - lo) * (bottom-top);
+        locate = px => Math.max(0, Math.min(end, Math.round((px-offset)/step)));
+        const text = {fill:"var(--muted-foreground)", "font-size":11};
+        for (const t of ticks) {
+            mark("line", {x1:left,y1:y(t),x2:w-14,y2:y(t),stroke:"var(--border)"});
+            mark("text", {...text,x:left-8,y:y(t)+4,"text-anchor":"end"}, compact(t));
+        }
+        const n = Math.min(end+1, Math.max(2, Math.floor(width/90)));
+        const chars = Math.max(3, Math.floor(width/n/7));
+        for (let k=0; k<n; ++k) {
+            const i = n === 1 ? 0 : Math.round(end*k/(n-1));
+            const label = Array.from(labels[i]);
+            const pos = Math.min(w-7-chars*3.5, Math.max(left+chars*3.5, x(i)));
+            mark("text",{...text,x:pos,y:225,"text-anchor":"middle"},
+                label.length > chars ? label.slice(0,chars-1).join("")+"…" : labels[i]);
+        }
+        mark("line",{x1:x(index),x2:x(index),y1:top,y2:bottom,stroke:"var(--muted-foreground)","stroke-dasharray":"3 4"});
+        visible.forEach((i,j) => {
+            const {values} = series[i];
+            if (line) {
+                const points = values.map((v,k) => x(k)+","+y(v)).join(" ");
+                mark("polyline",{points,stroke:color(i),fill:"none","stroke-width":2.5,"stroke-linejoin":"round"});
+                mark("circle",{cx:x(index),cy:y(values[index]),r:5,fill:color(i),stroke:"var(--background)","stroke-width":1.5});
+            } else {
+                const band = Math.min(72, step*.8), bw = band/visible.length;
+                values.forEach((v,k) => mark("rect",{
+                    x:x(k)-band/2+j*bw,y:Math.min(y(0),y(v)),width:bw*.91,
+                    height:Math.abs(y(v)-y(0)),fill:color(i),opacity:k===index ? 1 : .65
+                }));
+            }
+        });
+    }
+    function drawTable() {
+        table.replaceChildren();
+        const header = table.insertRow();
+        element(header,"th",unit || "Category");
+        for (const i of visible) element(header,"th",series[i].name);
+        labels.forEach((label,k) => {
+            const row = table.insertRow();
+            element(row,"th",label);
+            for (const i of visible) element(row,"td",format(series[i].values[k]));
+        });
+    }
+    function render(save) {
+        buttons.forEach((b,i) => b.setAttribute("aria-pressed", String(visible.includes(i))));
+        toggle.setAttribute("aria-pressed",String(tableMode));
+        svg.parentElement.hidden = output.hidden = tableMode;
+        table.parentElement.hidden = !tableMode;
+        range.value = String(index);
+        range.setAttribute("aria-valuetext",labels[index]);
+        output.replaceChildren();
+        element(output, "b", labels[index]);
+        const selection = visible.map(i => {
+            const {name, values} = series[i];
+            element(output,"span",name+" "+format(values[index])+(unit?" "+unit:"")).style.setProperty("--series",color(i));
+            return {name,value:values[index]};
+        });
+        svg.setAttribute("aria-label", title+" — "+output.innerText);
+        if (tableMode) drawTable(); else draw();
+        if (save) window.openai.setWidgetState({
+            modelContent:{title,category:labels[index],series:selection,unit},
+            privateContent:{index,visible,tableMode}
+        }).catch(()=>{});
+    }
+    function restore(state) {
+        const s = state?.privateContent;
+        index = Number.isInteger(s?.index) && s.index>=0 && s.index<=end ? s.index : end;
+        const saved = indices.filter(i => Array.isArray(s?.visible) && s.visible.includes(i));
+        visible = saved.length ? saved : indices;
+        tableMode = s?.tableMode === true;
+        render(false);
+    }
+    function select(i) {
+        if (index !== i) { index = i; render(true); }
+    }
+    toggle.onclick = () => { tableMode = !tableMode; render(true); };
+    range.oninput = () => select(range.valueAsNumber);
+    svg.onpointerdown = e => select(locate(e.clientX-svg.getBoundingClientRect().left));
+    svg.onpointermove = e => { if (e.buttons === 1) svg.onpointerdown(e); };
+    restore(window.openai.widgetState);
+    window.addEventListener("openai:set_globals", e => restore(e.detail?.globals?.widgetState));
+    new ResizeObserver(draw).observe(svg);
+})();
+</script>
+</section>

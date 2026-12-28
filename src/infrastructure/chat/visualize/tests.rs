@@ -7,6 +7,61 @@ use std::{
 };
 
 struct Fixture(PathBuf);
+
+#[test]
+fn board_keeps_untrusted_code_state_and_titles_out_of_the_native_document() {
+    let title = "</script><script>title()</script>";
+    let body = "<script>window.frameExample()</script>";
+    let frame = BoardFrame {
+        id: 4,
+        version: 7,
+        title: title.to_owned(),
+        document: Arc::new(Document::new(body.into(), None).unwrap()),
+        state: r#"{"privateContent":"sample data"}"#.into(),
+    };
+    let html = Document::board_html(
+        Theme::default(),
+        vec![frame],
+        4,
+        serde_json::json!({"camera":title}),
+    );
+    assert_eq!(html.matches("</script>").count(), 1);
+    for snippet in [title, body, "sample data", "allow-same-origin", "https://"] {
+        assert!(!html.contains(snippet), "{snippet}");
+    }
+    assert!(html.contains("connect-src 'none'"));
+    let json = html
+        .rsplit_once(")({")
+        .unwrap()
+        .1
+        .strip_suffix(")</script></body></html>")
+        .unwrap();
+    let payload: serde_json::Value = serde_json::from_str(&format!("{{{json}")).unwrap();
+    assert_eq!(payload["selected"], 4);
+    assert_eq!(payload["frames"][0]["title"], title);
+    let child = String::from_utf8(
+        STANDARD
+            .decode(payload["frames"][0]["payload"].as_str().unwrap())
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(child.contains(body));
+    assert!(child.contains("frame-src 'none'"));
+    assert!(!child.contains("messageHandlers.vibraVisual"));
+}
+
+#[test]
+fn chart_values_cannot_become_executable_markup() {
+    let title = "</script><script>alert(999)</script>";
+    let spec = serde_json::json!({"title":title,"type":"bar","labels":[title],
+        "series":[{"name":"Count","values":[9]}]})
+    .to_string();
+    let document = load(Source::Chart(spec.clone().into()), None).unwrap();
+    assert!(!document.fragment.contains(title));
+    assert!(document.fragment.contains(&STANDARD.encode(&spec)));
+    assert!(!document.uses_libraries);
+    assert!(load(Source::Chart("{}".into()), None).is_none());
+}
 impl Fixture {
     fn new() -> Self {
         let path = std::env::temp_dir().join(format!("vibra-visualize-{}", Uuid::new_v4()));

@@ -823,6 +823,81 @@ fn composer_popups_follow_their_anchor_through_window_and_sidebar_resizes(
 }
 
 #[gpui::test]
+fn visualize_moves_only_a_reviewed_selection_from_claude_to_a_new_gemini_draft(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (root, _, inputs, window) = open_recording_workspace(cx, "visualize-claude-gemini");
+    let mut cx = VisualTestContext::from_window(window.into(), cx);
+    let id = window.update(&mut cx, |view, window, cx| {
+        view.new_chat(window, cx);
+        let id = view.snapshot.selected_session().unwrap().id;
+        let chat = view.snapshot.chat_mut(id).unwrap();
+        chat.agent = ChatAgent::Claude;
+        chat.turns.push_back(Arc::new(ChatTurn {
+            timestamp: 1, context_reset:false, prompt:"Compare two layouts for the library".into(),
+            reply:String::new(), error:None, work:None, model:None, effort:None,
+        }));
+        let pane = view.chats.get_mut(&id).unwrap();
+        pane.scroll.sync_count(1);
+        pane.turn = Some(LiveTurn {
+            job: ChatJob::without_worker(), _reader: Task::ready(()), started: Instant::now(),
+            work: ChatWork::default(), activity:"Responding".into(),
+            reply: "```vibra-artifact Compact\n<div>Small</div>\n```\n\n```vibra-artifact Spacious\n<div>Large</div>\n```".into(),
+        });
+        view.finish_chat(id, None, None, cx);
+        view.append_chat_draft(id,"Keep my draft",cx);
+        id
+    }).unwrap();
+    cx.run_until_parked();
+    assert!(cx.debug_bounds("artifact-board-surface").is_some());
+    click(&mut cx, "artifact-preview");
+    let player = window
+        .update(&mut cx, |view, _, cx| {
+            let session = &view.chats[&id].artifacts;
+            assert_eq!(session.target(cx).unwrap().visual.title, "Spacious");
+            session.memory.simulate_selection(
+                r#"{"modelContent":{"gap":12},"privateContent":"do not share"}"#,
+                cx,
+            )
+        })
+        .unwrap();
+    cx.run_until_parked();
+    let action =
+        |suffix: &str| -> &'static str { Box::leak(format!("{player}-{suffix}").into_boxed_str()) };
+    click(&mut cx, action("continue"));
+    click(&mut cx, action("include"));
+    window
+        .update(&mut cx, |view, _, cx| {
+            assert_eq!(view.chats.len(), 1);
+            assert_eq!(view.chats[&id].composer.read(cx).text(), "Keep my draft");
+        })
+        .unwrap();
+    click(&mut cx, action("draft-gemini"));
+    window
+        .update(&mut cx, |view, window, cx| {
+            let to = view.snapshot.selected_session().unwrap().id;
+            let chat = view.snapshot.chat(to).unwrap();
+            assert_eq!(chat.agent, ChatAgent::Gemini);
+            assert!(chat.turns.is_empty() && chat.thread_id.is_none());
+            assert_eq!(view.chats[&to].access, ChatAccess::ReadOnly);
+            assert!(view.chats[&to].turn.is_none());
+            let draft = view.chats[&to].composer.read(cx).text();
+            assert!(
+                draft.contains("Spacious")
+                    && draft.contains("gap")
+                    && draft.contains("<div>Large</div>")
+            );
+            assert!(!draft.contains("do not share") && !draft.contains("Small"));
+            assert_eq!(view.chats[&id].composer.read(cx).text(), "Keep my draft");
+            window.remove_window();
+        })
+        .unwrap();
+    assert!(inputs.lock().unwrap().is_empty());
+    cx.run_until_parked();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn completed_artifacts_follow_edits_and_keep_inline_requests_separate(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -901,6 +976,7 @@ fn completed_artifacts_follow_edits_and_keep_inline_requests_separate(
             session.id
         })
         .unwrap();
+    click(&mut cx, "artifact-preview");
     click(&mut cx, "artifact-phone");
     click(&mut cx, "artifact-agent");
     finish(&mut cx, "Make this bigger", "Two", false);
@@ -1161,6 +1237,15 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
     cx.simulate_keystrokes("cmd-z");
     // An old chat card can move to the canvas without rerunning the turn,
     // losing the composer, or granting the provider permission to write.
+    let state = r#"{"modelContent":{"choice":"A"},"privateContent":"local"}"#;
+    window
+        .update(&mut cx, |view, _, cx| {
+            view.chats[&id]
+                .visualization_memory
+                .simulate_selection(state, cx);
+        })
+        .unwrap();
+    cx.run_until_parked();
     click(&mut cx, selector("-canvas"));
     window
         .update(&mut cx, |view, _, cx| {
@@ -1185,6 +1270,11 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
                 .artifacts
                 .memory
                 .simulate_follow_up(question, cx)
+        })
+        .unwrap();
+    window
+        .update(&mut cx, |view, _, _| {
+            assert_eq!(view.chats[&id].artifacts.memory.get(&question_id), state);
         })
         .unwrap();
     cx.run_until_parked();
@@ -1215,10 +1305,7 @@ fn visualize_in_a_restored_chat_preserves_read_only_draft_and_original_messages(
             })
             .unwrap();
         cx.run_until_parked();
-        assert_eq!(
-            cx.debug_bounds(selector("")).is_some(),
-            agent == ChatAgent::Codex
-        );
+        assert!(cx.debug_bounds(selector("")).is_some(), "{agent:?}");
     }
     window
         .update(&mut cx, |view, window, cx| {
@@ -1309,11 +1396,12 @@ fn background_artifact_opens_after_its_agent_without_intercepting_another_chat(
                     owner,
                     Visual {
                         title: title.into(),
+                        canvas: false,
                         wide: true,
                         source: Source::Inline(format!("<p>{title}</p>").into()),
                     },
                     None,
-                    false,
+                    Delivery::Agent,
                     cx,
                 );
             })
@@ -1383,11 +1471,12 @@ fn detached_artifact_can_split_with_its_own_agent_even_after_navigating_away(
                 id,
                 Visual {
                     title: "Cash flow".into(),
+                    canvas: false,
                     wide: true,
                     source: Source::Inline("<p>Quarter</p>".into()),
                 },
                 None,
-                false,
+                Delivery::Agent,
                 cx,
             );
             id

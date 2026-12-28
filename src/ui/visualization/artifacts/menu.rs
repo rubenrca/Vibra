@@ -5,11 +5,14 @@ use visualize::MenuEntry;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(super) enum Command {
+    Board,
     Preview,
     Code,
     History,
     Copy,
     Save,
+    AddImage,
+    Duplicate,
     Reload,
     Phone,
     Agent,
@@ -61,13 +64,21 @@ impl ArtifactCanvas {
     fn entry(&self, command: Command, layout: Layout) -> MenuEntry {
         use Command::*;
         let (title, symbol, key) = match command {
+            Board => ("Show design board", "square.grid.2x2", ""),
             Preview => ("Show preview", "eye", ""),
             Code => ("Show code", "chevron.left.forwardslash.chevron.right", ""),
             History if self.history_open => ("Close history", "clock.arrow.circlepath", ""),
             History => ("Version history", "clock.arrow.circlepath", ""),
             Copy => ("Copy HTML", "doc.on.doc", ""),
             Save => ("Save offline HTML…", "arrow.down.to.line", "s"),
-            Reload if matches!(self.target.visual.source, Source::Inline(_)) => {
+            AddImage => ("Add reference image…", "photo.badge.plus", ""),
+            Duplicate => ("Duplicate frame", "square.on.square", ""),
+            Reload
+                if self
+                    .history
+                    .selected()
+                    .is_some_and(|r| r.target.visual.source.embedded()) =>
+            {
                 ("Reload preview", "arrow.clockwise", "r")
             }
             Reload => ("Reload from file", "arrow.clockwise", "r"),
@@ -95,13 +106,17 @@ impl ArtifactCanvas {
         use Command::*;
         let mut items = Vec::new();
         if self.history.selected().is_some() {
-            items.extend([Copy, Save, Separator]);
+            items.extend([Copy, Save, Duplicate, AddImage, Separator]);
             if !layout.modes() {
-                items.push(if self.mode == Mode::Code {
-                    Preview
-                } else {
-                    Code
-                });
+                for (mode, command) in [
+                    (Mode::Board, Board),
+                    (Mode::Preview, Preview),
+                    (Mode::Code, Code),
+                ] {
+                    if self.mode != mode {
+                        items.push(command);
+                    }
+                }
             }
             items.push(History);
             if self.mode == Mode::Preview {
@@ -152,11 +167,11 @@ impl ArtifactCanvas {
     pub(super) fn run_command(&mut self, command: Command, layout: Layout, cx: &mut Context<Self>) {
         use Command::*;
         match command {
-            Preview | Code => {
-                let mode = if command == Preview {
-                    Mode::Preview
-                } else {
-                    Mode::Code
+            Board | Preview | Code => {
+                let mode = match command {
+                    Board => Mode::Board,
+                    Preview => Mode::Preview,
+                    _ => Mode::Code,
                 };
                 if !layout.side_by_side() {
                     self.history_open = false;
@@ -186,7 +201,24 @@ impl ArtifactCanvas {
                 }
             }
             Save => self.export(cx),
-            Reload if !self.history.is_pinned() => self.read_latest(true, cx),
+            AddImage => self.add_image(cx),
+            Duplicate => self.duplicate(cx),
+            Reload if !self.history.is_pinned() => {
+                let target = self.history.selected().map_or(&self.target, |r| &r.target);
+                if target.visual.source.embedded() {
+                    self.board.reload();
+                    self.presentation.reload_preview(cx);
+                } else {
+                    self.queue_read(
+                        target.clone(),
+                        ReadOptions {
+                            reload: true,
+                            ..Default::default()
+                        },
+                        cx,
+                    );
+                }
+            }
             Agent => self.reveal_owner(cx),
             Beside => self.split_with_agent(PaneSplitDirection::Right, cx),
             Below => self.split_with_agent(PaneSplitDirection::Down, cx),
@@ -222,6 +254,7 @@ mod tests {
                 Memory::default(),
                 None,
                 Default::default(),
+                Delivery::Agent,
                 cx,
             )
         });
@@ -247,7 +280,7 @@ mod tests {
             assert!(!canvas.history_open);
             assert!(canvas.commands(tiny).contains(&Preview));
             assert!(!canvas.commands(tiny).contains(&Phone));
-            canvas.publish(target("Two"), false, cx);
+            canvas.publish(target("Two"), Delivery::Agent, cx);
         });
         cx.run_until_parked();
         canvas.update(cx, |canvas, cx| {

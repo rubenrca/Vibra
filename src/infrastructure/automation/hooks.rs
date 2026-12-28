@@ -18,12 +18,7 @@ const MAX_CLAUDE_STATE_BYTES: u64 = 16 * 1024 * 1024;
 /// A CLI release as `[major, minor, patch]`, ordered like the release.
 pub(super) type CliVersion = [u32; 3];
 
-const CLAUDE_HOOK_SCRIPT: &str = r#"#!/bin/sh
-# Managed by Vibra. This is deliberately a no-op outside a Vibra pane.
-[ -n "$VIBRA_CLI" ] && [ -n "$VIBRA_AUTOMATION_SOCKET" ] && [ -n "$VIBRA_PANE_ID" ] || exit 0
-"$VIBRA_CLI" +agent hook claude "$1" >/dev/null 2>&1 || true
-exit 0
-"#;
+const CLAUDE_HOOK_SCRIPT: &str = include_str!("vibra-claude.sh");
 
 const CODEX_HOOK_SCRIPT: &str = include_str!("vibra-codex.sh");
 

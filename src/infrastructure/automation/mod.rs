@@ -3,6 +3,7 @@ mod codex_host;
 mod hooks;
 mod server;
 mod types;
+pub mod visuals;
 
 pub use cli::run_cli;
 pub use hooks::{

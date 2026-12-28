@@ -1,0 +1,151 @@
+<div id="forma-page" data-vibra-width="760">
+  <header><b class="word">Forma</b><button class="cursor-interaction" data-go="tour">Product tour</button><button class="start cursor-interaction" data-go="demo">Try a review ↗</button></header>
+  <div class="hero">
+    <div>
+      <small>FOR SCHOOL TEAMS</small>
+      <h1>Less paperwork.<br><em>More time</em><br>to teach.</h1>
+      <p>Bring policies, deadlines and decisions together in one shared workspace.</p>
+      <button class="start cursor-interaction" data-go="demo">Open sample school →</button>
+    </div>
+    <div class="laptop">
+      <div class="chrome"><i></i><i></i><i></i><span>Oak Valley</span></div>
+      <div class="desk">
+        <b>Weekly overview</b>
+        <div class="stats"><div>Reviewed<b data-count>18</b></div><div>Pending<b data-pending>6</b></div><div>Overdue<b>0</b></div></div>
+        <div class="trend">
+          <div>Policies reviewed</div>
+          <svg viewBox="0 0 300 78" aria-label="Sample reviews over six weeks" role="img">
+            <path d="M0 14H300M0 39H300M0 64H300" stroke="#e7ebef" fill="none"/>
+            <path d="M0 59 60 38 120 44 180 21 240 28 300 10V78H0Z" fill="#34d58f28"/>
+            <path d="M0 59 60 38 120 44 180 21 240 28 300 10" stroke="#07845a" stroke-width="3" fill="none"/>
+          </svg>
+        </div>
+        <div class="task"><span>Field trip policy</span><strong data-badge>In review</strong></div>
+      </div>
+    </div>
+  </div>
+  <div class="intro"><small>SAMPLE SCHOOL</small><h2>Every decision has a home.</h2><p>See what each team member needs to do next.</p></div>
+  <div class="tour">
+    <div class="switch">
+      <button class="cursor-interaction" type="button"><b>01 &nbsp; Find a policy</b><span>Search across the school library.</span></button>
+      <button class="cursor-interaction" type="button"><b>02 &nbsp; Assign a review</b><span>Choose an owner and a due date.</span></button>
+      <button class="cursor-interaction" type="button"><b>03 &nbsp; Track the outcome</b><span>Follow decisions from start to finish.</span></button>
+    </div>
+    <div class="example" aria-live="polite">
+      <div><b>School library</b><em>24 policies</em></div>
+      <h3></h3><p></p><div class="task"><b></b><strong></strong></div>
+    </div>
+  </div>
+  <div class="intro"><small>INTERACTIVE EXAMPLE</small><h2>One review before lunch.</h2><p>Try a decision and see the weekly overview update.</p></div>
+  <div class="demo">
+    <div><small>POLICY 08</small><h3>Field trip policy</h3><p>A staff member must confirm the contact list before departure.</p><button class="start cursor-interaction" type="button" aria-pressed="false">Mark reviewed</button></div>
+    <div class="meter" role="status"><b data-count>18</b><span>of 24 reviewed</span></div>
+  </div>
+  <div class="end"><h2>Ready for Monday?</h2><button class="cursor-interaction" data-go="hero">See weekly overview ↑</button></div>
+  <footer><b class="word">Forma</b><span>Interactive concept · Sample data</span></footer>
+</div>
+<style>
+#forma-page{
+  color-scheme:light;--forest:#087548;--ink:#10142c;--muted:#52616b;--line:#dfe6e4;
+  color:var(--ink);background:#fff;font:400 14px/1.45 -apple-system,BlinkMacSystemFont,sans-serif;
+  text-align:left;overflow:hidden;container-type:inline-size
+}
+#forma-page *{box-sizing:border-box;min-width:0}
+#forma-page :is(p,h1,h2,h3){margin:0;color:inherit}
+#forma-page :is(header,footer,.task,.example>div,.chrome,.stats){display:flex;align-items:center;justify-content:space-between;gap:8px}
+#forma-page :is(header,footer){padding:18px 6%;flex-wrap:wrap;font-size:12px}
+#forma-page header{border-bottom:1px solid var(--line)}
+#forma-page footer{padding-block:34px;color:var(--muted)}
+#forma-page .word{margin-right:auto;font:800 24px/1 -apple-system,sans-serif;letter-spacing:-1.4px;color:var(--ink)}
+#forma-page .word:before{content:"";display:inline-block;width:16px;height:19px;vertical-align:-1px;margin-right:5px;background:linear-gradient(150deg,#1abc79 0 43%,transparent 44% 53%,#087548 54%);border-radius:2px 10px 2px 2px}
+#forma-page button{border:none;background:transparent;color:inherit;font:600 12px/1.3 -apple-system,sans-serif;padding:11px 14px;border-radius:7px}
+#forma-page button.start{background:var(--forest);color:#fff}
+#forma-page button:hover{filter:brightness(.92);text-decoration:underline}
+#forma-page :is(.hero,.tour,.demo){display:grid;grid-template-columns:1fr 1.07fr;align-items:center;gap:5%}
+#forma-page .hero{padding:68px 6% 78px;background:radial-gradient(ellipse at 90% 56%,#c7fadf,transparent 51%),#fbfdfb}
+#forma-page small{font:700 10px/1.3 -apple-system,sans-serif;color:var(--forest);letter-spacing:.12em}
+#forma-page h1{font:780 clamp(36px,5.55cqw,62px)/1.04 -apple-system,sans-serif;letter-spacing:-.065em;margin-top:12px}
+#forma-page em{font-style:normal;color:var(--forest)}
+#forma-page p{color:var(--muted);margin:14px 0 20px}
+#forma-page .laptop{background:#fff;border:4px solid #192234;border-radius:12px;box-shadow:0 22px 36px #0047302b;transform:rotate(-4deg);overflow:hidden;font-size:10px}
+#forma-page .chrome{padding:10px;justify-content:flex-start;background:#182134;color:#fff;gap:4px;font-weight:600}
+#forma-page .chrome i{display:block;width:6px;height:6px;background:#7c94ac;border-radius:50%}
+#forma-page .chrome span{margin-left:6px}
+#forma-page .desk{padding:16px;background:#f6f8fb}
+#forma-page .desk>b{font-size:14px;letter-spacing:-.025em}
+#forma-page :is(.stats>div,.trend,.task){background:#fff;margin-top:10px;border:1px solid var(--line);border-radius:7px;padding:10px}
+#forma-page .stats>div{flex:1;padding:8px 5px;text-align:center}
+#forma-page .stats b{display:block;font-size:17px}
+#forma-page svg{display:block;width:100%;margin-top:6px}
+#forma-page .task strong{background:#d9f6e8;color:#005d3d;padding:3px 7px;border-radius:16px}
+#forma-page .intro{text-align:center;padding:68px 6% 30px}
+#forma-page h2{font:720 clamp(25px,4.2cqw,45px)/1.1 -apple-system,sans-serif;letter-spacing:-.052em;margin:10px 0}
+#forma-page h3{font:680 21px/1.15 -apple-system,sans-serif;letter-spacing:-.035em;margin-top:14px}
+#forma-page .intro p{margin:8px auto}
+#forma-page .tour{padding:0 6% 16px}
+#forma-page .switch button{display:block;width:100%;padding:19px 12px;text-align:left;border-left:3px solid var(--line);border-radius:0}
+#forma-page .switch button[aria-pressed=true]{border-color:var(--forest);background:#edfaf2;color:var(--forest)}
+#forma-page .switch b{font-size:15px;letter-spacing:-.02em}
+#forma-page .switch span{display:block;margin-top:6px;color:var(--muted);font-weight:400}
+#forma-page .example{background:#f8faf9;border-radius:13px;border:1px solid var(--line);padding:24px;box-shadow:0 10px 20px #142f220a;font-size:12px}
+#forma-page .example>div:first-child{padding-bottom:14px;border-bottom:1px solid var(--line)}
+#forma-page .demo{margin:0 6% 64px;padding:34px 6%;border:1px solid var(--line);border-radius:18px;background:#fafdfb}
+#forma-page .meter{
+  justify-self:center;aspect-ratio:1;width:min(100%,195px);display:grid;place-content:center;text-align:center;
+  border-radius:100%;background:radial-gradient(closest-side,#fafdfb 86%,transparent 87%),conic-gradient(var(--forest) var(--progress,75%),#dcece5 0)
+}
+#forma-page .meter b{font-size:42px;letter-spacing:-.06em;line-height:1.1}
+#forma-page .meter span{color:var(--muted);font-size:12px}
+#forma-page .end{margin:0 6%;border-radius:18px;text-align:center;color:#fff;padding:45px 20px;background:radial-gradient(ellipse at 95% 155%,#feb869,transparent 64%),radial-gradient(ellipse at 10% -50%,#5ce6ac,transparent 60%),#06523f}
+#forma-page .end button{background:#fff;color:var(--forest);margin-top:10px}
+@container(max-width:580px){
+  #forma-page :is(.hero,.tour,.demo){grid-template-columns:1fr;gap:26px}
+  #forma-page .hero{padding-block:36px}
+  #forma-page .intro{padding-top:40px}
+  #forma-page .laptop{transform:none}
+  #forma-page .demo{margin-bottom:36px}
+  #forma-page button{padding:10px 8px}
+}
+</style>
+<script>
+(() => {
+  const root = document.getElementById("forma-page");
+  const steps = Array.from(root.querySelectorAll(".switch button"));
+  const toggle = root.querySelector(".demo button");
+  const guide = [
+    ["Field trip policy","The library includes the latest checklist and a history of updates.","Travel","Version 3"],
+    ["Choose a reviewer","The safety coordinator will check the list before the trip.","Avery Chen","Friday"],
+    ["Review history","Every update stays with its policy so the next reviewer can pick up where you left off.","Checklist","Updated"]
+  ];
+  let step = 0, reviewed = false;
+  function render(){
+    const details = guide[step];
+    steps.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===step)));
+    [".example h3",".example p",".example .task b",".example .task strong"].forEach((s,i)=>root.querySelector(s).textContent=details[i]);
+    toggle.textContent = reviewed ? "Undo review" : "Mark reviewed";
+    toggle.setAttribute("aria-pressed",String(reviewed));
+    const count = reviewed ? 19 : 18;
+    root.querySelectorAll("[data-count]").forEach(n=>n.textContent=count);
+    root.querySelector("[data-pending]").textContent=24-count;
+    root.querySelector("[data-badge]").textContent=reviewed?"Reviewed":"In review";
+    root.style.setProperty("--progress",count*100/24+"%");
+  }
+  function update(){
+    render();
+    window.openai.setWidgetState({modelContent:{section:guide[step][0],reviewed},privateContent:{step}}).catch(()=>{});
+  }
+  function restore(state){
+    const n=state?.privateContent?.step;
+    step=Number.isInteger(n)&&guide[n]?n:0;
+    reviewed=state?.modelContent?.reviewed===true;
+    render();
+  }
+  root.querySelectorAll("[data-go]").forEach(button=>button.onclick=()=>{
+    root.querySelector("."+button.dataset.go).scrollIntoView({block:"center",behavior:matchMedia("(prefers-reduced-motion: reduce)").matches?"instant":"smooth"});
+  });
+  steps.forEach((button,i)=>button.onclick=()=>{step=i;update()});
+  toggle.onclick=()=>{reviewed=!reviewed;update()};
+  restore(window.openai.widgetState);
+  window.addEventListener("openai:set_globals",e=>restore(e.detail.globals.widgetState));
+})();
+</script>

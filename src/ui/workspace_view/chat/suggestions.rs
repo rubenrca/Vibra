@@ -273,7 +273,7 @@ impl WorkspaceView {
             let port = self.file_port.clone();
             let home = self.home_directory.clone();
             let agent = chat.agent;
-            if kind == TriggerKind::Path && agent == crate::domain::chat::ChatAgent::Codex {
+            if kind == TriggerKind::Path {
                 menu.source.push(Entry::new(
                     "Artifact",
                     "Interactive canvas in a new tab",

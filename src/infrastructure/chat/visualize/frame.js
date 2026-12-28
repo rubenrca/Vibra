@@ -1,4 +1,4 @@
-(initialState) => {
+(initialState, installControls, board) => {
     "use strict";
     // Match the local part of Visualize's widget state API. No tool bridge,
     // navigation, provider credentials or access to the enclosing window.
@@ -10,6 +10,16 @@
     try {
         state = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(initialState), c => c.charCodeAt(0))));
     } catch {}
+    function save(next, design) {
+        const json = JSON.stringify({
+            modelContent: next?.modelContent ?? null,
+            privateContent: next?.privateContent ?? null,
+            vibraDesign: design
+        });
+        if (new TextEncoder().encode(json).length > 16384) throw new Error("Widget state exceeds 16 KiB.");
+        state = JSON.parse(json);
+        emit("state", json);
+    }
     window.openai = {
         get widgetState() { return state; },
         // A follow-up is a review request. The host never submits model
@@ -20,15 +30,10 @@
             emit("followUp", {prompt, title: typeof title === "string" ? title.slice(0, 250) : null});
         },
         async setWidgetState(next) {
-            const json = JSON.stringify({
-                modelContent: next?.modelContent ?? null,
-                privateContent: next?.privateContent ?? null
-            });
-            if (new TextEncoder().encode(json).length > 16384) throw new Error("Widget state exceeds 16 KiB.");
-            state = JSON.parse(json);
-            emit("state", json);
+            save(next, state?.vibraDesign);
         }
     };
+    installControls(state?.vibraDesign, design => save(state, design), board);
     let lastHeight = 0, pending = false;
     function measure() {
         if (pending) return;
@@ -45,6 +50,8 @@
     const observer = new ResizeObserver(measure);
     observer.observe(document.body);
     document.addEventListener("DOMContentLoaded", () => {
+        const size = document.querySelector("[data-vibra-width],[data-vibra-height]")?.dataset;
+        if (size) emit("size", {width: Number(size.vibraWidth), height: Number(size.vibraHeight)});
         window.dispatchEvent(new CustomEvent("openai:set_globals", {
             detail: { globals: { widgetState: state } }
         }));

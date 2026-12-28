@@ -906,6 +906,57 @@ pub(super) fn open_recording_workspace(
 }
 
 #[gpui::test]
+fn visualize_accepts_an_authenticated_unknown_cli_and_rejects_other_panes(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::infrastructure::automation::AutomationIncoming;
+    use serde_json::json;
+    let (root, snapshot, inputs, window) = open_recording_workspace(cx, "visualize-cli");
+    let id = snapshot.selected_session().unwrap().id;
+    let mut cx = gpui::VisualTestContext::from_window(window.into(), cx);
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, _, cx| {
+            let token = view.automation_tokens[&id];
+            let wrong = *view
+                .automation_tokens
+                .iter()
+                .find(|(key, _)| **key != id)
+                .unwrap()
+                .1;
+            let mut publish = |token: Uuid, data: &str| {
+                let (response, rx) = std::sync::mpsc::channel();
+                let envelope = serde_json::from_value(json!({
+                    "token":token,"paneId":id,
+                    "command":{"command":"publishVisual",
+                        "publication":{"format":"html","title":"My design","base64":data}}
+                }))
+                .unwrap();
+                view.handle_automation_request(AutomationIncoming { envelope, response }, cx);
+                rx.try_recv().unwrap()
+            };
+            assert!(!publish(wrong, "PGI+SGk8L2I+").ok);
+            assert!(!publish(token, "not.base64").ok);
+            assert!(publish(token, "PGI+SGk8L2I+").ok);
+        })
+        .unwrap();
+    cx.run_until_parked();
+    window
+        .update(&mut cx, |view, window, _| {
+            assert_eq!(view.artifact_panes.len(), 1);
+            assert_eq!(
+                view.snapshot.selected_session().unwrap().artifact_owner,
+                Some(id)
+            );
+            window.remove_window();
+        })
+        .unwrap();
+    assert!(inputs.lock().unwrap().is_empty());
+    cx.run_until_parked();
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[gpui::test]
 fn focusing_another_pane_swaps_the_front_of_its_tab(cx: &mut gpui::TestAppContext) {
     let (root, snapshot, _, window) = open_recording_workspace(cx, "tab-front");
     let tab = snapshot.selected_tab().unwrap();

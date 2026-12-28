@@ -1,5 +1,7 @@
-//! Visualize content references are meaningful only on their own lines in a
-//! Codex answer. Preserve ordinary Markdown, especially examples in code.
+//! All providers can return explicit top-level visual fences. Only Codex
+//! replies may name a file, and only in the original thread.
+pub mod chart;
+use super::ChatAgent;
 use std::{ops::Range, sync::Arc};
 
 use pulldown_cmark::{CodeBlockKind, Event, Options, Parser, Tag, TagEnd};
@@ -21,6 +23,8 @@ pub enum Source {
     TerminalProject(std::path::PathBuf),
     /// The canvas, player and history share one immutable source per draft.
     Inline(Arc<str>),
+    /// A data-only chart spec.
+    Chart(Arc<str>),
     /// Only a local file explicitly picked in the native open panel. This
     /// variant is never constructed by parsing a reply or a terminal URL.
     Selected(std::path::PathBuf),
@@ -31,6 +35,50 @@ pub struct Visual {
     pub source: Source,
     pub title: String,
     pub wide: bool,
+    pub canvas: bool,
+}
+
+impl Source {
+    pub fn embedded(&self) -> bool {
+        matches!(self, Self::Inline(_) | Self::Chart(_))
+    }
+}
+
+pub fn valid_title(title: &str) -> bool {
+    !title.trim().is_empty()
+        && title.len() <= 240
+        && !title.chars().any(|c| {
+            c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+        })
+}
+
+impl Visual {
+    pub fn embedded(format: &str, title: Option<&str>, body: &str) -> Option<Self> {
+        if body.len() > MAX_BYTES || body.trim().is_empty() || body.contains('\0') {
+            return None;
+        }
+        let canvas = format == "vibra-artifact";
+        let (source, fallback) = match format {
+            "vibra-chart" => {
+                let spec = chart::Chart::parse(body)?;
+                (Source::Chart(body.into()), spec.title)
+            }
+            "visualize" | "visualize-wide" | "vibra-artifact" => (
+                Source::Inline(body.into()),
+                if canvas { "Artifact" } else { "Visualization" }.to_owned(),
+            ),
+            _ => return None,
+        };
+        Some(Self {
+            source,
+            title: title
+                .filter(|s| valid_title(s))
+                .map(str::to_owned)
+                .unwrap_or(fallback),
+            wide: canvas || format == "visualize-wide",
+            canvas,
+        })
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -76,6 +124,8 @@ pub fn possible(text: &str) -> bool {
         || text.contains("::codex-")
         || text.contains("```visualize")
         || text.contains("~~~visualize")
+        || text.contains("```vibra-")
+        || text.contains("~~~vibra-")
 }
 
 #[derive(Deserialize)]
@@ -83,6 +133,27 @@ struct Reference {
     path: String,
     title: Option<String>,
     mode: Option<String>,
+}
+
+/// Hooks and viewer links can both name the same fragment. Give their
+/// filename fallback the same label without changing explicit titles.
+pub(crate) fn generated_title(stem: &str) -> String {
+    let mut title = stem
+        .strip_prefix("artifact-")
+        .unwrap_or(stem)
+        .split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    if title.is_empty() {
+        return "Artifact".into();
+    }
+    if !title.bytes().any(|c| c.is_ascii_uppercase())
+        && let Some(first) = title.get_mut(..1)
+    {
+        first.make_ascii_uppercase();
+    }
+    title
 }
 
 pub(crate) fn reference(line: &str) -> Option<Visual> {
@@ -107,13 +178,21 @@ pub(crate) fn reference(line: &str) -> Option<Visual> {
     if !path.ends_with(".html") || path.len() > 4096 || path.chars().any(char::is_control) {
         return None;
     }
+    let stem = path.rsplit('/').next()?.strip_suffix(".html")?;
+    let canvas = stem.starts_with("artifact-") || stem == "artifact";
     let title = title
-        .filter(|s| !s.trim().is_empty() && s.len() <= 240 && !s.chars().any(char::is_control))
+        .filter(|s| valid_title(s))
+        .or_else(|| {
+            canvas
+                .then(|| generated_title(stem))
+                .filter(|s| valid_title(s))
+        })
         .unwrap_or_else(|| "Visualization".into());
     Some(Visual {
         source: Source::File(path),
         title,
         wide: mode.as_deref() == Some("wide"),
+        canvas,
     })
 }
 
@@ -163,6 +242,36 @@ fn closed_fence(raw: &str) -> bool {
 /// The direct HTML transport is reserved for a top-level Visualize fence.
 /// Never treat HTML, links, quoted directives, or regular code samples as widgets.
 pub fn parts(source: &str, streaming: bool) -> Vec<Part<'_>> {
+    chat_parts(ChatAgent::Codex, source, streaming)
+}
+
+/// The user's explicit destination also applies to legacy provider output.
+pub fn reply_parts<'a>(
+    agent: ChatAgent,
+    prompt: &str,
+    source: &'a str,
+    streaming: bool,
+) -> Vec<Part<'a>> {
+    let mut parts = chat_parts(agent, source, streaming);
+    if let Some(request) = request(prompt) {
+        for part in &mut parts {
+            if let Part::Visual(visual) = part {
+                visual.canvas = request == Request::Artifact;
+            }
+        }
+    }
+    parts
+}
+
+pub fn chat_parts(agent: ChatAgent, source: &str, streaming: bool) -> Vec<Part<'_>> {
+    parse_parts(source, streaming, agent == ChatAgent::Codex)
+}
+
+pub(crate) fn portable_parts(source: &str) -> Vec<Part<'_>> {
+    parse_parts(source, false, false)
+}
+
+fn parse_parts(source: &str, streaming: bool, allow_files: bool) -> Vec<Part<'_>> {
     if !possible(source) {
         return vec![Part::Text(source)];
     }
@@ -175,11 +284,22 @@ pub fn parts(source: &str, streaming: bool) -> Vec<Part<'_>> {
             Event::Start(tag) => {
                 if depth == 0 {
                     match tag {
-                        Tag::Paragraph => paragraph(source, range, streaming, &mut matches),
-                        Tag::CodeBlock(CodeBlockKind::Fenced(info))
-                            if matches!(info.trim(), "visualize" | "visualize-wide") =>
-                        {
-                            fence = Some((info.trim() == "visualize-wide", String::new()));
+                        Tag::Paragraph if allow_files => {
+                            paragraph(source, range, streaming, &mut matches)
+                        }
+                        Tag::CodeBlock(CodeBlockKind::Fenced(info)) => {
+                            let (format, title) =
+                                info.trim().split_once(' ').unwrap_or((info.trim(), ""));
+                            if matches!(
+                                format,
+                                "visualize" | "visualize-wide" | "vibra-chart" | "vibra-artifact"
+                            ) {
+                                fence = Some((
+                                    format.to_owned(),
+                                    title.trim().to_owned(),
+                                    String::new(),
+                                ));
+                            }
                         }
                         _ => {}
                     }
@@ -187,28 +307,24 @@ pub fn parts(source: &str, streaming: bool) -> Vec<Part<'_>> {
                 depth += 1;
             }
             Event::Text(value) => {
-                if let Some((_, text)) = &mut fence {
+                if let Some((_, _, text)) = &mut fence {
                     text.push_str(&value);
                 }
             }
             Event::End(tag) => {
                 depth = depth.saturating_sub(1);
                 if tag == TagEnd::CodeBlock
-                    && let Some((wide, text)) = fence.take()
+                    && let Some((format, title, text)) = fence.take()
                 {
                     let part = if streaming {
                         Part::Loading
-                    } else if !closed_fence(&source[range.clone()])
-                        || text.trim().is_empty()
-                        || text.len() > MAX_BYTES
+                    } else if !closed_fence(&source[range.clone()]) || matches.len() >= MAX_VISUALS
                     {
                         Part::Unavailable
                     } else {
-                        Part::Visual(Visual {
-                            source: Source::Inline(text.into()),
-                            title: "Visualization".into(),
-                            wide,
-                        })
+                        Visual::embedded(&format, Some(&title), &text)
+                            .map(Part::Visual)
+                            .unwrap_or(Part::Unavailable)
                     };
                     matches.push((range, part));
                 }
@@ -241,11 +357,61 @@ mod tests {
     use super::*;
 
     #[test]
+    fn every_chat_provider_accepts_named_frames_and_data_but_only_codex_can_reference_files() {
+        let message = r#"```vibra-artifact Search · desktop
+<input>
+```
+
+~~~vibra-artifact Search · mobile
+<button>Go</button>
+~~~
+
+```vibra-chart
+{"type":"line","title":"Activity","labels":["Mon"],"series":[{"name":"Searches","values":[3]}]}
+```"#;
+        let file = r#"::codex-inline-vis{file="artifact-test.html"}"#;
+        for agent in ChatAgent::ALL {
+            assert_eq!(
+                chat_parts(agent, message, true),
+                vec![Part::Loading, Part::Loading, Part::Loading]
+            );
+            let parsed = chat_parts(agent, message, false);
+            assert!(matches!(&parsed[..], [
+                Part::Visual(Visual { title: a, canvas: true, source: Source::Inline(_), .. }),
+                Part::Visual(Visual { title: b, canvas: true, source: Source::Inline(_), .. }),
+                Part::Visual(Visual { title, canvas: false, source: Source::Chart(_), .. })
+            ] if a == "Search · desktop" && b == "Search · mobile" && title == "Activity"));
+            if agent == ChatAgent::Codex {
+                assert!(matches!(
+                    &chat_parts(agent, file, false)[..],
+                    [Part::Visual(Visual {
+                        canvas: true,
+                        source: Source::File(_),
+                        ..
+                    })]
+                ));
+            } else {
+                assert_eq!(chat_parts(agent, file, false), [Part::Text(file)]);
+            }
+            for text in [
+                "> ```vibra-artifact\n> <b>example</b>\n> ```",
+                "````md\n```vibra-chart\n{}\n```\n````",
+                "```html\n<h1>Plain code</h1>\n```",
+            ] {
+                assert_eq!(chat_parts(agent, text, false), [Part::Text(text)]);
+            }
+            for text in ["```vibra-chart\n{}\n```", "```vibra-artifact\n<html>"] {
+                assert_eq!(chat_parts(agent, text, false), [Part::Unavailable]);
+            }
+        }
+    }
+
+    #[test]
     fn both_codex_reference_formats_keep_surrounding_markdown_and_width() {
         let text = "Before\n\u{e200}visualize\u{e202}{\"path\":\"/private/chart.html\",\"mode\":\"wide\",\"title\":\"Sales\"}\u{e201}\nAfter\n::codex-inline-vis{file=\"stats.html\"}\n";
         let parts = parts(text, false);
         assert!(
-            matches!(parts.as_slice(),[Part::Text("Before\n"), Part::Visual(Visual{wide:true,source:Source::File(path),title}),Part::Text("After\n"),Part::Visual(Visual{wide:false,..})] if title=="Sales" && path=="/private/chart.html"),
+            matches!(parts.as_slice(),[Part::Text("Before\n"), Part::Visual(Visual{wide:true,source:Source::File(path),title,..}),Part::Text("After\n"),Part::Visual(Visual{wide:false,..})] if title=="Sales" && path=="/private/chart.html"),
             "{parts:?}"
         );
     }

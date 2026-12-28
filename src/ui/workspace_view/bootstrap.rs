@@ -161,6 +161,7 @@ impl WorkspaceView {
             redraw_clock: None,
             arcade: empty_space::ArcadeState::new(settings.snake_best),
             agent_hook_status: None,
+            visual_skill_installed: false,
             agent_hook_error: None,
             agent_hook_task: None,
             window_is_active: true,

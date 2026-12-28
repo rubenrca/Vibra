@@ -18,11 +18,15 @@ static HOME: LazyLock<PathBuf> =
     LazyLock::new(|| std::env::temp_dir().join(format!("vibra-test-{}", Uuid::new_v4())));
 
 fn invoke(event: &str, payload: &Value, overrides: &[(&str, &str)]) -> String {
+    invoke_host(HOOK, event, payload, overrides)
+}
+
+fn invoke_host(template: &str, event: &str, payload: &Value, overrides: &[(&str, &str)]) -> String {
     let pane = Uuid::new_v4().to_string();
     // Intentionally disconnected. A missing window must never change the
     // Codex hook exit code or swallow valid context for a running session.
     let mut child = Command::new("/bin/sh")
-        .args([HOOK, event])
+        .args([template, event])
         .env_clear()
         .env("HOME", &*HOME)
         .env("TERM_PROGRAM", "Vibra")
@@ -83,6 +87,55 @@ fn session_identity_survives_resume_clear_and_compaction() {
         let payload = json!({"session_id":THREAD,"source":source,"hook_event_name":"SessionStart"});
         context(&invoke("session-start", &payload, &[]), "SessionStart");
     }
+}
+
+#[test]
+fn claude_gets_visualize_guidance_without_echoing_input_or_changing_permissions() {
+    let hook = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/infrastructure/automation/vibra-claude.sh"
+    );
+    let input = json!({"session_id":"portable-test","prompt":"¿Cómo se vería el menú? PRIVATE"});
+    for (event, expected) in [
+        ("session-start", "SessionStart"),
+        ("prompt", "UserPromptSubmit"),
+    ] {
+        let reply = invoke_host(hook, event, &input, &[]);
+        let data: Value = serde_json::from_str(&reply).unwrap();
+        let hint = data["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .unwrap();
+        assert_eq!(
+            data,
+            json!({"hookSpecificOutput":{"additionalContext":hint,"hookEventName":expected}})
+        );
+        for term in [
+            "Proactively",
+            "vibra_visualize",
+            "$VIBRA_CLI",
+            "design board",
+        ] {
+            assert!(hint.contains(term), "{term}");
+        }
+        for term in ["PRIVATE", "agent-work", "Codex", "portable-test"] {
+            assert!(!hint.contains(term), "{term}");
+        }
+    }
+    for event in ["session-end", "stop", "permission"] {
+        assert_eq!(invoke_host(hook, event, &input, &[]), "");
+    }
+    assert_eq!(
+        invoke_host(hook, "prompt", &json!({"prompt":"Fix this test"}), &[]),
+        ""
+    );
+    assert_eq!(
+        invoke_host(hook, "prompt", &input, &[("TERM_PROGRAM", "other")]),
+        ""
+    );
+    assert_eq!(
+        invoke_host(hook, "session-start", &input, &[("VIBRA_CHAT", "1")]),
+        ""
+    );
 }
 
 #[test]

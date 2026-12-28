@@ -7,7 +7,8 @@ use uuid::Uuid;
 
 pub use crate::domain::agents::{AgentAttention, AgentKind, AgentRuntimeState};
 
-pub(crate) const MAX_AUTOMATION_REQUEST_BYTES: u64 = 1024 * 1024;
+// A 1 MB fragment encoded as base64 plus bounded envelope metadata.
+pub(crate) const MAX_AUTOMATION_REQUEST_BYTES: u64 = 1_340_000;
 pub(crate) const MAX_AUTOMATION_RESPONSE_BYTES: u64 = 4 * 1024 * 1024;
 pub(crate) const MAX_AGENT_HOOK_BYTES: u64 = 1024 * 1024;
 pub(crate) const AUTOMATION_IO_TIMEOUT: Duration = Duration::from_secs(5);
@@ -17,6 +18,9 @@ pub(crate) const AUTOMATION_MAX_CLIENT_THREADS: usize = 8;
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "command", rename_all = "camelCase")]
 pub enum AutomationCommand {
+    PublishVisual {
+        publication: super::visuals::Publication,
+    },
     SetAgentState {
         state: AgentRuntimeState,
     },

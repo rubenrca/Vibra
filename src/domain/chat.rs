@@ -186,6 +186,9 @@ pub struct ChatWork {
     /// The original provider thread owns any referenced HTML, even after /clear.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub visualization_thread: Option<Uuid>,
+    /// Keep transcript cards stable when a later response opens a canvas.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub continued_artifact: bool,
     pub duration: u64,
     pub steps: Vec<ChatStep>,
     #[serde(skip_serializing_if = "Option::is_none")]

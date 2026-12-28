@@ -1,0 +1,148 @@
+<div id="forma-system" data-vibra-width="1060" aria-label="Forma design settings">
+  <div class="swatches" aria-label="Brand colors"></div>
+  <div class="types">
+    <div><span>Headline <small>System bold</small></span><strong>Aa</strong></div>
+    <div><span>Body <small>System regular</small></span><strong>Aa</strong></div>
+    <div><span>Editorial <small>Georgia</small></span><strong>Aa</strong></div>
+  </div>
+  <div class="parts">
+    <div class="buttons">
+      <button class="cursor-interaction" type="button">Primary</button>
+      <button class="cursor-interaction" type="button">Secondary</button>
+      <button class="cursor-interaction" type="button">Inverted</button>
+      <button class="cursor-interaction" type="button">Outlined</button>
+    </div>
+    <div class="field">
+      <label>School name<input class="cursor-interaction" type="text" placeholder="Oak Valley" autocomplete="off"></label>
+    </div>
+    <div class="levels">
+      <label>Attendance <output>86%</output><input class="cursor-interaction" type="range" min="10" max="100" value="86"></label>
+      <i></i><i></i>
+    </div>
+    <div class="filter">
+      <label><input class="cursor-interaction" type="checkbox" checked> Show labels</label>
+    </div>
+    <div class="sample">
+      <div><small>Example</small><b aria-live="polite">Oak Valley</b></div>
+      <button class="cursor-interaction" type="button" aria-label="Toggle saved school" aria-pressed="false">☆ Save</button>
+    </div>
+  </div>
+</div>
+<style>
+#forma-system{
+  --ink:#10142c;--brand:#087548;--bright:#32dc87;--paper:#fff;--radius:8px;--tile:#f3f3ff;
+  color-scheme:light;container-type:inline-size;background:#dcdcff;color:var(--ink);
+  padding:14px;display:grid;grid-template-columns:22fr 25fr 53fr;gap:12px;
+  font:500 14px/1.3 -apple-system,BlinkMacSystemFont,sans-serif
+}
+#forma-system *{box-sizing:border-box;min-width:0}
+#forma-system :is(.swatches,.types,.parts){display:grid;gap:12px}
+#forma-system .swatches{grid-template-rows:repeat(4,1fr)}
+#forma-system .types{grid-template-rows:repeat(3,1fr)}
+#forma-system .parts{grid-template-columns:1fr 1fr;grid-template-rows:repeat(3,1fr)}
+#forma-system :is(.swatches,.types,.parts)>div{border-radius:16px;display:flex;flex-direction:column;justify-content:center;background:var(--tile);padding:22px}
+#forma-system .swatches>div{padding:0;overflow:hidden;justify-content:space-between;background:var(--color);color:var(--text)}
+#forma-system span,#forma-system .sample,#forma-system .filter label{display:flex;align-items:center;justify-content:space-between;gap:5px;flex-wrap:wrap}
+#forma-system .swatches span{padding:16px 13px;flex:1;align-items:start}
+#forma-system .swatches small{font:500 12px/1.4 ui-monospace,monospace}
+#forma-system .shades{display:flex;height:34%}
+#forma-system .shades i{flex:1}
+#forma-system .types>div{padding:16px;justify-content:space-between}
+#forma-system .types strong{display:block;align-self:flex-end;margin-top:6px;font:700 clamp(72px,12cqw,134px)/1 -apple-system,sans-serif;letter-spacing:-.075em}
+#forma-system .types>div:nth-child(2) strong{font-weight:400}
+#forma-system .types>div:last-child strong{font-family:Georgia,serif;font-weight:400;font-style:italic}
+#forma-system small{font:500 12px/1.4 -apple-system,sans-serif;opacity:.72}
+#forma-system .parts .buttons{display:grid;grid-template-columns:1fr 1fr;align-content:center;gap:7px;padding:15px}
+#forma-system button{border:1px solid transparent;color:var(--paper);background:var(--brand);border-radius:var(--radius);padding:11px 6px;font:600 13px/1.3 -apple-system,sans-serif}
+#forma-system .buttons button:nth-child(2),#forma-system .sample[data-index="1"] button{color:var(--ink);background:#dcdeef}
+#forma-system .buttons button:nth-child(3),#forma-system .sample[data-index="2"] button{background:var(--ink)}
+#forma-system .buttons button:nth-child(4),#forma-system .sample[data-index="3"] button{color:var(--ink);background:transparent;border-color:var(--ink)}
+#forma-system .buttons [aria-pressed=true]{outline:2px solid var(--brand);outline-offset:2px}
+#forma-system .field input{display:block;margin-top:10px;background:var(--paper);border:1px solid #cacbe0;border-radius:var(--radius);width:100%;padding:12px;font:inherit;color:inherit}
+#forma-system .levels output{float:right}
+#forma-system .levels input{display:block;width:100%;accent-color:var(--brand);margin:12px 0 0}
+#forma-system .levels i{height:7px;margin-top:10px;background:linear-gradient(90deg,var(--ink) 65%,#dedff0 65%)}
+#forma-system .levels i:last-child{background:linear-gradient(90deg,var(--brand) 48%,#dedff0 48%)}
+#forma-system .filter label{gap:12px;justify-content:flex-start}
+#forma-system .filter input{width:25px;height:25px;accent-color:var(--brand)}
+#forma-system .parts .sample{grid-column:1/-1;flex-direction:row;justify-content:space-between;gap:12px;padding:28px}
+#forma-system .sample b{display:block;font-size:24px;letter-spacing:-.05em}
+#forma-system .sample button{padding:14px 24px;font-size:15px}
+@media(max-width:830px){
+  #forma-system{grid-template-columns:1fr 1fr}
+  #forma-system .parts{grid-column:1/-1}
+}
+@media(max-width:460px){
+  #forma-system{gap:7px;padding:8px}
+  #forma-system .parts{grid-template-columns:1fr;grid-template-rows:auto}
+  #forma-system :is(.swatches,.types,.parts){gap:7px}
+  #forma-system .types small{display:none}
+  #forma-system .swatches span{padding:9px}
+  #forma-system .parts .sample{padding:16px}
+}
+</style>
+<script>
+(() => {
+  const root = document.getElementById("forma-system");
+  const colors = [["Primary","#32DC87"],["Midnight","#10142C"],["Glacier","#9BE6EC"],["Neutral","#555778"]];
+  colors.forEach(([name,hex],i) => {
+    const row = document.createElement("div");
+    row.style.setProperty("--color",hex);
+    row.style.setProperty("--text",i%2 ? "#fff" : "#10142c");
+    const tag = document.createElement("span"), code = document.createElement("small");
+    code.textContent = hex;
+    tag.append(name,code);
+    const shades = document.createElement("div");
+    shades.className = "shades";
+    for(let j=0;j<10;j++){
+      const shade = document.createElement("i");
+      shade.style.background = "color-mix(in srgb,"+hex+" "+(100-17*Math.abs(j-5))+"%,"+(j<5 ? "#000" : "#fff")+")";
+      shades.append(shade);
+    }
+    row.append(tag,shades);
+    root.querySelector(".swatches").append(row);
+  });
+  const buttons = Array.from(root.querySelectorAll(".buttons button"));
+  const sample = root.querySelector(".sample"), star = sample.querySelector("button");
+  const name = root.querySelector(".field input"), slider = root.querySelector(".levels input");
+  const labels = root.querySelector(".filter input");
+  const settings = {radius:8,accent:"#087548"};
+  let selected = 0, saved = false;
+  function render() {
+    root.style.setProperty("--radius",settings.radius+"px");
+    root.style.setProperty("--brand",settings.accent);
+    buttons.forEach((b,i)=>b.setAttribute("aria-pressed",String(i===selected)));
+    sample.dataset.index = String(selected);
+    sample.querySelector("b").textContent = name.value.trim() || "Oak Valley";
+    root.querySelector(".levels output").textContent = slider.value+"%";
+    star.textContent = (saved ? "★" : "☆") + (labels.checked ? (saved ? " Saved" : " Save") : "");
+    star.setAttribute("aria-pressed",String(saved));
+  }
+  function restore(state) {
+    selected = Math.max(0,buttons.findIndex(b=>b.textContent===state?.modelContent?.button));
+    labels.checked = state?.modelContent?.labels !== false;
+    name.value = state?.privateContent?.name || "";
+    slider.value = state?.privateContent?.attendance ?? 86;
+    saved = state?.privateContent?.saved === true;
+    render();
+  }
+  function update() {
+    render();
+    window.openai.setWidgetState({
+      modelContent:{button:buttons[selected].textContent,labels:labels.checked},
+      privateContent:{name:name.value,attendance:slider.valueAsNumber,saved}
+    }).catch(()=>{});
+  }
+  restore(window.openai.widgetState);
+  window.addEventListener("openai:set_globals",e=>restore(e.detail.globals.widgetState));
+  buttons.forEach((b,i)=>b.onclick=()=>{selected=i;update()});
+  star.onclick=()=>{saved=!saved;update()};
+  name.maxLength=32;
+  name.oninput = slider.oninput = labels.onchange = update;
+  if (window.Tweak) {
+    const tweaks = new window.Tweak({container:root,onChange:render});
+    tweaks.addSlider(settings,"radius",{label:"Corner radius",min:0,max:22,unit:"px"});
+    tweaks.addColorPicker(settings,"accent",{label:"Button color"});
+  }
+})();
+</script>

@@ -1,12 +1,12 @@
-//! The shell owns the document displayed by its artifact tab. Only a verified Codex hook
-//! can publish directly. Text and links printed by a TUI always require a click.
+//! A verified hook or an explicit capability-checked publication may open
+//! a canvas. Text and links printed by a TUI always require a click.
 use super::*;
 use crate::{
     infrastructure::chat::visualize::{ArtifactTarget, recover_terminal_result},
     ports::terminal::TerminalAgentKindSource,
     ui::{
         theme::{CONTROL_RADIUS, frame_hover},
-        visualization::ArtifactSession,
+        visualization::{ArtifactSession, Delivery},
         workspace_view::{icon_button, sidebar_tooltip},
     },
 };
@@ -209,8 +209,37 @@ fn text_offer(
 }
 
 impl TerminalView {
+    pub(crate) fn publish_visual(
+        &mut self,
+        visual: crate::domain::chat::visualize::Visual,
+        cx: &mut Context<Self>,
+    ) {
+        debug_assert!(visual.source.embedded());
+        self.refresh_agent_presence(cx);
+        self.viewer.recovery = None;
+        self.viewer.completed = None;
+        self.viewer.candidate = None;
+        self.viewer.dismissed = None;
+        self.viewer.missing = false;
+        self.present_artifact(
+            ArtifactTarget {
+                thread: None,
+                visual,
+            },
+            false,
+            cx,
+        );
+    }
+
+    pub(super) fn has_publication(&self, cx: &gpui::App) -> bool {
+        self.viewer
+            .artifacts
+            .target(cx)
+            .is_some_and(|t| t.visual.source.embedded())
+    }
+
     pub(in crate::ui) fn mount_artifact(&self, window: &Window, cx: &mut Context<Self>) {
-        if self.codex_foreground() {
+        if self.codex_foreground() || self.has_publication(cx) {
             self.viewer.artifacts.mount(self.session_id, window, cx);
         }
     }
@@ -310,7 +339,16 @@ impl TerminalView {
 
     fn present_artifact(&mut self, target: ArtifactTarget, manual: bool, cx: &mut Context<Self>) {
         self.viewer.consumed.clone_from(&self.viewer.candidate);
-        self.viewer.artifacts.present(target, manual, None, cx);
+        self.viewer.artifacts.present(
+            target,
+            if manual {
+                Delivery::Open
+            } else {
+                Delivery::Agent
+            },
+            None,
+            cx,
+        );
         cx.emit(TerminalViewEvent::ArtifactReady {
             session_id: self.session_id,
         });
@@ -396,7 +434,7 @@ impl TerminalView {
         terminal: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !self.codex_foreground() {
+        if !self.codex_foreground() && !self.has_publication(cx) {
             return terminal.into_any_element();
         }
         // Keep mouse and keyboard handlers on the actual terminal bounds.
@@ -417,7 +455,9 @@ impl TerminalView {
     }
 
     fn artifact_shelf(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        self.viewer.detect(&self.snapshot());
+        if self.codex_foreground() {
+            self.viewer.detect(&self.snapshot());
+        }
         let current = self.viewer.artifacts.target(cx);
         let next = self.viewer.candidate.as_ref().filter(|offer| {
             if self.viewer.consumed.as_ref() == Some(*offer) {

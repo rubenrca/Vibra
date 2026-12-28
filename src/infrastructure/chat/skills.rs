@@ -33,10 +33,10 @@ pub fn discover(agent: ChatAgent, project: &Path, home: Option<&Path>) -> Vec<Sk
             scan(&skills, "Personal", &mut entries);
         }
         scan(&skills.join(".system"), "System", &mut entries);
-        entries
-            .entry("visualize".into())
-            .or_insert("Interactive visual in this chat");
     }
+    entries
+        .entry("visualize".into())
+        .or_insert("Interactive visual in this chat");
     entries
         .into_iter()
         .map(|(name, scope)| Skill { name, scope })
@@ -107,7 +107,8 @@ mod tests {
             .unwrap();
         }
         let skills = discover(ChatAgent::Gemini, &project, Some(&home));
-        assert_eq!(skills.len(), 1);
+        assert_eq!(skills.len(), 2);
+        assert_eq!(skills[1].name, "visualize");
         assert_eq!(skills[0].name, "analyze");
         assert_eq!(skills[0].scope, "Project");
         assert_eq!(

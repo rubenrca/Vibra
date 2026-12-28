@@ -4,8 +4,9 @@
 mod artifacts;
 pub(in crate::ui) use artifacts::ArtifactCanvas;
 mod detached;
+mod handoff;
 mod session;
-pub(crate) use session::ArtifactSession;
+pub(crate) use session::{ArtifactSession, Delivery};
 
 #[cfg(test)]
 pub(crate) fn artifact_window(cx: &gpui::TestAppContext) -> gpui::VisualTestContext {
@@ -38,8 +39,8 @@ use crate::{
     },
 };
 
-// Retain a small amount of local UI state across tab switches. Neither
-// privateContent nor modelContent is injected into conversations.
+// Retain local state across tab switches. Only explicitly reviewed choices
+// can enter a draft. privateContent stays local to the original document.
 #[derive(Default, Clone)]
 pub(crate) struct Memory {
     states: Rc<RefCell<VecDeque<(String, String)>>>,
@@ -92,6 +93,21 @@ impl Memory {
     }
 
     #[cfg(test)]
+    pub(crate) fn simulate_selection(&self, state: &str, cx: &mut App) -> String {
+        let player = self.player.borrow().as_ref().unwrap().upgrade().unwrap();
+        player.update(cx, |player, cx| {
+            player.signal(
+                Signal {
+                    state: Some(state.to_owned()),
+                    ..Default::default()
+                },
+                cx,
+            );
+            player.id.clone()
+        })
+    }
+
+    #[cfg(test)]
     pub(crate) fn simulate_suspend(&self, cx: &mut App) {
         let player = self.player.borrow().as_ref().unwrap().upgrade().unwrap();
         player.update(cx, |player, cx| {
@@ -107,7 +123,7 @@ impl Memory {
         states.truncate(16);
     }
 
-    fn get(&self, id: &str) -> String {
+    pub(in crate::ui) fn get(&self, id: &str) -> String {
         self.states
             .borrow()
             .iter()
@@ -122,6 +138,7 @@ pub(super) type InsertDraft = Rc<dyn Fn(&str, &mut Window, &mut App) -> bool>;
 
 #[derive(IntoElement)]
 pub(crate) struct Visualization {
+    owner: Uuid,
     id: String,
     visual: Visual,
     thread: Option<Uuid>,
@@ -136,7 +153,7 @@ pub(crate) struct Visualization {
 
 impl Visualization {
     pub(crate) fn chat(
-        id: String,
+        key: (Uuid, String),
         visual: Visual,
         thread: Option<Uuid>,
         memory: Memory,
@@ -145,7 +162,8 @@ impl Visualization {
         open: impl Fn(&mut Window, &mut App) + 'static,
     ) -> Self {
         Self {
-            id,
+            owner: key.0,
+            id: key.1,
             visual,
             thread,
             memory,
@@ -182,6 +200,8 @@ struct Player {
     allow_libraries: bool,
     content_error: bool,
     follow_up: Option<FollowUp>,
+    selection: Option<String>,
+    include_source: bool,
     theme: Theme,
     document: Option<Arc<Document>>,
     surface: Option<Surface>,
@@ -214,6 +234,8 @@ impl Player {
             allow_libraries: false,
             content_error: false,
             follow_up: None,
+            selection: handoff::selection(&view.memory.get(&view.id)),
+            include_source: false,
             theme: palette(),
             document: view.snapshot.clone(),
             surface: None,
@@ -247,9 +269,15 @@ impl Player {
             && self.follow_up.is_none()
         {
             self.follow_up = Some(request);
+            self.include_source = false;
             cx.notify();
         }
         if let Some(json) = signal.state {
+            let selection = handoff::selection(&json);
+            if self.selection.is_some() != selection.is_some() {
+                cx.notify();
+            }
+            self.selection = selection;
             self.memory.save(&self.id, json);
         }
         let height = signal.height.clamp(72., 560.);
@@ -504,83 +532,6 @@ fn toolbar(view: &Visualization, player: &Entity<Player>, cx: &App) -> Div {
     bar
 }
 
-/// A document can suggest text. Only a click on a native control may
-/// copy that exact text or append it to the original chat's unsent draft.
-fn review(view: &Visualization, player: &Entity<Player>, request: &FollowUp) -> Div {
-    let id = &view.id;
-    let accept = player.clone();
-    let cancel = player.clone();
-    let insert = view.insert.clone();
-    let prompt = request.prompt.clone();
-    div()
-        .w_full()
-        .flex_none()
-        .flex()
-        .flex_col()
-        .px(px(10.))
-        .py(px(7.))
-        .gap(px(4.))
-        .border_b_1()
-        .border_color(colors().border_subtle)
-        .bg(colors().panel)
-        .child(
-            div().truncate().child(
-                request
-                    .title
-                    .clone()
-                    .unwrap_or_else(|| "Suggested follow-up".into()),
-            ),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-question")))
-                .max_h(px(86.))
-                .overflow_y_scroll()
-                .text_color(colors().foreground)
-                .child(prompt.clone()),
-        )
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(4.))
-                .child(
-                    action(format!("{id}-dismiss"), "Dismiss").on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        cancel.update(cx, |p, cx| {
-                            p.follow_up = None;
-                            cx.notify();
-                        });
-                    }),
-                )
-                .child(
-                    action(
-                        format!("{id}-use"),
-                        if insert.is_some() {
-                            "Add to draft"
-                        } else {
-                            "Copy prompt"
-                        },
-                    )
-                    .text_color(colors().accent)
-                    .on_click(move |_, window, cx| {
-                        cx.stop_propagation();
-                        if let Some(insert) = &insert {
-                            if !insert(&prompt, window, cx) {
-                                return;
-                            }
-                        } else {
-                            cx.write_to_clipboard(gpui::ClipboardItem::new_string(prompt.clone()));
-                        }
-                        accept.update(cx, |p, cx| {
-                            p.follow_up = None;
-                            cx.notify();
-                        });
-                    }),
-                ),
-        )
-}
-
 impl RenderOnce for Visualization {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
         let key = SharedString::from(self.id.clone());
@@ -646,9 +597,11 @@ impl RenderOnce for Visualization {
             .when(self.snapshot.is_none(), |d| {
                 d.child(toolbar(&self, &player, cx))
             })
-            .when_some(current.follow_up.as_ref(), |card, request| {
-                card.child(review(&self, &player, request))
-            });
+            .when(
+                current.follow_up.is_some()
+                    || (current.status == Status::Ready && !current.show_source),
+                |card| card.child(handoff::controls(&self, &player, cx)),
+            );
         let main = div()
             .relative()
             .min_h(px(0.))

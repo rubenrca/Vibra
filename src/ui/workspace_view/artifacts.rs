@@ -177,7 +177,7 @@ impl WorkspaceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<Uuid> {
-        let title = &canvas.read(cx).target().visual.title;
+        let title = canvas.read(cx).selected_title();
         let reveal = from_window
             || (self
                 .snapshot
@@ -195,7 +195,7 @@ impl WorkspaceView {
             self.snapshot.merge_tab_into_pane(tab.id, owner, direction);
         }
         let title = cx.observe(canvas, move |view, canvas, cx| {
-            let title = &canvas.read(cx).target().visual.title;
+            let title = canvas.read(cx).selected_title();
             if view.snapshot.update_session_title(id, title) {
                 cx.notify();
             }

@@ -9,12 +9,22 @@ use percent_encoding::percent_decode_str;
 use uuid::Uuid;
 
 use super::{home, thread_root, valid_stem, work_directory};
-use crate::domain::chat::visualize::{self, Part, Source, Visual};
+use crate::domain::chat::visualize::{self, Part, Source, Visual, generated_title};
 
 /// A completion carries a validated reference, never the assistant reply.
 /// For a project output the window also checks the pane's actual directory.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CodexArtifact {
+    // Preserve the existing single-file envelope. A batch has the same
+    // primary result and a bounded list of earlier thread references.
+    #[serde(flatten)]
+    last: CodexFile,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    earlier: Vec<CodexFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct CodexFile {
     name: String,
     work: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -40,6 +50,21 @@ fn project_output(cwd: &Path, directory: &Path) -> bool {
 }
 
 impl CodexArtifact {
+    fn from_newest(mut files: impl Iterator<Item = CodexFile>) -> Option<Self> {
+        let last = files.next()?;
+        let mut earlier = Vec::new();
+        for file in files {
+            if file.project_output.is_none() && file != last && !earlier.contains(&file) {
+                earlier.push(file);
+                if earlier.len() == visualize::MAX_VISUALS - 1 {
+                    break;
+                }
+            }
+        }
+        earlier.reverse();
+        Some(Self { last, earlier })
+    }
+
     /// A reserved file gives Codex a way to publish an intermediate
     /// canvas. Only a write to this thread's exact path qualifies. Never
     /// infer a file by scanning a directory, a shell command or tool output.
@@ -61,66 +86,85 @@ impl CodexArtifact {
                     super::native_path(&root, thread, path)?;
                 }
             }
-            Some(Self {
+            Some(CodexFile {
                 name: name.to_owned(),
                 work,
                 project_output: None,
                 wide: true,
             })
         };
-        input["command"].as_str()?.lines().rev().find_map(|line| {
+        Self::from_newest(input["command"].as_str()?.lines().rev().filter_map(|line| {
             let path = line
                 .strip_prefix("*** Add File: ")
                 .or_else(|| line.strip_prefix("*** Update File: "))?;
             edit(path)
-        })
+        }))
     }
 
     pub fn from_reply(thread: Uuid, reply: &str, cwd: Option<&Path>) -> Option<Self> {
         if thread.get_version_num() != 7 || !visualize::possible(reply) {
             return None;
         }
-        visualize::parts(reply, false)
-            .into_iter()
-            .rev()
-            .find_map(|part| {
-                let Part::Visual(Visual {
-                    source: Source::File(path),
-                    wide,
-                    ..
-                }) = part
-                else {
-                    return None;
-                };
-                let name = path.rsplit('/').next()?;
-                valid_stem(name)?;
-                let work = work_directory(thread)
-                    .is_some_and(|dir| dir.join(name).as_os_str() == path.as_str());
-                let output = Path::new(&path)
-                    .parent()
-                    .filter(|dir| cwd.is_some_and(|root| project_output(root, dir)))
-                    .filter(|dir| dir.join(name).as_os_str() == path.as_str());
-                if !work
-                    && output.is_none()
-                    && path != name
-                    && ArtifactTarget::local(&path)?.thread != Some(thread)
-                {
-                    return None;
-                }
-                Some(Self {
-                    name: name.to_owned(),
-                    work,
-                    project_output: output.map(Path::to_owned),
-                    wide,
-                })
-            })
+        Self::from_newest(
+            visualize::parts(reply, false)
+                .into_iter()
+                .rev()
+                .filter_map(|part| {
+                    let Part::Visual(Visual {
+                        source: Source::File(path),
+                        wide,
+                        ..
+                    }) = part
+                    else {
+                        return None;
+                    };
+                    let name = path.rsplit('/').next()?;
+                    valid_stem(name)?;
+                    let work = work_directory(thread)
+                        .is_some_and(|dir| dir.join(name).as_os_str() == path.as_str());
+                    let output = Path::new(&path)
+                        .parent()
+                        .filter(|dir| cwd.is_some_and(|root| project_output(root, dir)))
+                        .filter(|dir| dir.join(name).as_os_str() == path.as_str());
+                    if !work
+                        && output.is_none()
+                        && path != name
+                        && ArtifactTarget::local(&path)?.thread != Some(thread)
+                    {
+                        return None;
+                    }
+                    Some(CodexFile {
+                        name: name.to_owned(),
+                        work,
+                        project_output: output.map(Path::to_owned),
+                        wide,
+                    })
+                }),
+        )
     }
 
     pub fn in_pane(self, thread: Uuid, cwd: &Path) -> Option<ArtifactTarget> {
+        self.last.in_pane(thread, cwd)
+    }
+
+    pub(crate) fn frames(self, thread: Uuid, cwd: &Path) -> Vec<ArtifactTarget> {
+        self.earlier
+            .into_iter()
+            .take(visualize::MAX_VISUALS - 1)
+            .filter(|file| file.project_output.is_none())
+            .chain([self.last])
+            .filter_map(|file| file.in_pane(thread, cwd))
+            .collect()
+    }
+}
+
+impl CodexFile {
+    fn in_pane(self, thread: Uuid, cwd: &Path) -> Option<ArtifactTarget> {
         if thread.get_version_num() != 7 {
             return None;
         }
         let title = generated_title(valid_stem(&self.name)?);
+        let canvas = canvas_name(&self.name);
         let source = if let Some(directory) = self.project_output {
             if self.work || !project_output(cwd, &directory) {
                 return None;
@@ -137,30 +181,10 @@ impl CodexArtifact {
                 source,
                 title,
                 wide: self.wide,
+                canvas,
             },
         })
     }
-}
-
-/// Hooks and viewer links can both name the same fragment. Give their
-/// filename fallback the same label without changing explicit titles.
-fn generated_title(stem: &str) -> String {
-    let mut title = stem
-        .strip_prefix("artifact-")
-        .unwrap_or(stem)
-        .split(['-', '_'])
-        .filter(|word| !word.is_empty())
-        .collect::<Vec<_>>()
-        .join(" ");
-    if title.is_empty() {
-        return "Artifact".into();
-    }
-    if !title.bytes().any(|c| c.is_ascii_uppercase())
-        && let Some(first) = title.get_mut(..1)
-    {
-        first.make_ascii_uppercase();
-    }
-    title
 }
 
 fn canvas_name(name: &str) -> bool {
@@ -202,13 +226,14 @@ impl ArtifactTarget {
         let title = path
             .file_stem()
             .and_then(|name| name.to_str())
-            .filter(|name| !name.chars().any(char::is_control))
+            .filter(|name| visualize::valid_title(name))
             .unwrap_or("Visualization")
             .to_owned();
         Self {
             thread: None,
             visual: Visual {
                 source: Source::Selected(path),
+                canvas: false,
                 title,
                 wide: false,
             },
@@ -289,6 +314,7 @@ impl ArtifactTarget {
             visual: Visual {
                 title: generated_title(stem),
                 source: Source::File(leaf.into()),
+                canvas: canvas_name(leaf),
                 wide: false,
             },
         })
@@ -448,8 +474,12 @@ mod tests {
         let id = timestamped(THREAD).unwrap();
         let raw = "::codex-inline-vis{file=\"first.html\"}\n::codex-inline-vis{file=\"last.html\"}";
         let artifact = CodexArtifact::from_reply(id, raw, None).unwrap();
-        assert_eq!(artifact.name, "last.html");
-        assert!(!artifact.work);
+        assert_eq!(artifact.last.name, "last.html");
+        assert!(!artifact.last.work);
+        let frames = artifact.clone().frames(id, Path::new("/"));
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].visual.title, "First");
+        assert_eq!(frames[1].visual.title, "Last");
         assert!(artifact.in_pane(Uuid::new_v4(), Path::new("/")).is_none());
         for name in ["../evil.html", "/tmp/data.html", "demo.js", "", "a/b.html"] {
             let forged: CodexArtifact =

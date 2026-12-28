@@ -134,6 +134,7 @@ pub struct WorkspaceView {
     redraw_clock: Option<(Duration, Task<()>)>,
     arcade: empty_space::ArcadeState,
     agent_hook_status: Option<AgentHookStatus>,
+    visual_skill_installed: bool,
     agent_hook_error: Option<SharedString>,
     agent_hook_task: Option<Task<()>>,
     window_is_active: bool,
