@@ -21,7 +21,7 @@ use crate::domain::chat::{
     StepKind,
 };
 use crate::infrastructure::{
-    chat::{self, ChatEvent, ChatJob, ChatRequest},
+    chat::{self, ChatEvent, ChatJob, ChatRequest, visualize::ArtifactTarget},
     clock::unix_now,
 };
 use crate::ui::{
@@ -76,6 +76,7 @@ pub(super) struct ChatPane {
     first_turn: usize,
     visualization_memory: crate::ui::visualization::Memory,
     pub(super) artifacts: crate::ui::visualization::ArtifactSession,
+    saved_board: Vec<ArtifactTarget>,
     copied: Option<(u64, usize, bool)>,
     _copy_feedback: Option<Task<()>>,
     error: Option<String>,
@@ -140,6 +141,51 @@ impl ChatPane {
     pub(super) fn running(&self) -> bool {
         self.turn.is_some()
     }
+}
+
+/// Reconstruct the latest frame of each design from the retained transcript.
+/// A new conversation in the same pane must never inherit the old board.
+fn saved_chat_board(chat: &crate::domain::chat::ChatSession) -> Vec<ArtifactTarget> {
+    use crate::domain::chat::visualize::{self, Part};
+    let mut frames = Vec::new();
+    let mut titles = HashSet::new();
+    for turn in chat.turns.iter().rev() {
+        if turn.error.is_none() && visualize::possible(&turn.reply) {
+            let work = turn.work.as_ref();
+            let thread = work.and_then(|w| w.visualization_thread).or(chat.thread_id);
+            for part in visualize::reply_parts(chat.agent, &turn.prompt, &turn.reply, false)
+                .into_iter()
+                .rev()
+            {
+                let Part::Visual(mut visual) = part else {
+                    continue;
+                };
+                if !visualize::uses_canvas(
+                    &turn.prompt,
+                    visual.canvas || work.is_some_and(|w| w.continued_artifact),
+                ) || (!visual.source.embedded()
+                    && (chat.agent != ChatAgent::Codex || thread.is_none()))
+                {
+                    continue;
+                }
+                if visual.title == "Visualization" {
+                    visual.title = "Artifact".into();
+                }
+                if !titles.insert(visual.title.clone()) {
+                    continue;
+                }
+                frames.push(ArtifactTarget { visual, thread });
+                if frames.len() == visualize::MAX_BOARD_FRAMES {
+                    break;
+                }
+            }
+        }
+        if turn.context_reset || frames.len() == visualize::MAX_BOARD_FRAMES {
+            break;
+        }
+    }
+    frames.reverse();
+    frames
 }
 
 /// Prefer the first sentence for the breadcrumb. A long identifier can fill
@@ -240,6 +286,11 @@ impl WorkspaceView {
                     first_turn: 0,
                     visualization_memory: Default::default(),
                     artifacts: Default::default(),
+                    saved_board: self
+                        .snapshot
+                        .chat(id)
+                        .map(saved_chat_board)
+                        .unwrap_or_default(),
                     copied: None,
                     _copy_feedback: None,
                     error: None,
@@ -470,6 +521,7 @@ impl WorkspaceView {
         if pane.reset_context {
             chat.thread_id = None;
             pane.artifacts = Default::default();
+            pane.saved_board.clear();
         }
         chat.turns.push_back(Arc::new(ChatTurn {
             context_reset: std::mem::take(&mut pane.reset_context),
@@ -687,6 +739,25 @@ impl WorkspaceView {
         })
     }
 
+    fn reopen_chat_board(&mut self, id: Uuid, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(pane) = self.chats.get_mut(&id) else {
+            return;
+        };
+        if pane.artifacts.target(cx).is_some() {
+            pane.artifacts.reveal(cx);
+        } else {
+            pane.artifacts.restore(
+                &mut pane.saved_board,
+                None,
+                Some(Self::chat_insert(id, cx)),
+                cx,
+            );
+        }
+        self.pending_artifact_tabs.insert(id);
+        self.focus_terminal(id, window, cx);
+        cx.notify();
+    }
+
     fn show_chat_artifact(
         &mut self,
         id: Uuid,
@@ -708,9 +779,15 @@ impl WorkspaceView {
         if visual.title == "Visualization" {
             visual.title = "Artifact".into();
         }
-        let target = crate::infrastructure::chat::visualize::ArtifactTarget { thread, visual };
-        pane.artifacts
-            .present(target, delivery, Some(Self::chat_insert(id, cx)), cx);
+        let insert = Some(Self::chat_insert(id, cx));
+        pane.artifacts.restore(
+            &mut pane.saved_board,
+            Some(&visual.title),
+            insert.clone(),
+            cx,
+        );
+        let target = ArtifactTarget { thread, visual };
+        pane.artifacts.present(target, delivery, insert, cx);
         self.pending_artifact_tabs.insert(id);
         pane.scroll.follow_latest();
         cx.notify();

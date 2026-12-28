@@ -144,8 +144,24 @@ Updates reuse the canvas and leave your current tab selected.
   it beside or below the agent.
 - Press **⇧⌘A** to switch between the artifact and its agent. **⌘W**
   closes the focused artifact without ending the conversation. To reopen
-  it, press **⇧⌘A** in the agent, choose **Open artifact** below the
-  terminal or use the corresponding chat reply.
+  it, press **⇧⌘A** in the agent, choose **Open board** or **Open artifact**
+  below the terminal, or use the corresponding chat reply.
+
+**Reopen a board after restarting Vibra.** Return to the chat and choose
+**Open board** above the composer. In a terminal, resume the same agent
+session in the original project directory. Use **Open board** below the
+terminal or press **⇧⌘A**. The board stays closed until you open it or
+the agent publishes another design. A text-only follow-up keeps the
+previous designs available.
+
+Chat boards come from retained replies since the last context reset.
+For terminals with a session UUID supplied by a matching agent hook,
+Vibra stores the most recent frames locally in
+`~/Library/Application Support/Vibra/Boards/` (up to 12 frames and
+8 MiB per index). Embedded publications include their source. Codex
+file references require the original files to remain available.
+The index excludes terminal output, manually selected files, widget
+state and library permissions.
 
 In a **Codex terminal**, ask for an interactive artifact with the
 [Codex hooks](#optional-hooks) enabled. Vibra opens the canvas when a
@@ -157,6 +173,9 @@ canvas is visible, Vibra follows changes to the current thread file for
 each frame. Project
 outputs and links detected on screen require an explicit click.
 
+- When a frame contains design variants, select it and use the picker or
+  arrows beside the **Board** zoom controls. **Preview** opens on your choice.
+  The picker inside the preview also supports the arrow keys and Enter.
 - Switch between **Board**, **Preview** and read-only **Code** in the toolbar.
   The phone icon limits the preview to 390 px. Click the display icon
   to fit the canvas again. Hold Option and click an element in the
@@ -169,8 +188,9 @@ outputs and links detected on screen require an explicit click.
   version stays in view as new edits arrive. **Go to latest** resumes
   following updates. The board keeps up to 12 versions and 6 MiB of
   HTML across all frames per session, dropping older edits first.
-  Live artifact tabs and their version history
-  last for the agent session. Save a copy before ending the session.
+  Reopening a saved board restores the latest design per title.
+  Version history, frame positions and temporary selections last for
+  the live session. Save a copy to keep a particular revision.
 - Open **More actions** to copy the selected version's HTML or reload the
   latest draft (**⌘R**). In **Code**, you can also copy directly from the
   toolbar. In small splits, **More actions** includes controls that no
@@ -263,6 +283,14 @@ prints “Visualization unavailable on this device.” You can also ⌘-click
 a Codex viewer link. Visible OSC 8 links and native Visualize references
 work without hooks.
 
+With `codex resume <thread-uuid>`, Vibra can offer the board before
+the first hook. For older sessions it checks completed replies in the
+last 16 MiB of the matching local thread for original Visualize files.
+If you chose a conversation in the Codex resume picker without hooks,
+**⇧⌘A** can recover files by a unique exact conversation title and
+matching project directory. Title matching never links new publications
+to a session.
+
 With the [optional Codex hook](#optional-hooks) enabled, new interactive
 zsh panes use `codex --no-daemon` for local Codex sessions on CLI versions
 that support it. This keeps hooks in the pane's environment even if a
@@ -272,12 +300,15 @@ preserves approval settings and leaves remote sessions, `codex agents`,
 `codex exec` and your shell startup files alone.
 
 The hook passes up to four thread references to the originating pane.
-For a withheld link without a live result, clicking the button looks up
-the latest completed turn using the session ID, an explicit resume ID,
-or a unique exact title from the Codex index. Vibra checks the thread
-and working directory before using the reference. If it cannot identify
-the result, **Choose HTML file…** lets you select an original fragment
-up to 1 MB. The viewer never picks a file by modification time.
+For a withheld link, **Open artifact** checks the current turn first.
+If the next turn was interrupted or contained only text, it reopens
+the previous board for that conversation. Vibra uses the session ID,
+an explicit resume ID, or a unique exact Codex title. It recognizes
+the terminal's ` | project` suffix only for the current directory.
+Title-based recovery checks the original thread and directory before
+opening its files. If a lookup fails, use **Try again** or **Choose
+HTML file…** to select an original fragment up to 1 MB. Vibra never
+picks a file by modification time.
 
 Vibra runs HTML fragments up to 1 MB in an isolated WebKit frame.
 Remote libraries are blocked by default. **Allow libraries** enables

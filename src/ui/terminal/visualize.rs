@@ -2,7 +2,8 @@
 //! a canvas. Text and links printed by a TUI always require a click.
 use super::*;
 use crate::{
-    infrastructure::chat::visualize::{ArtifactTarget, recover_terminal_result},
+    domain::chat::visualize::MAX_BOARD_FRAMES,
+    infrastructure::chat::visualize::{ArtifactTarget, Recovered, SessionBoard, VisualLookup},
     ports::terminal::TerminalAgentKindSource,
     ui::{
         theme::{CONTROL_RADIUS, frame_hover},
@@ -18,7 +19,12 @@ pub(super) struct Viewer {
     last: Weak<TerminalSnapshot>,
     candidate: Option<Offer>,
     session: Option<Uuid>,
-    recovery: Option<Task<()>>,
+    board: Option<SessionBoard>,
+    saved: Vec<ArtifactTarget>,
+    pending: Vec<ArtifactTarget>,
+    discovery: Option<Task<()>>,
+    writer: Option<async_channel::Sender<ArtifactTarget>>,
+    recovery: Option<(VisualLookup, Task<()>)>,
     missing: bool,
     completed: Option<ArtifactTarget>,
     pub(super) artifacts: ArtifactSession,
@@ -77,7 +83,9 @@ impl Viewer {
             self.candidate = detected;
         }
         if self.candidate != Some(Offer::Unavailable) {
-            self.recovery = None;
+            if matches!(self.recovery, Some((VisualLookup::Artifact, _))) {
+                self.recovery = None;
+            }
             self.missing = false;
         }
         if self.candidate != self.consumed {
@@ -88,6 +96,7 @@ impl Viewer {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Offer {
+    Board,
     Preview(ArtifactTarget),
     Unavailable,
     ChooseFile,
@@ -209,6 +218,135 @@ fn text_offer(
 }
 
 impl TerminalView {
+    /// A direct `codex resume UUID` can precede any hook. Resolve the
+    /// foreground process once, never by looking at its screen or title.
+    pub(super) fn discover_board(&mut self, cx: &mut Context<Self>) {
+        let Some(pid) = self.agent_presence_process_id else {
+            return;
+        };
+        if !self.codex_foreground()
+            || self.viewer.board.is_some()
+            || self.viewer.discovery.is_some()
+        {
+            return;
+        }
+        let cwd = self.current_working_directory();
+        self.viewer.discovery = Some(cx.spawn(async move |this, cx| {
+            let found = cx
+                .background_spawn(async move { SessionBoard::resumed(pid, cwd) })
+                .await;
+            let _ = this.update(cx, |view, cx| {
+                view.viewer.discovery = None;
+                if let Some(key) = found
+                    && view.codex_foreground()
+                    && view.agent_presence_process_id == Some(pid)
+                    && view.viewer.session.is_none()
+                    && view.viewer.board.is_none()
+                    && key.cwd == view.current_working_directory()
+                {
+                    view.track_board(key, cx);
+                }
+            });
+        }));
+    }
+
+    pub(crate) fn track_agent_board(
+        &mut self,
+        kind: AgentKind,
+        thread: Uuid,
+        cx: &mut Context<Self>,
+    ) {
+        if self.viewer.board.as_ref().is_some_and(|key| {
+            key.kind == kind && key.thread == thread && key.cwd == self.current_working_directory()
+        }) {
+            return;
+        }
+        self.refresh_agent_presence(cx);
+        if !self.agent_presence.as_ref().is_some_and(|p| {
+            p.kind.eq_ignore_ascii_case(kind.display_name())
+                && matches!(
+                    p.kind_source,
+                    TerminalAgentKindSource::Program | TerminalAgentKindSource::Process
+                )
+        }) {
+            return;
+        }
+        if self.viewer.board.is_some() {
+            self.viewer = Viewer::default();
+            cx.notify();
+        }
+        if let Some(key) = SessionBoard::new(kind, thread, self.current_working_directory()) {
+            self.track_board(key, cx);
+        }
+    }
+
+    fn track_board(&mut self, key: SessionBoard, cx: &mut Context<Self>) {
+        self.viewer.board = Some(key.clone());
+        let (updates, receiver) = async_channel::bounded(MAX_BOARD_FRAMES);
+        let (ready, restored) = async_channel::bounded(1);
+        self.viewer.writer = Some(updates);
+        let store = key.clone();
+        cx.background_spawn(async move {
+            let frames = store.load();
+            let _ = ready.send(frames).await;
+            store.record(receiver).await;
+        })
+        .detach();
+        self.viewer.discovery = Some(cx.spawn(async move |this, cx| {
+            let Ok(saved) = restored.recv().await else {
+                return;
+            };
+            let _ = this.update(cx, |view, cx| {
+                view.finish_board_load(&key, saved, cx);
+            });
+        }));
+    }
+
+    fn finish_board_load(
+        &mut self,
+        key: &SessionBoard,
+        saved: Vec<ArtifactTarget>,
+        cx: &mut Context<Self>,
+    ) {
+        if self.viewer.board.as_ref() != Some(key) {
+            return;
+        }
+        self.viewer.discovery = None;
+        if key.cwd != self.current_working_directory() {
+            self.viewer = Viewer::default();
+            cx.notify();
+            return;
+        }
+        if !saved.is_empty() && self.viewer.artifacts.target(cx).is_none() {
+            self.viewer.saved = saved;
+            cx.notify();
+        }
+        for target in std::mem::take(&mut self.viewer.pending) {
+            self.display_artifact(target, false, cx);
+        }
+    }
+
+    pub(super) fn can_reopen_board(&self) -> bool {
+        !self.viewer.saved.is_empty() && self.viewer.board.is_some()
+    }
+
+    fn reopen_board(&mut self, cx: &mut Context<Self>) {
+        if self
+            .viewer
+            .board
+            .as_ref()
+            .is_none_or(|key| key.cwd != self.current_working_directory())
+        {
+            self.viewer.saved.clear();
+            cx.notify();
+            return;
+        }
+        self.viewer
+            .artifacts
+            .restore(&mut self.viewer.saved, None, None, cx);
+        self.artifact_ready(cx);
+    }
+
     pub(crate) fn publish_visual(
         &mut self,
         visual: crate::domain::chat::visualize::Visual,
@@ -251,6 +389,15 @@ impl TerminalView {
         cx: &mut Context<Self>,
     ) {
         self.viewer.dismissed = None;
+        if self.viewer.artifacts.target(cx).is_none() {
+            if self.can_reopen_board() {
+                self.reopen_board(cx);
+            } else if self.codex_foreground() {
+                self.recover_visual(VisualLookup::Board, cx);
+            }
+            self.focus_handle.focus(window);
+            return;
+        }
         self.viewer.artifacts.reveal(cx);
         cx.emit(TerminalViewEvent::ArtifactReady {
             session_id: self.session_id,
@@ -288,9 +435,13 @@ impl TerminalView {
         let owner = self
             .viewer
             .session
+            .or_else(|| self.viewer.board.as_ref().map(|key| key.thread))
             .or_else(|| self.viewer.artifacts.target(cx).and_then(|t| t.thread));
         if owner.is_some() && owner != session {
             self.viewer = Viewer::default();
+        }
+        if let Some(thread) = session {
+            self.track_agent_board(AgentKind::Codex, thread, cx);
         }
         self.viewer.session = session;
         self.viewer.recovery = None;
@@ -338,7 +489,42 @@ impl TerminalView {
     }
 
     fn present_artifact(&mut self, target: ArtifactTarget, manual: bool, cx: &mut Context<Self>) {
-        self.viewer.consumed.clone_from(&self.viewer.candidate);
+        if !manual
+            && let Some(writer) = &self.viewer.writer
+            && self
+                .viewer
+                .board
+                .as_ref()
+                .is_some_and(|key| key.cwd == self.current_working_directory())
+        {
+            let _ = writer.force_send(target.clone());
+            // A hook can deliver multiple frames with the session ID before
+            // the cold read finishes. Keep those updates after the saved set.
+            if self.viewer.discovery.is_some() {
+                if self.viewer.pending.len() == MAX_BOARD_FRAMES {
+                    self.viewer.pending.remove(0);
+                }
+                self.viewer.pending.push(target);
+                return;
+            }
+        }
+        self.display_artifact(target, manual, cx);
+    }
+
+    fn display_artifact(&mut self, target: ArtifactTarget, manual: bool, cx: &mut Context<Self>) {
+        if self.can_reopen_board()
+            && self.viewer.board.as_ref().is_some_and(|key| {
+                (!manual || target.thread == Some(key.thread))
+                    && key.cwd == self.current_working_directory()
+            })
+        {
+            self.viewer.artifacts.restore(
+                &mut self.viewer.saved,
+                Some(&target.visual.title),
+                None,
+                cx,
+            );
+        }
         self.viewer.artifacts.present(
             target,
             if manual {
@@ -349,6 +535,11 @@ impl TerminalView {
             None,
             cx,
         );
+        self.artifact_ready(cx);
+    }
+
+    fn artifact_ready(&mut self, cx: &mut Context<Self>) {
+        self.viewer.consumed.clone_from(&self.viewer.candidate);
         cx.emit(TerminalViewEvent::ArtifactReady {
             session_id: self.session_id,
         });
@@ -356,49 +547,85 @@ impl TerminalView {
         cx.notify();
     }
 
-    fn recover_visual(&mut self, cx: &mut Context<Self>) {
+    fn codex_session(&self) -> Option<Uuid> {
+        self.viewer.session.or_else(|| {
+            self.viewer
+                .board
+                .as_ref()
+                .filter(|key| key.kind == AgentKind::Codex)
+                .map(|key| key.thread)
+        })
+    }
+
+    fn recover_visual(&mut self, lookup: VisualLookup, cx: &mut Context<Self>) {
         if self.viewer.recovery.is_some() || !self.codex_foreground() {
             return;
         }
-        let Some(pid) = self.agent_presence_process_id else {
-            self.viewer.missing = true;
-            cx.notify();
+        if self.can_reopen_board() && self.viewer.artifacts.target(cx).is_none() {
+            self.reopen_board(cx);
             return;
-        };
-        let session = self.viewer.session;
+        }
+        let pid = self.agent_presence_process_id;
+        let session = self.codex_session();
         let title = self.title.clone();
         let cwd = self.current_working_directory();
-        self.viewer.recovery = Some(cx.spawn(async move |this, cx| {
-            let (target, dir, owner) = cx
-                .background_spawn(async move {
-                    let target = recover_terminal_result(session, pid, &title, &cwd);
-                    (target, cwd, title)
-                })
-                .await;
-            let _ = this.update(cx, |view, cx| {
-                view.viewer.recovery = None;
-                cx.notify();
-                if view.agent_presence_process_id != Some(pid)
-                    || !view.codex_foreground()
-                    || view.title != owner
-                    || view.current_working_directory() != dir
-                    || view.viewer.candidate != Some(Offer::Unavailable)
-                    || view.viewer.dismissed == Some(Offer::Unavailable)
-                    || view.search_active
-                    || view.previewing()
-                {
-                    return;
-                }
-                if let Some(target) = target {
-                    // A manual lookup is not a hook. The session keeps this
-                    // result while the next visible link remains discoverable.
-                    view.open_visual(target, cx);
-                } else {
-                    view.viewer.missing = true;
-                }
-            });
-        }));
+        self.viewer.missing = false;
+        self.viewer.recovery = Some((
+            lookup,
+            cx.spawn(async move |this, cx| {
+                let (result, dir, owner) = cx
+                    .background_spawn(async move {
+                        (lookup.resolve(session, pid, &title, &cwd), cwd, title)
+                    })
+                    .await;
+                let _ = this.update(cx, |view, cx| {
+                    view.viewer.recovery = None;
+                    cx.notify();
+                    if view.agent_presence_process_id != pid
+                        || !view.codex_foreground()
+                        || view.codex_session() != session
+                        || (session.is_none() && view.title != owner)
+                        || view.current_working_directory() != dir
+                        || view.search_active
+                        || view.previewing()
+                    {
+                        return;
+                    }
+                    view.accept_recovery(lookup, result, cx);
+                });
+            }),
+        ));
         cx.notify();
+    }
+
+    fn accept_recovery(
+        &mut self,
+        lookup: VisualLookup,
+        result: Option<Recovered>,
+        cx: &mut Context<Self>,
+    ) {
+        match lookup {
+            VisualLookup::Artifact
+                if self.viewer.candidate != Some(Offer::Unavailable)
+                    || self.viewer.dismissed == Some(Offer::Unavailable) =>
+            {
+                return;
+            }
+            VisualLookup::Board if self.viewer.artifacts.target(cx).is_some() => return,
+            _ => {}
+        }
+        // A manual lookup is not a hook. It can open these frames, but
+        // never changes the identity used for subsequent publications.
+        self.viewer.missing = result.is_none() && self.viewer.candidate == Some(Offer::Unavailable);
+        match result {
+            Some(Recovered::Current(target)) => self.open_visual(target, cx),
+            Some(Recovered::Board(mut frames)) => {
+                self.viewer.saved.clear();
+                self.viewer.artifacts.restore(&mut frames, None, None, cx);
+                self.artifact_ready(cx);
+            }
+            None => {}
+        }
     }
 
     fn choose_visual(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -434,7 +661,7 @@ impl TerminalView {
         terminal: impl IntoElement,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if !self.codex_foreground() && !self.has_publication(cx) {
+        if !self.codex_foreground() && !self.has_publication(cx) && !self.can_reopen_board() {
             return terminal.into_any_element();
         }
         // Keep mouse and keyboard handlers on the actual terminal bounds.
@@ -455,6 +682,11 @@ impl TerminalView {
     }
 
     fn artifact_shelf(&mut self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        // An authenticated delivery queued behind the index read is already
+        // opening. A transient offer would resize the PTY twice.
+        if !self.viewer.pending.is_empty() {
+            return None;
+        }
         if self.codex_foreground() {
             self.viewer.detect(&self.snapshot());
         }
@@ -467,11 +699,16 @@ impl TerminalView {
                 Offer::Preview(target) => !current.is_some_and(|c| c.same_file(target)),
                 // A withheld URL following a hook delivery represents the
                 // same item, not a second artifact waiting to be opened.
-                _ => current.is_none() || self.viewer.session.is_none(),
+                _ => current.is_none() || self.codex_session().is_none(),
             }
         });
         let reopen = next.is_none() && !self.viewer.open();
-        let offer = if reopen {
+        let offer = if self.can_reopen_board()
+            && current.is_none()
+            && !matches!(next, Some(Offer::Preview(target)) if !self.viewer.saved.iter().any(|t| t.same_file(target)))
+        {
+            Offer::Board
+        } else if reopen {
             Offer::Preview(current?.clone())
         } else {
             next?.clone()
@@ -479,13 +716,15 @@ impl TerminalView {
         if self.viewer.dismissed.as_ref() == Some(&offer) {
             return None;
         }
-        let target = if offer == Offer::Unavailable && self.viewer.missing {
-            Offer::ChooseFile
-        } else {
-            offer.clone()
-        };
+        let retry = offer == Offer::Unavailable && self.viewer.missing;
+        let target = offer.clone();
         let (action, title) = match &target {
+            Offer::Board => ("Open board", self.viewer.saved.last()?.visual.title.clone()),
+            Offer::Preview(target) if reopen && target.visual.canvas => {
+                ("Open board", target.visual.title.clone())
+            }
             Offer::Preview(target) => ("Open artifact", target.visual.title.clone()),
+            Offer::Unavailable if retry => ("Try again", "Artifact unavailable".into()),
             Offer::Unavailable => (
                 if self.viewer.recovery.is_some() {
                     "Finding artifact…"
@@ -545,16 +784,39 @@ impl TerminalView {
                         .on_click(cx.listener(move |this, _, window, cx| {
                             this.focus_handle.focus(window);
                             match &target {
+                                Offer::Board => this.reopen_board(cx),
                                 Offer::Preview(_) if reopen => {
                                     this.toggle_artifact(&crate::ToggleArtifact, window, cx);
                                 }
                                 Offer::Preview(target) => this.open_visual(target.clone(), cx),
-                                Offer::Unavailable => this.recover_visual(cx),
+                                Offer::Unavailable => {
+                                    this.recover_visual(VisualLookup::Artifact, cx)
+                                }
                                 Offer::ChooseFile => this.choose_visual(window, cx),
                             }
                             cx.stop_propagation();
                         })),
                 )
+                .when(retry, |d| {
+                    d.child(
+                        div()
+                            .id("choose-terminal-visual")
+                            .flex_none()
+                            .h(px(26.))
+                            .px(px(7.))
+                            .flex()
+                            .items_center()
+                            .rounded(px(CONTROL_RADIUS))
+                            .cursor_pointer()
+                            .hover(|s| s.bg(frame_hover()))
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.focus_handle.focus(window);
+                                this.choose_visual(window, cx);
+                                cx.stop_propagation();
+                            }))
+                            .child("Choose HTML file…"),
+                    )
+                })
                 .child(
                     icon_button(
                         "dismiss-terminal-visual",
@@ -581,6 +843,112 @@ impl TerminalView {
 mod tests {
     use super::*;
     use crate::infrastructure::chat::visualize::home;
+
+    fn saved_frame(title: &str) -> ArtifactTarget {
+        ArtifactTarget {
+            thread: None,
+            visual: crate::domain::chat::visualize::Visual::embedded(
+                "vibra-artifact",
+                Some(title),
+                "<p>Sample</p>",
+            )
+            .unwrap(),
+        }
+    }
+
+    #[gpui::test]
+    fn retrying_a_withheld_artifact_opens_the_board_without_reassigning_the_terminal(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let terminal = cx.new(|cx| super::super::tests::agent_terminal("codex", cx));
+        terminal.update(cx, |view, cx| {
+            view.refresh_agent_presence(cx);
+            view.viewer.detect(&Arc::new(screen(
+                "Visualization unavailable on this device.",
+                40,
+            )));
+            let request = VisualLookup::Artifact;
+            view.accept_recovery(request, None, cx);
+            assert!(view.viewer.lookup_failed());
+            assert_eq!(view.viewer.candidate, Some(Offer::Unavailable));
+            let previous = || {
+                Some(Recovered::Board(vec![
+                    saved_frame("First"),
+                    saved_frame("Second"),
+                ]))
+            };
+            view.viewer.dismissed = Some(Offer::Unavailable);
+            view.accept_recovery(request, previous(), cx);
+            assert!(!view.viewer.open(), "discard a dismissed late result");
+            view.viewer.dismissed = None;
+            view.accept_recovery(request, previous(), cx);
+            assert!(!view.viewer.lookup_failed());
+            assert_eq!(view.viewer.consumed, Some(Offer::Unavailable));
+            assert!(view.viewer.open());
+            assert_eq!(
+                view.viewer.artifacts.target(cx),
+                Some(&saved_frame("Second"))
+            );
+            assert!(view.codex_session().is_none() && view.viewer.writer.is_none());
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn resumed_board_is_available_on_demand_and_never_crosses_threads(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use super::super::tests::agent_terminal;
+        let terminal = cx.new(|cx| agent_terminal("codex", cx));
+        let thread = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5b").unwrap();
+        let next = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5c").unwrap();
+        terminal.update(cx, |view, cx| {
+            view.set_codex_result(Some(thread), None, cx);
+            let key = view.viewer.board.clone().unwrap();
+            view.finish_board_load(&key, vec![saved_frame("A"), saved_frame("B")], cx);
+            assert!(view.can_reopen_board());
+            assert!(!view.viewer.open());
+            assert!(view.viewer.artifacts.target(cx).is_none());
+            view.viewer.submitted();
+            view.set_codex_result(Some(thread), None, cx);
+            assert!(view.can_reopen_board());
+            view.reopen_board(cx);
+            assert!(view.viewer.open());
+            assert_eq!(view.viewer.artifacts.target(cx), Some(&saved_frame("B")));
+            view.set_codex_result(Some(next), None, cx);
+            view.finish_board_load(&key, vec![saved_frame("Late delivery")], cx);
+            assert!(!view.can_reopen_board());
+            assert!(view.viewer.artifacts.target(cx).is_none());
+            let next_key = view.viewer.board.clone().unwrap();
+            view.finish_board_load(&next_key, vec![saved_frame("Other")], cx);
+            view.working_directory = "/another/project".into();
+            view.reopen_board(cx);
+            assert!(!view.viewer.open());
+            assert!(!view.can_reopen_board());
+        });
+        cx.run_until_parked();
+    }
+
+    #[gpui::test]
+    fn a_live_update_during_restore_stays_newest_and_does_not_open_an_old_session(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let terminal = cx.new(|cx| super::super::tests::agent_terminal("claude", cx));
+        terminal.update(cx, |view, cx| {
+            view.track_agent_board(AgentKind::Claude, Uuid::new_v4(), cx);
+            let key = view.viewer.board.clone().unwrap();
+            view.publish_visual(saved_frame("New").visual, cx);
+            assert_eq!(view.viewer.pending.len(), 1);
+            view.finish_board_load(&key, vec![saved_frame("Previous")], cx);
+            assert!(view.viewer.open());
+            assert_eq!(view.viewer.artifacts.target(cx), Some(&saved_frame("New")));
+            assert!(view.viewer.pending.is_empty());
+            assert!(view.viewer.saved.is_empty());
+            view.track_agent_board(AgentKind::Claude, Uuid::new_v4(), cx);
+            assert!(view.viewer.artifacts.target(cx).is_none());
+        });
+        cx.run_until_parked();
+    }
 
     fn screen(text: &str, width: usize) -> TerminalSnapshot {
         let mut lines = Vec::new();

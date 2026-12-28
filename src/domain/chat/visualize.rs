@@ -10,6 +10,7 @@ use serde::Deserialize;
 const REFERENCE: &str = "\u{e200}visualize\u{e202}";
 const DIRECTIVE: &str = "::codex-inline-vis{";
 pub const MAX_VISUALS: usize = 4;
+pub const MAX_BOARD_FRAMES: usize = 12;
 pub const MAX_BYTES: usize = 1_000_000;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]

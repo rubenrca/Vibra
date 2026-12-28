@@ -58,6 +58,24 @@ impl ArtifactSession {
         self.canvas.as_ref().map(|canvas| canvas.read(cx).target())
     }
 
+    /// Materialize the board only when opened or when the agent publishes
+    /// another frame. A new revision supersedes the stored copy of its title.
+    pub(crate) fn restore(
+        &mut self,
+        saved: &mut Vec<ArtifactTarget>,
+        replacing: Option<&str>,
+        insert: Option<InsertDraft>,
+        cx: &mut App,
+    ) {
+        for mut frame in std::mem::take(saved) {
+            if Some(frame.visual.title.as_str()) == replacing {
+                continue;
+            }
+            frame.visual.canvas = true;
+            self.present(frame, Delivery::Open, insert.clone(), cx);
+        }
+    }
+
     pub(crate) fn present(
         &mut self,
         target: ArtifactTarget,

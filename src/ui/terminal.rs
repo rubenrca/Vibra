@@ -542,7 +542,8 @@ impl TerminalView {
         self.schedule_program_boot_check(boot_until, cx);
         let mut presence =
             apply_program_status(detected, program.as_ref(), process_id, boot_until.is_some());
-        if self.agent_presence_process_id != process_id
+        let process_changed = self.agent_presence_process_id != process_id;
+        if process_changed
             || self.agent_presence.as_ref().map(|p| &p.kind) != presence.as_ref().map(|p| &p.kind)
         {
             // A one-shot command can finish before the next presence sample.
@@ -554,8 +555,11 @@ impl TerminalView {
         }
         self.agent_presence_process_id = process_id;
         self.settle_agent_state(presence.as_mut(), cx);
-        if presence != self.agent_presence {
+        if presence != self.agent_presence || (process_changed && presence.is_some()) {
             self.agent_presence.clone_from(&presence);
+            if self.codex_foreground() {
+                self.discover_board(cx);
+            }
             if !self.codex_foreground() && !self.has_publication(cx) && self.viewer.open() {
                 self.viewer.close(cx);
                 cx.notify();

@@ -207,7 +207,7 @@ impl ArtifactCanvas {
             if !target.visual.source.embedded() {
                 self.pending.retain(|(t, _)| !t.same_file(&target));
             }
-            if self.pending.len() >= 12 {
+            if self.pending.len() >= crate::domain::chat::visualize::MAX_BOARD_FRAMES {
                 self.pending.pop_front();
             }
             self.pending.push_back((target, options));

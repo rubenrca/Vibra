@@ -1,22 +1,26 @@
 (data) => {
     "use strict";
     const {frames,selected,layout} = data;
-    // This is the main document. Children can only report bounded dimensions.
+    // This is the main document. Frames can describe sizes and picker
+    // options, but only the board's own controls can change native state.
     const board = document.querySelector("main");
     const nav = document.createElement("nav");
     nav.setAttribute("aria-label","Board controls");
     document.body.append(nav);
+    const menus = document.createElement("div");
+    menus.className = "variants";
+    nav.append(menus);
     const clamp = (n,min,max) => Math.max(min, Math.min(max,n));
     const valid = (n,def) => Number.isFinite(n) ? clamp(n,-100000,100000) : def;
     const decode = value => new TextDecoder().decode(Uint8Array.from(atob(value), c => c.charCodeAt(0)));
-    const button = (text, hint, cls, fn) => {
+    const button = (text, hint, cls, fn, parent = nav) => {
         const el = document.createElement("button");
         el.className = cls;
         el.textContent = text;
         el.title = hint;
         el.setAttribute("aria-label",hint);
         el.onclick = fn;
-        nav.append(el);
+        parent.append(el);
         return el;
     };
     let active = frames.find(f => f.id===selected) || frames[0];
@@ -24,15 +28,57 @@
     let auto = layout?.auto !== false;
     let drag = null, space = false, scheduled = false;
     const pad = 112;
-    function report(open = false) {
+    function report(open = false, variant) {
         const positions = {};
         for (const f of frames) if (f.fixed) positions[f.id] = [f.x,f.y];
-        const state = JSON.stringify({layout:{z,cx,cy,auto,positions},selected:active.version,open});
+        const state = JSON.stringify({layout:{z,cx,cy,auto,positions},selected:active.version,open,variant});
         window.webkit.messageHandlers.vibraVisual.postMessage({state});
     }
+    // A frame advertises its menus once. Never forward child messages as
+    // actions, or interpret titles from the sandbox as HTML.
+    function addMenus(f, groups) {
+        if (f.menus || !Array.isArray(groups) || !groups.length || groups.length > 8) return;
+        const seen = new Set();
+        for (const entry of groups) {
+            const {group,labels,start} = entry || {};
+            if (!Number.isInteger(group) || group < 0 || group >= 8 || seen.has(group) ||
+                !Array.isArray(labels) || labels.length < 2 || labels.length > 64 ||
+                !Number.isInteger(start) || start < 0 || start >= labels.length ||
+                labels.some(s => typeof s !== "string" || s.length > 128)) return;
+            seen.add(group);
+        }
+        f.menus = groups.map(({group,labels,start}) => {
+            const bar = document.createElement("div");
+            const picker = document.createElement("select");
+            picker.setAttribute("aria-label",groups.length === 1 ? "Design variant" : "Design variant "+(group+1));
+            labels.forEach((label,i) => {
+                const option = document.createElement("option");
+                option.textContent = (i+1)+" / "+labels.length+" · "+label;
+                picker.append(option);
+            });
+            picker.selectedIndex = start;
+            const select = index => {
+                if (active !== f || index < 0 || index >= labels.length) return;
+                picker.selectedIndex = index;
+                f.view.contentWindow.postMessage({type:"selectVariant",group,index},"*");
+                report(false,{group,index});
+            };
+            picker.onchange = () => select(picker.selectedIndex);
+            const step = delta => select((picker.selectedIndex+delta+labels.length)%labels.length);
+            button("‹","Previous variant","zoom",()=>step(-1),bar);
+            bar.append(picker);
+            button("›","Next variant","zoom",()=>step(1),bar);
+            return bar;
+        });
+    }
+    let visibleMenus;
     function place() {
         const w = innerWidth, h = innerHeight;
         if (!w || !h) return;
+        if (visibleMenus !== active.menus) {
+            visibleMenus = active.menus;
+            menus.replaceChildren(...(visibleMenus || []));
+        }
         // Frames use world coordinates. Keep labels and navigation at native size.
         let y = 0;
         const cols = frames.length <= 3 ? frames.length : Math.ceil(Math.sqrt(frames.length));
@@ -53,9 +99,10 @@
         if (auto) {
             const left = Math.min(...frames.map(f=>f.x-f.w/2)), right = Math.max(...frames.map(f=>f.x+f.w/2));
             const top = Math.min(...frames.map(f=>f.y-f.h/2)), bottom = Math.max(...frames.map(f=>f.y+f.h/2));
-            z = clamp(Math.min((w-72)/(right-left),(h-144)/(bottom-top)),.005,1);
+            const extra = Math.max(0,(nav.offsetHeight || 40)-40);
+            z = clamp(Math.min((w-72)/(right-left),(h-144-extra)/(bottom-top)),.005,1);
             cx = (left+right)/2;
-            cy = (top+bottom)/2 + 16/z;
+            cy = (top+bottom)/2 + (16+extra/2)/z;
         }
         let spacing = 32*z;
         while (spacing < 14) spacing *= 2;
@@ -101,7 +148,9 @@
         const f = frames.find(item => item.view?.contentWindow === event.source);
         if (!f) return;
         const {type,value} = event.data || {};
-        if (type==="size") {
+        if (type==="variants") {
+            addMenus(f,value);
+        } else if (type==="size") {
             if (Number.isFinite(value?.width) && value.width>0) f.w = clamp(value.width,240,2048);
             if (Number.isFinite(value?.height) && value.height>0) {
                 f.manualHeight = true;
@@ -203,7 +252,7 @@
     });
     board.addEventListener("gestureend",e=>{e.preventDefault();report()});
     window.addEventListener("keydown",e=>{
-        if (e.altKey || e.ctrlKey || e.metaKey) return;
+        if (e.altKey || e.ctrlKey || e.metaKey || menus.contains(e.target)) return;
         if (e.key===" ") space = true;
         if (e.key.toLowerCase()==="f") fit();
         if (e.key==="ArrowRight" || e.key==="ArrowLeft") {

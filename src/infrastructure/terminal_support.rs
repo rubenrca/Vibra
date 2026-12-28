@@ -255,12 +255,22 @@ fn process_arguments(_: u32) -> Option<Vec<String>> {
 /// A resumed Codex TUI may render its history before dispatching any hooks.
 /// Only use an explicit local resume id, never a title or a positional prompt.
 pub(super) fn codex_resume_id(process_id: u32) -> Option<Uuid> {
-    let args = process_arguments(process_id)?;
+    codex_resume_from_arguments(&process_arguments(process_id)?)
+}
+
+fn codex_resume_from_arguments(args: &[String]) -> Option<Uuid> {
     let name = path_basename(args.first()?)?;
-    if AgentKind::from_process_name(&name) != Some(AgentKind::Codex) {
-        return None;
-    }
-    let mut args = args.iter().skip(1);
+    // npm can leave node as the foreground process, running the official
+    // codex script. Do not search an arbitrary command or prompt for an ID.
+    let mut args = if AgentKind::from_process_name(&name) == Some(AgentKind::Codex) {
+        args[1..].iter()
+    } else {
+        let script = interpreted_agent_name(&name, args.get(1..2)?)?;
+        if AgentKind::from_process_name(&script) != Some(AgentKind::Codex) {
+            return None;
+        }
+        args[2..].iter()
+    };
     for arg in args.by_ref() {
         match arg.as_str() {
             "resume" => break,
@@ -460,6 +470,34 @@ mod tests {
             arguments_from_macos_procargs(&procargs).unwrap(),
             ["/usr/local/bin/cursor-agent", "index.js"]
         );
+    }
+
+    #[test]
+    fn a_resume_needs_an_explicit_local_codex_thread_in_the_command_position() {
+        let thread = "019b5750-7c72-7777-8050-07645fda4e5b";
+        let parse = |command: &str| {
+            let mut argv: Vec<_> = command.split_whitespace().map(str::to_owned).collect();
+            argv.push(thread.to_owned());
+            codex_resume_from_arguments(&argv)
+        };
+        let expected = Uuid::parse_str(thread).ok();
+        assert_eq!(parse("/usr/bin/codex --no-daemon resume"), expected);
+        assert_eq!(
+            parse("node /usr/local/lib/node_modules/@openai/codex/bin/codex.js resume"),
+            expected
+        );
+        for command in [
+            "zsh -c codex resume",
+            "node other.js resume",
+            "codex --remote host resume",
+            "codex exec resume",
+            "codex fork",
+            "codex resume --last",
+            "claude resume",
+            "codex",
+        ] {
+            assert_eq!(parse(command), None, "{command}");
+        }
     }
 
     #[test]

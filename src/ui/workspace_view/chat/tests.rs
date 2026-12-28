@@ -5,6 +5,54 @@ use crate::ui::workspace_view::{WorkspaceSection, tests::open_recording_workspac
 use gpui::{Focusable, Modifiers, VisualTestContext};
 
 #[test]
+fn saved_chat_board_keeps_latest_frames_in_the_current_conversation_only() {
+    use crate::domain::chat::{ChatSession, visualize::Source};
+    let mut chat: ChatSession = serde_json::from_value(serde_json::json!({
+        "agent":"claude",
+        "turns":[
+            {"timestamp":1, "prompt":"Past", "reply":"```vibra-artifact Previous\nOld chat\n```"},
+            {"timestamp":2, "contextReset":true, "prompt":"Design", "reply":"```vibra-artifact A\nFirst\n```\n\n```vibra-artifact B\nSecond\n```"},
+            {"timestamp":3, "prompt":"Update", "reply":"```visualize A\nFinal\n```", "work":{"continuedArtifact":true}},
+            {"timestamp":4, "prompt":"@Visualize", "reply":"```vibra-artifact Inline\nInline\n```", "work":{"continuedArtifact":true}},
+            {"timestamp":5, "prompt":"Failed", "reply":"```vibra-artifact Failed\nCancelled\n```", "error":"Cancelled"},
+            {"timestamp":6, "prompt":"What changed?", "reply":"Shorter title."}
+        ]
+    })).unwrap();
+    for agent in ChatAgent::ALL {
+        chat.agent = agent;
+        let frames = saved_chat_board(&chat);
+        assert_eq!(frames.len(), 2);
+        assert_eq!(frames[0].visual.title, "B");
+        assert_eq!(frames[1].visual.title, "A");
+        assert!(matches!(&frames[1].visual.source, Source::Inline(body) if body.trim() == "Final"));
+    }
+    Arc::make_mut(chat.turns.back_mut().unwrap()).context_reset = true;
+    assert!(saved_chat_board(&chat).is_empty());
+}
+
+#[test]
+fn saved_chat_board_uses_the_recorded_codex_thread_for_file_references() {
+    use crate::domain::chat::ChatSession;
+    let thread = Uuid::parse_str("019b5750-7c72-7777-8050-07645fda4e5b").unwrap();
+    let mut chat: ChatSession = serde_json::from_value(serde_json::json!({
+        "threadId":Uuid::new_v4(),
+        "turns":[{
+            "timestamp":1, "prompt":"Design", "reply":r#"::codex-inline-vis{file="artifact-old.html"}"#,
+            "work":{"visualizationThread":thread},
+        }]
+    })).unwrap();
+    let board = saved_chat_board(&chat);
+    assert_eq!(board.len(), 1);
+    assert_eq!(board[0].thread, Some(thread));
+    chat.agent = ChatAgent::Gemini;
+    assert!(saved_chat_board(&chat).is_empty());
+    chat.agent = ChatAgent::Codex;
+    chat.thread_id = None;
+    Arc::make_mut(chat.turns.back_mut().unwrap()).work = None;
+    assert!(saved_chat_board(&chat).is_empty());
+}
+
+#[test]
 fn a_chat_name_fits_a_breadcrumb_without_cutting_a_sentence_in_half() {
     assert_eq!(
         chat_title("  Investigate the retry. Check the CLI too."),

@@ -21,13 +21,15 @@ mod document;
 mod native;
 mod recovery;
 mod reference_image;
+mod saved;
 mod terminal;
 mod watch;
 pub use document::{BoardFrame, Document, Theme};
 pub use native::{FollowUp, Signal, Surface};
 pub(crate) use native::{MenuEntry, artifact_menu};
-pub use recovery::recover_terminal_result;
+pub(crate) use recovery::{Recovered, VisualLookup};
 pub use reference_image::image_fragment;
+pub(crate) use saved::SessionBoard;
 pub use terminal::{ArtifactTarget, CodexArtifact};
 pub(crate) use watch::watch_thread_file;
 

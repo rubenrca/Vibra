@@ -69,6 +69,14 @@ impl Presentation {
         !self.collapsed.get()
     }
 
+    // A preview retained behind Board would otherwise reopen on its old
+    // variant. Leave other frames and their live content alone.
+    pub(super) fn discard_preview(&self, id: &str, cx: &App) {
+        self.live
+            .borrow_mut()
+            .take_if(|player| player.read(cx).id == id);
+    }
+
     pub(super) fn reload_preview(&self, cx: &mut App) {
         if let Some(player) = self.live.borrow().as_ref() {
             player.update(cx, |player, cx| {

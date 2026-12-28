@@ -181,6 +181,13 @@ fn spawn_terminal(port: Arc<MockTerminalPort>, cx: &mut Context<TerminalView>) -
     spawn_terminal_with_id(Uuid::new_v4(), port, cx)
 }
 
+pub(super) fn agent_terminal(program: &str, cx: &mut Context<TerminalView>) -> TerminalView {
+    let (port, handle) = mock_port();
+    *handle.program.lock().unwrap() = Some(program.into());
+    *handle.foreground.lock().unwrap() = Some(254321);
+    spawn_terminal(port, cx)
+}
+
 fn spawn_terminal_with_id(
     session_id: Uuid,
     port: Arc<MockTerminalPort>,

@@ -6,7 +6,7 @@ use crate::infrastructure::{
 };
 use std::{collections::VecDeque, sync::Arc};
 
-const MAX_REVISIONS: usize = 12;
+const MAX_REVISIONS: usize = crate::domain::chat::visualize::MAX_BOARD_FRAMES;
 const MAX_HISTORY_BYTES: usize = 6 * 1024 * 1024;
 
 pub(super) struct Revision {

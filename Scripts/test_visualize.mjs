@@ -62,8 +62,9 @@ function element() {
     return {
         ...events(), style:{}, classList:{toggle(){},add(){},remove(){}},
         children:[], contentWindow:{}, setAttribute(){}, setPointerCapture(){},
-        contains(target){return this===target;},
+        contains(target){return this===target || this.children.some(child=>child.contains(target));},
         append(...nodes) {this.children.push(...nodes);},
+        replaceChildren(...nodes) {this.children=nodes;},
     };
 }
 test("the board accepts bounded sizes from known frames, never commands or state", () => {
@@ -99,6 +100,130 @@ test("the board accepts bounded sizes from known frames, never commands or state
     frames[1].el.ondblclick();
     assert.equal(sent.at(-1).selected,4);
     assert.equal(sent.at(-1).open,true);
+});
+
+const designs = ["Index","Gallery","Feature"];
+// Model the installed kit's behavior without loading any plugin or model code.
+function carousel({board=false,saved,installed=true}={}) {
+    const window = events(), parent = {postMessage:msg=>messages.push(structuredClone(msg))};
+    const messages = [], states = [];
+    const panels = designs.map((variant,i)=>({dataset:{variant},hidden:i!==0}));
+    const root = {dataset:{activeVariant:designs[0]},querySelectorAll:()=>panels,
+        querySelector:()=>installed ? kit : null,append(node){this.controls=node;}};
+    const options = panels.map((panel,i)=>({...events(),click() {
+        panels.forEach((p,k)=>{p.hidden=k!==i;});
+        root.dataset.activeVariant=panel.dataset.variant;
+        root.changed?.();
+    }}));
+    const kit = {querySelectorAll:()=>options,remove(){this.removed=true;}};
+    const document = {...events(),body:element(),head:element(),createElement:element,
+        querySelectorAll:()=>[root]};
+    class MutationObserver {
+        constructor(callback){this.callback=callback;}
+        observe(el){el.changed=this.callback;}
+    }
+    script("controls").runInNewContext({document,window,parent,MutationObserver})(
+        saved, state=>states.push(structuredClone(state)), board);
+    for (const p of panels) new window.Tweak({container:{
+        isConnected:true,closest:()=>p.hidden ? p : null,getAttribute:()=>p.dataset.variant
+    }});
+    document.emit("DOMContentLoaded");
+    return {kit,root,options,window,parent,messages,states,
+        visible:()=>panels.filter(p=>!p.hidden).map(p=>p.dataset.variant)};
+}
+
+test("WebKit picker keeps focus until click and remembers the first change without prior state",()=>{
+    const {options,visible,states} = carousel();
+    for (const i of [1,2,0]) {
+        // WebKit can blur the focused summary on mousedown. The kit's
+        // focusout handler closes the menu before mouseup in that case.
+        let prevented=false;
+        options[i].emit("mousedown",{button:0,preventDefault(){prevented=true;}});
+        if (prevented) options[i].click();
+        assert.deepEqual(visible(),[designs[i]]);
+        assert.deepEqual(states.at(-1).variants,[designs[i]]);
+        assert.deepEqual(states.at(-1).groups.filter(g=>g.active).map(g=>g.name),[designs[i]]);
+    }
+    options[0].emit("mousedown",{button:2,preventDefault(){assert.fail("Context click was intercepted");}});
+    assert.deepEqual(carousel({saved:states[0]}).visible(),["Gallery"]);
+});
+
+test("the offline picker cycles, restores a board choice and retains the active controls",()=>{
+    const {root,visible,states}=carousel({installed:false,saved:{boardVariants:[2]}});
+    const [prev,picker,next] = root.controls.children;
+    assert.deepEqual(visible(),["Feature"]);
+    assert.equal(picker.selectedIndex,2);
+    assert.deepEqual(states[0].variants,["Feature"]);
+    assert.deepEqual(states[0].groups.map(g=>g.active),[false,false,true]);
+    next.onclick();
+    assert.deepEqual(visible(),["Index"]);
+    prev.onclick();
+    assert.deepEqual(visible(),["Feature"]);
+    picker.selectedIndex=1;
+    picker.onchange();
+    assert.deepEqual(visible(),["Gallery"]);
+});
+
+test("only the board picker switches its sandbox, keeps the camera and opens the same variant",()=>{
+    const {messages,parent,window:child,visible,kit,states} = carousel({board:true,saved:{variants:["Gallery"]}});
+    assert.equal(kit.removed,true);
+    assert.deepEqual(visible(),["Gallery"]);
+    const main=element(), body=element(), sent=[];
+    const window = {...events(),webkit:{messageHandlers:{vibraVisual:{
+        postMessage({state}) {sent.push(JSON.parse(state));}
+    }}}};
+    const document = {body,querySelector:()=>main,createElement:element};
+    const frames = [1,2].map(id=>({id,title:"Frame "+id,version:id+5,payload:""}));
+    const layout={auto:false,cx:19,cy:94,z:0.42,positions:{1:[88,99]}};
+    script("board").runInNewContext({...globals,window,document,innerWidth:900,innerHeight:600,
+        requestAnimationFrame:cb=>cb()})({frames,selected:1,layout});
+    const controls=body.children[0].children[0];
+    const source=frames[0].view.contentWindow;
+    source.postMessage=data=>child.emit("message",{source:parent,data});
+    const show=(data,from=source,origin="null")=>window.emit("message",{data,source:from,origin});
+    const [metadata]=messages;
+    assert.deepEqual(metadata,{type:"variants",value:[{group:0,start:1,labels:designs}]});
+    show(metadata,{});
+    show(metadata,source,"https://invalid.example");
+    show({type:"variants",value:[{group:0,labels:["a","b"],start:22}]});
+    show({type:"variants",value:[{group:0,labels:["a","x".repeat(129)],start:0}]});
+    assert.equal(controls.children.length,0);
+    show(metadata);
+    const [prev,picker,next]=controls.children[0].children;
+    assert.equal(picker.selectedIndex,1);
+    assert.equal(picker.children[2].textContent,"3 / 3 · Feature");
+    child.emit("message",{source:{},data:{type:"selectVariant",group:0,index:2}});
+    child.emit("message",{source:parent,data:{type:"selectVariant",group:0,index:7}});
+    show({type:"selectVariant",group:0,index:2});
+    window.emit("keydown",{target:picker,key:"ArrowRight",preventDefault(){assert.fail("Board stole picker key");}});
+    assert.deepEqual(visible(),["Gallery"]);
+    assert.equal(sent.length,0);
+    next.onclick();
+    assert.deepEqual(visible(),["Feature"]);
+    assert.deepEqual(sent.at(-1),{layout,selected:6,open:false,variant:{group:0,index:2}});
+    next.onclick();
+    assert.deepEqual(visible(),["Index"]);
+    prev.onclick();
+    assert.deepEqual(visible(),["Feature"]);
+    picker.selectedIndex=1;
+    picker.onchange();
+    assert.deepEqual(visible(),["Gallery"]);
+    assert.equal(states.length,0);
+    const change=sent.at(-1).variant;
+    const preview=carousel({saved:{boardVariants:[change.index]}});
+    assert.deepEqual(preview.visible(),["Gallery"]);
+    assert.deepEqual(preview.states[0].variants,["Gallery"]);
+    const switchFrame=key=>window.emit("keydown",{target:body,key,preventDefault(){}});
+    frames.forEach(f=>f.el.focus=()=>{});
+    switchFrame("ArrowRight");
+    assert.equal(controls.children.length,0);
+    next.onclick();
+    assert.deepEqual(visible(),["Gallery"]);
+    switchFrame("ArrowLeft");
+    assert.equal(controls.children[0].children[1].selectedIndex,1);
+    frames[0].el.ondblclick();
+    assert.equal(sent.at(-1).open,true);
+    assert.equal(sent.at(-1).selected,6);
 });
 
 test("design controls restore typed choices, reset and leave unrelated properties local", () => {

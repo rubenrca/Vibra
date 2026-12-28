@@ -244,6 +244,14 @@ impl WorkspaceView {
                             terminal.set_codex_result(Some(thread), None, cx);
                         }
                     });
+                } else if kind != AgentKind::Codex
+                    && let Some(thread) =
+                        session_id.as_deref().and_then(|s| Uuid::parse_str(s).ok())
+                    && let Some(terminal) = self.terminals.get(&pane_id)
+                {
+                    terminal.update(cx, |terminal, cx| {
+                        terminal.track_agent_board(kind, thread, cx)
+                    });
                 }
                 self.set_hook_agent_presence(
                     pane_id,

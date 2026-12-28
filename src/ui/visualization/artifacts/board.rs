@@ -1,6 +1,7 @@
 //! The workspace owns the camera and frame positions. A board surface
 //! lives only while the board is visible. The interactive preview is
-//! a separate player, so clicks and drags cannot reach the design.
+//! a separate player, so clicks and drags cannot reach the design. The
+//! board's own picker can pass a numeric variant choice across that boundary.
 use super::*;
 use gpui::WeakEntity;
 use serde::Deserialize;
@@ -24,6 +25,41 @@ struct Interaction {
     layout: Value,
     selected: u64,
     open: bool,
+    variant: Option<Variant>,
+}
+
+#[derive(Deserialize)]
+struct Variant {
+    group: usize,
+    index: u8,
+}
+
+impl Variant {
+    // Only update the requested carousel. The preview resolves these indices
+    // to its own labels and active controls, preserving private widget data.
+    fn apply(&self, saved: &str) -> Option<String> {
+        let mut state: Value = serde_json::from_str(saved).unwrap_or_default();
+        if !state.is_object() {
+            state = Value::Object(Default::default());
+        }
+        let design = &mut state["vibraDesign"];
+        if !design.is_object() {
+            *design = Value::Object(Default::default());
+        }
+        let mut picks = design["boardVariants"].take();
+        if !picks.is_array() {
+            picks = Value::Array(Vec::new());
+        }
+        let values = picks.as_array_mut()?;
+        values.truncate(8);
+        if values.len() <= self.group {
+            values.resize(self.group + 1, Value::Null);
+        }
+        values[self.group] = self.index.into();
+        design["boardVariants"] = picks;
+        let updated = state.to_string();
+        (updated.len() <= 16 * 1024).then_some(updated)
+    }
 }
 
 struct Display {
@@ -137,6 +173,10 @@ impl ArtifactCanvas {
     fn interact(&mut self, event: Interaction, cx: &mut Context<Self>) {
         if self.mode != Mode::Board
             || !event.layout.is_object()
+            || event
+                .variant
+                .as_ref()
+                .is_some_and(|v| v.group >= 8 || v.index >= 64)
             || !self
                 .history
                 .frames()
@@ -152,6 +192,18 @@ impl ArtifactCanvas {
             .is_none_or(|r| r.number != event.selected)
         {
             self.select_version(event.selected, cx);
+        }
+        if let Some(variant) = event.variant {
+            let key = format!("artifact-{}-{}", cx.entity_id(), event.selected);
+            if let Some(saved) = variant.apply(&self.memory.get(&key)) {
+                self.memory.save(&key, saved);
+                self.presentation.discard_preview(&key, cx);
+            } else {
+                self.announce(
+                    Notice::Message("The saved state is too large to remember this variant."),
+                    cx,
+                );
+            }
         }
         if event.open {
             self.change_mode(Mode::Preview, cx);
@@ -307,6 +359,99 @@ mod tests {
     use super::*;
     use serde_json::json;
 
+    #[test]
+    fn board_picks_preserve_other_carousels_and_private_widget_data() {
+        let initial = json!({
+            "privateContent": {"project": 3},
+            "modelContent": {"title":"Working copy"},
+            "vibraDesign": {"variants":["Index"],"groups":[{"fields":[{"value":12}]}]}
+        });
+        let saved = Variant { group: 2, index: 1 }
+            .apply(&initial.to_string())
+            .unwrap();
+        let saved = Variant { group: 0, index: 2 }.apply(&saved).unwrap();
+        let mut state: Value = serde_json::from_str(&saved).unwrap();
+        assert_eq!(
+            state["vibraDesign"]
+                .as_object_mut()
+                .unwrap()
+                .remove("boardVariants"),
+            Some(json!([2, null, 1]))
+        );
+        assert_eq!(state, initial);
+        let large = json!({"privateContent":"x".repeat(16 * 1024 - 32)}).to_string();
+        assert!(Variant { group: 0, index: 1 }.apply(&large).is_none());
+    }
+
+    #[gpui::test]
+    fn a_board_pick_only_replaces_the_matching_preview_and_survives_opening_it(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let mut target = super::super::tests::target("<p>Designs</p>");
+        target.visual.canvas = true;
+        let board = cx.new(|cx| {
+            ArtifactCanvas::new(
+                target.clone(),
+                Memory::default(),
+                None,
+                Default::default(),
+                Delivery::Agent,
+                cx,
+            )
+        });
+        cx.run_until_parked();
+        board.update(cx, |canvas, cx| {
+            let id = format!("artifact-{}-1", cx.entity_id());
+            let view = Visualization {
+                id: id.clone(),
+                owner: Uuid::nil(),
+                visual: target.visual.clone(),
+                thread: None,
+                memory: canvas.memory.clone(),
+                scroll: None,
+                snapshot: None,
+                corner_radius: 0.,
+                presentation: Some(canvas.presentation.clone()),
+                insert: None,
+                open: None,
+            };
+            let first = canvas.presentation.player(&view, cx);
+            let pick = |selected, group, index| {
+                serde_json::from_value(json!({
+                    "layout": {"z":0.75},
+                    "selected": selected,
+                    "open": false,
+                    "variant": {"group":group,"index":index},
+                }))
+                .unwrap()
+            };
+            for invalid in [pick(4, 0, 2), pick(1, 8, 0), pick(1, 0, 64)] {
+                canvas.interact(invalid, cx);
+            }
+            assert!(canvas.memory.get(&id).is_empty());
+            assert_eq!(
+                canvas.presentation.player(&view, cx).entity_id(),
+                first.entity_id()
+            );
+            canvas.interact(pick(1, 0, 2), cx);
+            assert!(canvas.mode == Mode::Board);
+            assert_eq!(canvas.board.layout["z"], 0.75);
+            let opening = serde_json::from_value(json!({
+                "layout":{"z":0.75},"selected":1,"open":true,
+            }))
+            .unwrap();
+            canvas.interact(opening, cx);
+            assert!(canvas.mode == Mode::Preview);
+            let next = canvas.presentation.player(&view, cx);
+            assert_ne!(first.entity_id(), next.entity_id());
+            let saved = next.read(cx).memory.get(&id);
+            let state = serde_json::from_str::<Value>(&saved).unwrap();
+            assert_eq!(state["vibraDesign"]["boardVariants"], json!([2]));
+            canvas.interact(pick(1, 0, 0), cx);
+            assert_eq!(canvas.memory.get(&id), saved);
+        });
+    }
+
     #[gpui::test]
     fn bursts_keep_each_frame_and_only_a_current_board_event_can_open_preview(
         cx: &mut gpui::TestAppContext,
@@ -340,6 +485,7 @@ mod tests {
                 layout: json!({"z":0.4}),
                 selected,
                 open,
+                variant: None,
             };
             canvas.interact(action(1, true), cx);
             assert!(canvas.mode == Mode::Board);

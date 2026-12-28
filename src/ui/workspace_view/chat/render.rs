@@ -114,19 +114,16 @@ impl WorkspaceView {
         let mut view = div()
             .id(SharedString::from(format!("chat-{id}")))
             .debug_selector(move || format!("chat-view-{id}"))
-            .when(pane.artifacts.target(cx).is_some(), |d| {
-                d.on_action(
-                    cx.listener(move |view, _: &crate::ToggleArtifact, window, cx| {
-                        if let Some(pane) = view.chats.get_mut(&id) {
-                            pane.artifacts.reveal(cx);
-                            view.pending_artifact_tabs.insert(id);
-                            pane.scroll.follow_latest();
-                            view.focus_terminal(id, window, cx);
-                            cx.notify();
-                        }
-                    }),
-                )
-            })
+            .when(
+                pane.artifacts.target(cx).is_some() || !pane.saved_board.is_empty(),
+                |d| {
+                    d.on_action(
+                        cx.listener(move |view, _: &crate::ToggleArtifact, window, cx| {
+                            view.reopen_chat_board(id, window, cx);
+                        }),
+                    )
+                },
+            )
             .flex_1()
             .min_h(px(0.0))
             .min_w(px(0.0))
@@ -319,6 +316,32 @@ impl WorkspaceView {
                         div()
                             .w_full()
                             .max_w(px(CHAT_WIDTH))
+                            .when(
+                                !pane.artifacts.open()
+                                    && (!pane.saved_board.is_empty()
+                                        || pane.artifacts.target(cx).is_some()),
+                                |d| {
+                                    d.child(
+                                        soft_button(format!("reopen-chat-board-{id}"))
+                                            .debug_selector(move || {
+                                                format!("reopen-chat-board-{id}")
+                                            })
+                                            .tooltip(|_, cx| {
+                                                sidebar_tooltip("Open board (⇧⌘A)", cx)
+                                            })
+                                            .on_click(cx.listener(move |view, _, window, cx| {
+                                                view.reopen_chat_board(id, window, cx)
+                                            }))
+                                            .child(
+                                                svg()
+                                                    .path("chrome-icons/artifact.svg")
+                                                    .size(px(14.))
+                                                    .text_color(colors().accent),
+                                            )
+                                            .child("Open board"),
+                                    )
+                                },
+                            )
                             .child(self.chat_composer(id, chat, layout, focused, cx)),
                     ),
             );

@@ -504,8 +504,7 @@ impl Render for TerminalView {
             .on_action(cx.listener(Self::reset_font_size_action))
             .on_action(cx.listener(Self::clear_scrollback_action))
             .when(
-                (self.codex_foreground() || self.has_publication(cx))
-                    && self.viewer.artifacts.target(cx).is_some(),
+                self.can_reopen_board() || self.codex_foreground() || self.has_publication(cx),
                 |d| d.on_action(cx.listener(Self::toggle_artifact)),
             )
             .on_key_down(cx.listener(Self::on_key_down))
