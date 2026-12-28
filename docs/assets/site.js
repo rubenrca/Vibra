@@ -31,7 +31,7 @@
       var size = length ? ' · ' + (length / 1048576).toFixed(1) + ' MB' : '';
 
       all('[data-download]').forEach(function (link) { link.href = url; });
-      if (version) all('[data-version]').forEach(function (el) { el.textContent = ' in v' + version; });
+      if (version) all('[data-version]').forEach(function (el) { el.textContent = 'v' + version; });
       all('[data-meta]').forEach(function (el) {
         el.textContent = 'Universal · macOS 14+ · Signed & notarized' + size;
       });
@@ -90,7 +90,6 @@
   document.documentElement.classList.add('js');
   onScroll();
 
-  // The examples are local. They never open a shell or call an agent.
   function choices(key, change) {
     var buttons = all('[data-' + key + ']');
     function select(value) {
@@ -104,6 +103,24 @@
     });
     return select;
   }
+
+  var root = document.documentElement;
+  var setAppearance = choices('appearance', function (theme) {
+    if (root.dataset.theme === theme) return;
+    root.dataset.theme = theme;
+    syncTheme();
+    try { localStorage.setItem('vibra-theme', theme); } catch {}
+  });
+  setAppearance(root.dataset.theme || 'dark');
+
+  // The examples are local. They never open a shell or call an agent.
+  choices('cli', function (command) {
+    var agent = document.querySelector('[data-cli][aria-pressed="true"]');
+    var nativeChat = document.querySelector('[data-native]');
+    document.querySelector('[data-command]').textContent = command;
+    nativeChat.hidden = !agent.dataset.chat;
+    nativeChat.querySelector('strong').textContent = agent.dataset.chat || '';
+  });
 
   var hints = {
     chat: 'Expand the work log or open the diff from the reply.',
