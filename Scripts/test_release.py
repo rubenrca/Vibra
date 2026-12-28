@@ -2,6 +2,7 @@
 """Exercise release guards in a disposable repository with local command stubs."""
 
 import hashlib
+import json
 import os
 import plistlib
 import shutil
@@ -61,6 +62,7 @@ class ReleaseScriptTests(unittest.TestCase):
         self.environment = os.environ.copy()
         self.environment.update(
             PATH=str(self.root / "mock-bin") + os.pathsep + self.environment["PATH"],
+            TMPDIR=str(base),
             VIBRA_TEST_APP=str(self.app),
             VIBRA_SIGNING_IDENTITY=IDENTITY,
         )
@@ -89,6 +91,9 @@ class ReleaseScriptTests(unittest.TestCase):
             '    shift\n'
             '  done\n'
             '  cp -R "$VIBRA_TEST_APP" "$point/Vibra.app"\n'
+            '  echo layout > "$point/.DS_Store"\n'
+            '  echo image > "$point/.background.tiff"\n'
+            '  ln -s "${VIBRA_TEST_DESTINATION:-/Applications}" "$point/Applications"\n'
             'fi\n',
         )
         self.write_executable(
@@ -183,6 +188,38 @@ class ReleaseScriptTests(unittest.TestCase):
 
         accepted = self.run_release("--resume-dmg", "--dry-run")
         self.assertEqual(accepted.returncode, 0, accepted.stderr)
+
+    def test_resume_rejects_wrong_installer_destination(self):
+        self.prepare_resumed_dmg(self.commit)
+        result = self.run_release(
+            "--resume-dmg", "--dry-run",
+            environment=self.environment | {"VIBRA_TEST_DESTINATION": "/tmp"},
+        )
+        self.assertEqual(result.returncode, 65, result.stderr)
+        self.assertIn("Applications link", result.stderr)
+        self.assertFalse((self.root / "dist/appcast/appcast.xml").exists())
+
+    @unittest.skipUnless(shutil.which("tiffutil"), "requires the macOS graphics toolchain")
+    def test_snake_background_and_native_icon_layout(self):
+        stage = Path(self.temporary.name)
+        subprocess.run(
+            ["swift", "-module-cache-path", stage / "swift-cache",
+             Path(__file__).with_name("generate_dmg.swift"), stage],
+            check=True,
+        )
+        layout = json.loads((stage / "layout.json").read_text())
+        self.assertEqual(layout["window_rect"][1], [640, 390])
+        self.assertEqual(layout["icon_size"], 112)
+        self.assertEqual(layout["icon_locations"], {
+            "Vibra.app": [160, 195], "Applications": [480, 195]
+        })
+        result = subprocess.run(
+            ["tiffutil", "-info", stage / "Snake.tiff"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True,
+        )
+        for width, height, dpi in [(640, 390, 72), (1280, 780, 144)]:
+            self.assertIn(f"Image Width: {width} Image Length: {height}", result.stdout)
+            self.assertIn(f"Resolution: {dpi}, {dpi}", result.stdout)
 
     def test_resume_staples_an_accepted_submission(self):
         self.prepare_resumed_dmg(self.commit)

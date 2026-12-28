@@ -10,6 +10,7 @@ agent tracking into a single window.
 
 Download the latest `Vibra.dmg` from [tryvibra.dev](https://tryvibra.dev) or
 [Releases](https://github.com/rubenrca/Vibra/releases/latest).
+Open the disk image and drag Vibra to Applications.
 Vibra requires macOS 14 or later and updates itself with Sparkle (`⌘U` checks for
 updates).
 
@@ -355,6 +356,12 @@ To build `Vibra.app`:
 ```
 
 ### Releases
+
+DMG packaging requires Python 3.11+ with pip. The packaging script installs
+hash-pinned wheels in a temporary directory. It generates the Snake artwork
+at 1× and 2×, then checks the Finder layout and application signature on a
+read-only mount. To test the installer locally, run
+`./Scripts/package_app.sh release --universal --dmg --sign -`.
 
 A release needs a clean tree, the version in both `Cargo.toml` and `CHANGELOG.md`,
 Sparkle downloaded with `./Scripts/fetch_sparkle.sh`, and `VIBRA_SIGNING_IDENTITY`

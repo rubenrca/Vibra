@@ -317,6 +317,11 @@ verify_resumed_dmg() (
   fi
   verify_bundle_metadata "$bundled_plist"
   verify_developer_signature "$mount_point/Vibra.app"
+  if [[ ! -s "$mount_point/.DS_Store" || ! -s "$mount_point/.background.tiff" \
+      || ! -L "$mount_point/Applications" || $(readlink "$mount_point/Applications") != /Applications ]]; then
+    print -u2 -- "The DMG is missing its Finder layout, background or Applications link."
+    exit 65
+  fi
 )
 
 resume_source=

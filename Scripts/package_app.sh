@@ -333,16 +333,19 @@ fi
 if (( make_dmg )); then
   staging_dir=$(mktemp -d)
   temporary_dirs+=("$staging_dir")
-  # Preserve the bundle's signature, symlinks and extended attributes.
-  ditto "$app_dir" "$staging_dir/Vibra.app"
-  ln -s /Applications "$staging_dir/Applications"
-  rm -f "$dmg_path"
-  hdiutil create \
-    -volname "Vibra $marketing_version" \
-    -srcfolder "$staging_dir" \
-    -format UDZO \
-    -quiet \
-    "$dmg_path"
+  # Python is only needed for DMG packaging. Never install into the user's
+  # Python, load their site packages, or run package build scripts.
+  python3 -I -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else "DMG packaging needs Python 3.11+ with pip.")'
+  python3 -Im pip --isolated --disable-pip-version-check install --quiet \
+    --only-binary=:all: --require-hashes --no-compile --target "$staging_dir/lib" \
+    -r "$repo_root/Scripts/dmg-requirements.txt"
+  swift "$repo_root/Scripts/generate_dmg.swift" "$staging_dir"
+  python3 -IS "$repo_root/Scripts/create_dmg.py" "$staging_dir" "$app_dir" "$staging_dir/Vibra.dmg"
+  if [[ -d $dmg_path || -L $dmg_path ]]; then
+    print -u2 -- "refusing to replace a directory or symlink at $dmg_path"
+    exit 65
+  fi
+  mv -f "$staging_dir/Vibra.dmg" "$dmg_path"
   rm -rf "$staging_dir"
 
   if [[ -n $signing_identity ]]; then
