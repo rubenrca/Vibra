@@ -368,13 +368,15 @@ Sparkle downloaded with `./Scripts/fetch_sparkle.sh`, and `VIBRA_SIGNING_IDENTIT
 set to the full name of the Developer ID certificate:
 
 ```bash
-./Scripts/release.sh 0.3.60 --dry-run
-./Scripts/release.sh 0.3.60
+./Scripts/release.sh 0.3.61 --dry-run
+./Scripts/release.sh 0.3.61 --resume-dmg
 ```
 
-A stable release builds the universal DMG, signs and notarizes it, signs the
-appcast, publishes to GitHub as Latest, and updates `docs/appcast.xml`. A
-`--prerelease` does not touch the Sparkle feed.
+The dry run signs and notarizes a universal DMG. Push the release commit
+to `main` before running `--resume-dmg` to publish that exact image.
+You can also run `./Scripts/release.sh 0.3.61` after pushing to build and
+publish in one step. Stable releases update GitHub Latest and the signed
+Sparkle feed in `docs/appcast.xml`. A `--prerelease` leaves the feed unchanged.
 
 ## Documentation
 

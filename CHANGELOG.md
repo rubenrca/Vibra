@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.61 — 2026-12-28
+
+- Explore interactive prototypes and charts in Codex, Claude and Gemini chats. Agents can now offer a visual when it helps, even if you don't mention Visualize.
+- Compare designs on a board, arrange frames and double-click one to try it. Duplicate an earlier version or mark a point on a reference image to show what you want to change.
+- Adjust design controls and review the choices you want to share before adding them to an agent's draft.
+- Publish from a local CLI in a Vibra terminal. Open Settings → Agents to set up hooks, install the Visualize skill or copy the MCP configuration.
+- Try the new Snake installer. Drag Vibra to Applications to install it.
+
 ## 0.3.60 — 2026-12-23
 
 - Type @Artifact in a Codex chat to build an interactive HTML preview in a new tab. Split it beside the agent, move it to a separate window, or press ⇧⌘A to switch between the two.
